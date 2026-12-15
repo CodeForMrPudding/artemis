@@ -36,12 +36,15 @@ Small fixes (a typo, a broken link) can skip the CR; say so in the commit messag
 | Implementation only | PIPE-002 | development | |
 | Configuration or content | PIPE-001 | development | |
 
+PIPE-002 has no pre-development stage: a bug fix or refactor writes its implementation plan in the CR at the start of development, and adds a regression case to the affected test specification before code. If it turns out to change a requirement or a design, it escalates to PIPE-001 at that layer and keeps its owner.
+
 **Protected areas** enter no lower than Design, because a mistake there loses data, serves wrong data or breaks trust:
 
 - On-disk formats and the durable write and recovery path: write-ahead log, segment files, manifest, snapshots.
 - Replication and consensus: Raft, replica membership changes, the apply path.
 - Cluster topology: the metadata service, the shard map, rebalancing moves.
 - Security: authentication, authorization, encryption, audit.
+- Client and inter-node wire protocols: framing and decoding of bytes from the network.
 
 ## Stages
 
@@ -51,7 +54,8 @@ Small fixes (a typo, a broken link) can skip the CR; say so in the commit messag
 | Product | `REQ-` with acceptance criteria; a `UX-` interface specification for every client- or operator-facing feature; `PRD-` changes | requirement-fit | smari |
 | Pre-development | `ARCH-` and `ADR-` changes, `DES-`, a `TST-` for every feature and component, a `GUIDE-` for every client- or operator-facing feature, implementation plan in the CR | requirement-fit, architecture-standards, security, reliability | smari |
 | Development | Code and the specified tests | requirement-fit, architecture-standards, security, reliability | merge by smari |
-| Testing | Build results checked against the test specifications | gaps become new CRs | none |
+| Testing | `./gradlew build` results (CI once it exists) checked against the test specifications | gaps become new CRs | none |
+| Release | Not active until Artemis has a release process; releasing goes to smari | — | smari |
 
 Artemis has no graphical UI. Its interface specifications (`UX-`) cover the query language, the client API, the administration API and operator commands: requests, responses, states and exact error codes and messages.
 
@@ -63,6 +67,7 @@ Artemis has no graphical UI. Its interface specifications (`UX-`) cover the quer
 
 - Setting any item to `approved`, `superseded` or `deprecated`.
 - Changes to `knowledge/product.yaml`, `knowledge/pipelines/`, `knowledge/_templates/`, `tools/kb/` or this file.
+- Changes to the `knowledge-loop` skill (`~/.claude/skills/knowledge-loop/`). It lives outside this repository and holds the procedures this file relies on, so a change to it is raised with smari, not made silently.
 - Code in a protected area.
 - A finding you disagree with after two rounds, or a requirement you find unclear or contradictory.
 - Merging a branch into `master`, deleting branches, adding a remote.
@@ -84,7 +89,7 @@ Artemis has no graphical UI. Its interface specifications (`UX-`) cover the quer
 
 - Build and test: `./gradlew build` (Windows: `gradlew.bat build`) must pass. Java 25, Micronaut 5, GraalVM native image.
 - Follow ARCH-001, the ADRs and the standards (STD-003 for Java). Needing something they do not allow is a design change.
-- Every code change traces to a requirement: list the REQ ids in the merge request and add the paths to the requirement's `links.code`.
+- Every product code change traces to a requirement: list the REQ ids in the merge request and add the paths to the requirement's `links.code`. Tooling for the knowledge loop under `tools/` traces to its CR instead.
 - Implement the tests the test specification defines; each cites its case and criterion, for example `// TST-001 U-3, REQ-002 AC4`.
 - No secrets, credentials or real user data in the repository.
 

@@ -12,20 +12,21 @@ links:
 
 ## Rule
 
-Java code in Artemis follows the conventions the storage module already uses:
+Java code in Artemis follows the conventions the storage and node modules already use. Where the existing code is not uniform, the rule says which form new code uses.
 
-1. **Value types are immutable.** Fields are `final`. Arrays and collections are copied on the way in and on the way out (`clone()`, `Map.copyOf`). Types with invariants use a private constructor and a static `of(...)` factory, as in `Key` and `Vector`.
-2. **Invariants are checked at construction.** A bad value throws `IllegalArgumentException`; a missing value throws `NullPointerException` through `Objects.requireNonNull(value, "name")`. The message names the value and the limit: `key is 1500 bytes, max is 1024`.
-3. **I/O failures are checked exceptions.** Operations that touch disk or the network declare `IOException`. Bytes that cannot be decoded throw `CorruptRecordException` or another `IOException` subclass, never an unchecked exception.
-4. **Resources are closed by the caller.** A type that holds files, memory or locks implements `AutoCloseable`, narrows `close()` to the exceptions it can throw, and its Javadoc says to use try-with-resources, as in `CloseableIterator`.
-5. **Public types state their contract in Javadoc.** What the type or method guarantees, what it rejects and what it throws. Not how it works inside.
-6. **Configuration binds through records.** Each module's settings are a `@ConfigurationProperties("artemis.<module>")` record with `@Bindable(defaultValue = ...)` defaults, as in `StorageConfiguration`.
-7. **Packages follow modules.** Code for a module lives in `io.artemis.<module>`.
-8. **Tests are JUnit 5, one class per production class.** The test class is `<Class>Test`; each method name states the behavior it checks (`ordersBytesAsUnsigned`). Once a test specification covers the class, each test cites its case and criterion in a comment: `// TST-001 U-3, REQ-002 AC4`.
+1. **Value types are immutable.** Fields are `final`. Arrays and collections are copied on the way in and on the way out (`clone()`, `Map.copyOf`), as in `Key`, `Vector` and `VectorRecord`.
+2. **Invariants are checked at construction.** Classes do it in a private constructor behind a static `of(...)` factory (`Key`, `Vector`); records do it in the compact constructor (`VectorRecord`).
+3. **Bad values throw `IllegalArgumentException` with the value and the limit** in the message: `key is 1500 bytes, max is 1024`, `component 3 is not finite: NaN`. A null argument throws `NullPointerException`; new code names the parameter through `Objects.requireNonNull(value, "name")`, as `VectorRecord` does.
+4. **I/O failures are checked exceptions.** Operations that touch disk or the network declare `IOException`, as every `StorageEngine` method does. Bytes that cannot be decoded throw `CorruptRecordException` or another `IOException` subclass, never an unchecked exception.
+5. **Resources are closed by the caller.** A type that holds files, memory or locks implements `AutoCloseable` and narrows `close()` to the exceptions it can throw (`CloseableIterator` throws none, `StorageEngine` throws `IOException`). Callers use try-with-resources.
+6. **Interfaces and entry points state their contract in Javadoc.** What each operation guarantees, what it rejects and what it throws, not how it works inside, as in `StorageEngine`, `RecordCodec` and `CloseableIterator`.
+7. **Configuration binds through records.** Each module's settings are a `@ConfigurationProperties("artemis.<module>")` record with `@Bindable(defaultValue = ...)` defaults, as in `StorageConfiguration`.
+8. **Packages follow modules.** Code for a module lives in `io.artemis.<module>` (`io.artemis.storage`, `io.artemis.node`).
+9. **Tests are JUnit 5, one class per subject.** The test class is `<Subject>Test`, where the subject is the class or module under test (`KeyTest`, `NodeTest`). Each method name states the behavior it checks (`ordersBytesAsUnsigned`). Once a test specification covers the subject, each test cites its case and criterion in a comment: `// TST-001 U-3, REQ-002 AC4`.
 
 ## Why
 
-These conventions are already in `Key`, `Vector`, `VectorRecord`, `CloseableIterator`, `StorageConfiguration` and their tests. Writing them down lets a reviewer check new code against them and keeps code written by different agents and sessions consistent.
+These conventions are already in `Key`, `Vector`, `VectorRecord`, `CloseableIterator`, `StorageEngine`, `RecordCodec`, `StorageConfiguration` and their tests. Rule 3's `requireNonNull` form and rule 9's citation comment are the only parts existing code does not yet show everywhere. Writing them down lets a reviewer check new code against them and keeps code written by different agents and sessions consistent.
 
 ## Examples
 

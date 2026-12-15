@@ -65,9 +65,16 @@ def load_items(root, prefixes):
             except yaml.YAMLError as exc:
                 errors.append(f"{path}: front matter is not valid YAML ({exc})")
                 continue
+            if not isinstance(meta, dict):
+                errors.append(f"{path}: front matter must be a YAML mapping of fields")
+                continue
             meta["_body"] = text[m.end():]
         elif path.endswith((".yaml", ".yml")):
-            meta = yaml.safe_load(open(path, encoding="utf-8"))
+            try:
+                meta = yaml.safe_load(open(path, encoding="utf-8"))
+            except yaml.YAMLError as exc:
+                errors.append(f"{path}: not valid YAML ({exc})")
+                continue
             if not isinstance(meta, dict) or "id" not in meta:
                 if f"{os.sep}pipelines{os.sep}" in path:
                     errors.append(f"{path}: pipeline file has no id; every file in pipelines/ is a pipeline")

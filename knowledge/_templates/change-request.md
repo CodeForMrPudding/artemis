@@ -40,7 +40,7 @@ What is being asked and why, in the requester's words.
 
 ## Dependencies
 
-Other CRs that must merge first, and why. "None" when the CR branches from `main`.
+Other CRs that must merge first, and why. "None" when the CR branches from `master`.
 
 ## Implementation plan
 

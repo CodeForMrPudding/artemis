@@ -24,7 +24,7 @@ stages:
     max_bounces: 2
     review: { lenses: [requirement-fit, architecture-standards, security, reliability], loop: per-pr }
   - id: testing
-    run: ci
+    run: ci                              # the build and test command in AGENTS.md until CI exists
     verify_against: test-spec
     test_levels: [unit, functional, integration, security, performance]
     on_gap: raise-change-request
