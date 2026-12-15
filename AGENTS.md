@@ -40,7 +40,7 @@ PIPE-002 has no pre-development stage: a bug fix or refactor writes its implemen
 
 **Protected areas** enter no lower than Design, because a mistake there loses data, serves wrong data or breaks trust:
 
-- On-disk formats and the durable write and recovery path: write-ahead log, segment files, manifest, snapshots.
+- On-disk formats and the durable write and recovery path: the record encoding (`RecordCodec`), write-ahead log, segment files, manifest, snapshots.
 - Replication and consensus: Raft, replica membership changes, the apply path.
 - Cluster topology: the metadata service, the shard map, rebalancing moves.
 - Security: authentication, authorization, encryption, audit.

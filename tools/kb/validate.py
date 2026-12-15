@@ -36,8 +36,17 @@ POLICY_KEYS = ["milestones", "mandatory_gates", "gates_available", "agents_avail
 
 
 def load_policy(root):
+    """Returns (policy, errors); a missing or malformed product.yaml is reported, not raised."""
     path = os.path.join(root, "product.yaml")
-    return yaml.safe_load(open(path, encoding="utf-8")) if os.path.exists(path) else {}
+    if not os.path.exists(path):
+        return {}, []
+    try:
+        policy = yaml.safe_load(open(path, encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        return {}, [f"{path}: not valid YAML ({exc})"]
+    if not isinstance(policy, dict):
+        return {}, [f"{path}: must be a YAML mapping of policy keys"]
+    return policy, []
 
 
 def type_prefixes(policy):
@@ -238,9 +247,10 @@ def check_pipelines(items, policy, prefixes):
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     root = args[0] if args else "knowledge"
-    policy = load_policy(root)
+    policy, errors = load_policy(root)
     prefixes = type_prefixes(policy)
-    items, errors = load_items(root, prefixes)
+    items, item_errors = load_items(root, prefixes)
+    errors += item_errors
     errors += check_links(items)
     errors += check_change_requests(items)
     errors += check_specs(items, policy)

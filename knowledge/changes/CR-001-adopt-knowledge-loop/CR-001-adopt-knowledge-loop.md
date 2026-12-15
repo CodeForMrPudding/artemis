@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: development
 entry_step:
-stage: intake
+stage: testing
 handoff:
 links:
   requirements: []
@@ -54,7 +54,7 @@ This CR covers adopting the loop. The design of Artemis itself is CR-002, which 
 | `tools/kb/validate.py` | New. The knowledge-loop skill's validator, unchanged |
 | `.learning/` | Removed. The journal and the `s2-codec` gate retire with learning mode; both stay in the baseline commit `deee400` |
 | `spec.md`, `spec/` | No change here. They are the source material for CR-002 and retire when the knowledge items replace them |
-| `.learning/journal.md` at `deee400` | Source material for CR-002, beyond `spec.md`: the codec requirements smari added on 2026-10-28 (CPU-efficient, fully off-heap, native endianness); the pending recommendation of explicit little-endian and encoding into caller-owned off-heap memory (`encodedSize`, `encode(record, MemorySegment, offset)`, `decode(MemorySegment, offset, length)`); the proposed log-structured storage substrate (write-ahead log, memtable, segments, manifest, compaction, snapshots; components C1 to C7); deferred collection config and payload; native image needing Visual Studio Build Tools on Windows |
+| `.learning/journal.md` at `deee400` | Source material for CR-002, beyond `spec.md`: the codec requirements smari added on 2026-10-28 (CPU-efficient, fully off-heap, native endianness); the pending recommendation of explicit little-endian and encoding into caller-owned off-heap memory (`encodedSize`, `encode(record, MemorySegment, offset)`, `decode(MemorySegment, offset, length)`); the proposed log-structured storage substrate (write-ahead log, memtable, segments, manifest, compaction, snapshots; components C1 to C7); why log-structured was proposed (cheap sequential writes for Raft apply; easy snapshots because segments are immutable); the codec as the only object-to-bytes boundary, with framing, operation type and durability belonging to the write-ahead log and segments (2026-10-26); the planned test harness and crash simulator (kill mid-write, truncated and corrupted files); deferred collection config and payload; native image needing Visual Studio Build Tools on Windows. The byte-order choice (smari's native endianness versus the recommended explicit little-endian) is smari's decision; CR-002 must raise it as an open decision, not settle it |
 | `knowledge-loop` skill (`~/.claude/skills/knowledge-loop/`) | External dependency, outside the repository and not versioned with it. Holds the procedures AGENTS.md relies on; AGENTS.md now lists changes to it as going to smari |
 | `RecordCodec.java`, `RecordCodecTest.java` | No change here. Their `TODO(learner)` markers stay until the codec is built through its own CR after CR-002's design |
 
@@ -80,17 +80,25 @@ Configuration and content; no test specification needed (see Impact assessment).
 
 | Round | Stage | Lens | Finding | Cites | Severity | Decision |
 |---|---|---|---|---|---|---|
-| 1 | intake | requirement-fit | Impact assessment misses the source material in `.learning/journal.md` (codec requirements, endianness recommendation, storage substrate, native image prerequisite) | lenses.md requirement-fit (intake); bootstrap.md | blocking | Fixed: row added; CR-002 carries the points |
+| 1 | intake | requirement-fit | Impact assessment misses the source material in `.learning/journal.md` (codec requirements, endianness recommendation, storage substrate, native image prerequisite) | lenses.md requirement-fit (intake); bootstrap.md | blocking | Fixed: row added; CR-002 must carry the points. Round 2: resolved |
 | 1 | intake | requirement-fit | The skill lives outside the repository, unversioned, and changes to it are not protected | CR Request | advisory | Fixed: impact row added; AGENTS.md Policies lists skill changes as going to smari |
 | 1 | intake | requirement-fit | Code rule "every code change traces to a requirement" has no exemption for loop tooling | AGENTS.md Code rules | advisory | Fixed: tooling under `tools/` traces to its CR |
 | 1 | development | requirement-fit | PIPE-002 plan-and-regression-first and escalation rules lost from AGENTS.md | Hodyn AGENTS.md Entry stage | advisory | Fixed: paragraph added under the entry table (also in the skill's template) |
 | 1 | development | requirement-fit | Release stage in pipelines but missing from the AGENTS.md stages table | Hodyn AGENTS.md Stages | advisory | Fixed: Release row, inactive |
 | 1 | development | requirement-fit | `testing: run: ci` while there is no CI | AGENTS.md Stages | advisory | Fixed: comment says the build command until CI exists; Testing row names `./gradlew build` |
 | 1 | development | requirement-fit | Change-request template says `main`; the branch is `master` | AGENTS.md Commits and merges | advisory | Fixed in the repository template; the skill template now says "the main branch" |
-| 1 | development | architecture-standards | STD-003 rules 1 and 2 claim conventions existing code does not follow (records cannot have private constructors; `Key.of` and `Vector.of` do not use `requireNonNull`) | bootstrap.md step 7 | blocking | Fixed: rules describe classes and records separately; `requireNonNull` stated as the form for new code |
+| 1 | development | architecture-standards | STD-003 rules 1 and 2 claim conventions existing code does not follow (records cannot have private constructors; `Key.of` and `Vector.of` do not use `requireNonNull`) | bootstrap.md step 7 | blocking | Fixed: rules describe classes and records separately; `requireNonNull` stated as the form for new code. Round 2: resolved |
 | 1 | development | architecture-standards | STD-003 rules 4, 5 and 8 overstated (try-with-resources Javadoc, Javadoc on every public type, `NodeTest` naming) | bootstrap.md step 7 | advisory | Fixed: narrowed to the classes that follow them |
 | 1 | development | security | Protected areas omit the wire protocols that decode untrusted network bytes | lenses.md security | advisory | Fixed: added to protected areas |
 | 1 | development | reliability | Validator crashes on empty front matter or malformed pipeline YAML instead of reporting an error | AGENTS.md reliability (corruption) | advisory | Fixed in the skill's validator and copied here; checked with an empty-front-matter file (reports an error) |
+| 2 | all | all | Every round-1 finding verified resolved | review.md step 4 | — | Round 2 passed: no blocking findings |
+| 2 | intake | requirement-fit | A1: journal row misses the crash-simulator plan, the reasons for log-structured storage, and the codec boundary | journal at `deee400` | advisory | Fixed: added to the row |
+| 2 | intake | requirement-fit | A2: byte order is smari's open decision (native versus little-endian); the row does not say so | journal 2026-10-28; AGENTS.md "Ask, don't guess" | advisory | Fixed: row says CR-002 must raise it as an open decision |
+| 2 | intake | requirement-fit | A3: "CR-002 carries the points" was unverified; CR-001 and CR-002 should link both ways | review.md step 4; STD-002 | advisory | Fixed: decision reworded. The two-way link is added on the CR-002 branch, where both CRs exist |
+| 2 | development | architecture-standards | A4: STD-003 "Why" and rule 6 still overstate what existing code shows | bootstrap.md step 7 | advisory | Fixed: rule 6 cites what each class shows; "Why" lists every gap in existing code |
+| 2 | development | architecture-standards | A5: rule 1 says metadata is copied on the way out; `VectorRecord` returns it unmodifiable | `VectorRecord.java` | advisory | Fixed: "copied or returned unmodifiable" |
+| 2 | development | reliability | A6: protected areas do not name the record encoding (`RecordCodec`), the next component to build | `RecordCodec.java`; journal 2026-10-26 | advisory | Fixed: added to the on-disk formats bullet |
+| 2 | development | reliability | A7: a malformed `product.yaml` crashes the validator | AGENTS.md reliability | advisory | Fixed in the skill's validator and copied; tested with a malformed `product.yaml` (reports an error) and against Hodyn's knowledge base (OK) |
 
 ## Approvals
 
@@ -100,3 +108,9 @@ Configuration and content; no test specification needed (see Impact assessment).
 ## Hand-off
 
 ## Outcome
+
+- Created: AGENTS.md, `knowledge/README.md`, `knowledge/product.yaml`, `knowledge/_templates/`, PIPE-001, PIPE-002, STD-001, STD-002, STD-003, `tools/kb/validate.py`. Removed: `.learning/`.
+- Review: intake and development passed in round 2 (two rounds; 2 blocking and 16 advisory findings, all fixed, none dismissed). PIPE-001, PIPE-002, STD-001, STD-002 and STD-003 are `proposed`, waiting for smari's approval.
+- Testing: `python tools/kb/validate.py knowledge` reports OK. `./gradlew build` was not run: the change touches no build file or Java source.
+- Merge request: branch `cr-001-adopt-knowledge-loop` into `master`, handed to smari on 2026-12-15.
+- Raised: none.

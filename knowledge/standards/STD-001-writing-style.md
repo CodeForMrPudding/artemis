@@ -2,7 +2,7 @@
 id: STD-001
 type: standard
 title: Writing style for knowledge artifacts
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-15
 lens: architecture-standards
