@@ -9,8 +9,8 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: product
 entry_step:
-stage: intake
-handoff:
+stage: product
+handoff: smari
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027]
   decisions: []
@@ -133,6 +133,17 @@ Written at pre-development.
 | 1 | product | requirement-fit | UX: `METADATA_TOO_LARGE` gives no limits | REQ-002 AC7 | blocking | Fixed: three exact messages with the limits |
 | 1 | product | requirement-fit | UX: messages without an action | authoring.md | blocking | Fixed: every listed message names what to do |
 | 1 | product | requirement-fit | UX advisories: grammar gaps, request field shapes, proposed markings, admin table markings, retry semantics of create and drop, readiness per shard, no re-replication target, metric names, audit values, configuration defaults and scope, criteria with no surface, `INVALID_TOP_K` wording | UX-001; UX-002 | advisory | Fixed, except readiness per shard and removing a dead node, which are Open questions for smari |
+| 2 | all | requirement-fit | Round-1 fixes verified by two fresh reviewers: all resolved except finding 5 (proposed values not all listed under Open questions) and the dismissals for REQ-001 AC1 and REQ-016 AC3, which the reviewer rejects | review.md step 4 | — | Recorded |
+| 2 | intake | requirement-fit | Intake passes; only advisory A11: the journal's planned crash simulator (kill mid-write, truncated and corrupted files) is not in the source list or a planned item | CR-001 Impact assessment | advisory | Open |
+| 2 | product | requirement-fit | R-B1: about 14 values marked "(proposed)" are not listed under their item's Open questions (REQ-007, 009, 010, 014, 015, 016, 017, 021, 022, 024); REQ-015 and REQ-017 have no Open questions section; the CR's claim that every value is listed is false | AGENTS.md "Ask, don't guess"; STD-001 rule 6 | blocking | Open: mechanical fix |
+| 2 | product | requirement-fit | R-B2: REQ-011 AC6 (search fails during an outage by default) and REQ-015 AC4 (ready = joined and shards recovered) settle questions spec/02 and spec/11 leave open, unmarked | spec/02; spec/11; STD-001 rule 6 | blocking | Open: needs smari's decision |
+| 2 | product | requirement-fit | R-B3: REQ-004 AC8 (non-exact search is approximate) contradicts REQ-005 AC6 (metric with no index is answered exactly); UX-001 repeats the clash | REQ-004; REQ-005 | blocking | Open: needs smari's decision |
+| 2 | product | requirement-fit | R-B4: a one-node cluster (REQ-014 AC1) cannot meet 3 replicas on distinct nodes with majority writes (REQ-011 AC1, AC2); the effective replication factor is undefined | REQ-011; REQ-014 | blocking | Open: needs smari's decision |
+| 2 | product | requirement-fit | UX-B1: whether `cluster` admin includes collection permissions, and how a collection's creator gets write, is undefined | REQ-017 AC1, AC3; REQ-001 AC9 | blocking | Open: needs smari's decision (protected area) |
+| 2 | product | requirement-fit | UX-B2: permission is checked before existence, so absent collections give `PERMISSION_DENIED` instead of collection-not-found; whether grants survive a drop is undefined | REQ-001 AC6; REQ-002 AC10; REQ-003 AC3 | blocking | Open: needs smari's decision (protected area) |
+| 2 | product | requirement-fit | UX-B3: nothing stops revoking the last cluster-admin credential, which locks the cluster; the `ListCredentials` empty-state claim is false | REQ-016 AC5; REQ-014 AC6 | blocking | Open: needs smari's decision (refuse with a code, or a recovery path) |
+| 2 | product | requirement-fit | UX-B4: "a secret of at least 32 bytes" (UX-002 O0) is not marked proposed | STD-001 rule 6 | blocking | Open: mechanical fix |
+| 2 | product | requirement-fit | 12 advisories on requirements (compound criteria, approximate-mode completeness in REQ-004 AC2, permission terms, audit list and priority, missing failure cases, secret-based credentials assumed before ADR-013, reference hardware, PRD milestone wording, change note placement, precision) and 16 on interface specs (audit retention setting, endpoint security, trace export, state reasons, message actions, grammar terminals and offset unit, optional metric vs spec, retry semantics, partial results on slow shards, runtime damage and plaintext refusal outcomes, quota reset, audit outcomes and paging, node state diagram, O0 wording, environment variable scope, REQ-008 to UX-002 link, secret notice field) | review reports, round 2 | advisory | Open |
 
 ## Approvals
 
@@ -140,5 +151,27 @@ Written at pre-development.
 |---|---|---|---|---|
 
 ## Hand-off
+
+Handed to smari on 2026-12-15, after review round 2 of the product stage raised 8 blocking findings (AGENTS.md "Limits").
+
+**What was tried.** Round 1 (two fresh reviewers, split into requirements and interface specifications) raised 15 blocking and 25 advisory findings. All were fixed or dismissed with a reason in commit `23b9359`. Round 2 (two new fresh reviewers) verified those fixes and raised 8 new blocking findings, listed in Reviews.
+
+**Why it stopped.** Six of the eight are product decisions that only smari can make. Two are mechanical:
+
+| Finding | Decision needed from smari | Proposed answer |
+|---|---|---|
+| UX-B1 | Does `cluster` admin include every collection permission? How does a collection's creator get `write`? | Cluster admin includes all collection permissions; no automatic grant to the creator |
+| UX-B2 | Is existence checked before permission, which reveals collection names to callers without access? Do grants survive a drop? | Existence first (names are not secret in v1); a drop removes every grant on the collection |
+| UX-B3 | Refuse revoking the last cluster-admin credential, or offer a recovery path? | Refuse, with `LAST_CLUSTER_ADMIN` |
+| R-B3 | A search that is not exact, on a metric with no index: approximate (fails, there is no index), exact, or rejected? | Exact, stated as the one exception to REQ-004 AC8 |
+| R-B4 | Replication factor of a one-node or two-node cluster | Effective factor is min(configured, nodes); shards are reported under-replicated until enough nodes join |
+| R-B2 | Default when shards are down during a search (fail, or partial), and per request or configured? What does "ready" mean? | Fail by default, partial per request; ready means joined and all local shards recovered or reported offline |
+| R-B1, UX-B4 | None. Mechanical: list every proposed value under its item's Open questions, and mark the 32-byte minimum | — |
+
+**Also waiting on smari:** about 70 values marked "(proposed)" across the requirements and interface specifications, and the open decisions planned for pre-development (byte order, storage engine and Raft built here or not, wire protocol, authentication mechanism).
+
+**Branch:** `cr-002-artemis-v1-design` on top of `cr-001-adopt-knowledge-loop`. Items stay `draft`; none moved to `proposed`.
+
+**To resume:** smari answers the table (or says "take the proposed answers"). Then an agent applies the answers and the advisories, clears `handoff`, and runs a fresh review round.
 
 ## Outcome
