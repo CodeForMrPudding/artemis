@@ -1,0 +1,43 @@
+---
+id: REQ-020
+type: requirement
+title: Audit log
+status: draft
+owner: smari
+created: 2026-12-15
+priority: should
+milestone: v1
+links:
+  decisions: []
+  requirements: [REQ-015, REQ-016, REQ-017]
+  designs: [PRD-001]
+  ux: [UX-002]
+  test_specs: []
+  guides: []
+  standards: []
+  plans: []
+  pipelines: []
+  changes: [CR-002]
+  code: []
+  tests: []
+acceptance:
+  - AC1: Every administration operation (create or drop collection, node join or decommission, credential or permission change), every failed authentication and every permission denial is written to the audit log with time, identity, operation, target and outcome
+  - AC2: Audit events never contain secrets, vectors or metadata values
+  - AC3: No Artemis operation edits or deletes audit events
+---
+
+## Why
+
+Operators must be able to answer who changed what and who was refused (spec.md section 6.12).
+
+## What
+
+Artemis records sensitive operations in an append-only audit log.
+
+## Out of scope
+
+- Shipping audit events to an external system; operators collect the log with their own tools.
+
+## Open questions
+
+- (smari) Should successful data reads of restricted collections also be audited? spec/12 mentions "access to restricted collections".

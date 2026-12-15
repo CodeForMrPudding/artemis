@@ -1,0 +1,46 @@
+---
+id: REQ-013
+type: requirement
+title: Read consistency
+status: draft
+owner: smari
+created: 2026-12-15
+priority: must
+milestone: v1
+links:
+  decisions: []
+  requirements: [REQ-002, REQ-003, REQ-004, REQ-011]
+  designs: [PRD-001]
+  ux: [UX-001]
+  test_specs: []
+  guides: []
+  standards: []
+  plans: []
+  pipelines: []
+  changes: [CR-002]
+  code: []
+  tests: []
+acceptance:
+  - AC1: By default, a key read reflects every write acknowledged before the read began
+  - AC2: 'By default (strong), a search reflects every write acknowledged before the search began: new and replaced records are eligible and deleted records are absent'
+  - AC3: A search may ask for bounded consistency; it then reflects every write acknowledged at least 1 s (proposed) before it began and may be served by any replica
+  - AC4: Every response states the consistency level it was served at
+---
+
+## Why
+
+Clients must know whether a write they just made is visible. spec.md section 9 leaves the consistency model open; this requirement fixes it from the client's side.
+
+## What
+
+Reads and searches are strongly consistent by default. Searches may opt into bounded staleness in exchange for lower latency and load spread across replicas.
+
+## Out of scope
+
+- Transactions across keys.
+- Session guarantees beyond what strong reads already give.
+
+## Open questions
+
+- (smari) Strong-by-default search (proposed) means recent writes must be searchable before an index catches up. Accept that cost, or make bounded the default for search?
+- (smari) Confirm the 1 s staleness bound.

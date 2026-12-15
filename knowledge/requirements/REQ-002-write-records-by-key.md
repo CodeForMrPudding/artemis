@@ -1,0 +1,53 @@
+---
+id: REQ-002
+type: requirement
+title: Write records by key
+status: draft
+owner: smari
+created: 2026-12-15
+priority: must
+milestone: v1
+links:
+  decisions: []
+  requirements: [REQ-001, REQ-003, REQ-006, REQ-007, REQ-009, REQ-013, REQ-022, REQ-027]
+  designs: [PRD-001]
+  ux: [UX-001]
+  test_specs: []
+  guides: []
+  standards: []
+  plans: []
+  pipelines: []
+  changes: [CR-002]
+  code: [storage/src/main/java/io/artemis/storage/Key.java, storage/src/main/java/io/artemis/storage/Vector.java, storage/src/main/java/io/artemis/storage/VectorRecord.java, storage/src/main/java/io/artemis/storage/StorageEngine.java]
+  tests: [storage/src/test/java/io/artemis/storage/KeyTest.java, storage/src/test/java/io/artemis/storage/VectorTest.java, storage/src/test/java/io/artemis/storage/VectorRecordTest.java]
+acceptance:
+  - AC1: A put with a key, a vector and metadata stores the record; a later read by that key returns the same key, the same vector bit for bit, and the same metadata
+  - AC2: A put to a key that already holds a record replaces the whole record, vector and metadata together
+  - AC3: A delete removes the record so a later read returns not-found; deleting an absent key succeeds and changes nothing
+  - AC4: A key of 1 to 1024 bytes is accepted; an empty or longer key is rejected and the error states its length and the limit
+  - AC5: A vector whose length differs from the collection's dimension is rejected and the error states both lengths
+  - AC6: A vector with a NaN or infinite component is rejected and the error names the position of the first such component
+  - AC7: Metadata is a map from field name to string value; metadata with more than 64 fields (proposed), a field name over 128 bytes (proposed) or a value over 1024 bytes (proposed) is rejected and the error names the limit exceeded
+  - AC8: A put or delete returns success only after it is durable as REQ-009 defines and replicated as REQ-011 defines
+  - AC9: Repeating the same put or delete gives the same final state as doing it once, so a client may retry after a timeout
+---
+
+## Why
+
+Artemis stores vectors addressed by a key, like a key-value store (spec.md section 2). Applications need to add, replace and remove those records reliably, and they need a clear answer when input is invalid.
+
+## What
+
+A client puts a record (key, vector, metadata) into a collection, replacing any record with the same key, and deletes records by key. Keys are raw bytes. Vectors are float32 components, all finite, with the collection's dimension. Metadata is string-valued and is what filtered search (REQ-006) matches on.
+
+## Out of scope
+
+- Batch or bulk import of many records in one request (not requested yet).
+- Conditional writes (put-if-absent, compare-and-set).
+- Partial updates of metadata without resending the vector.
+- Opaque payload bytes: REQ-022.
+
+## Open questions
+
+- (smari) Confirm the proposed metadata limits in AC7.
+- (smari) Metadata values are strings today (`VectorRecord`). Should v1 also support numbers and booleans, which range filters (REQ-006) would need?

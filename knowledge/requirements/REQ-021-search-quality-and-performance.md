@@ -1,0 +1,45 @@
+---
+id: REQ-021
+type: requirement
+title: Search quality and performance targets
+status: draft
+owner: smari
+created: 2026-12-15
+priority: must
+milestone: v1
+links:
+  decisions: []
+  requirements: [REQ-004, REQ-006, REQ-010]
+  designs: [PRD-001]
+  ux: [UX-001]
+  test_specs: []
+  guides: []
+  standards: []
+  plans: []
+  pipelines: []
+  changes: [CR-002]
+  code: []
+  tests: []
+acceptance:
+  - AC1: 'On the reference data set (proposed: 1 million vectors of dimension 768) approximate top-10 search reaches recall@10 of at least 0.95 (proposed) against exact search'
+  - AC2: On the reference data set and hardware, approximate top-10 search answers at p95 within 20 ms (proposed) at 100 searches per second (proposed)
+  - AC3: A shard leader sustains at least 5,000 puts per second (proposed) of 768-dimension vectors at the default sync policy
+  - AC4: A collection exposes a recall-versus-latency setting, per collection and per search; raising it never lowers recall on the reference data set
+---
+
+## Why
+
+Approximate search trades accuracy for speed. Without numbers, neither the index choice nor its tuning can be judged (spec.md sections 6.3 and 6.4).
+
+## What
+
+Artemis meets stated recall, latency and write throughput targets on a reference data set and hardware, and lets clients tune recall against latency.
+
+## Out of scope
+
+- Targets for exact mode, which is bounded by data size.
+
+## Open questions
+
+- (smari) Every number here is a proposal. Set the reference data set, hardware and targets.
+- (smari) Which public benchmark data set, if any, should be the reference?

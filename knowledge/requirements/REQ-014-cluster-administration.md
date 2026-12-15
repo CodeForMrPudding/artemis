@@ -1,0 +1,48 @@
+---
+id: REQ-014
+type: requirement
+title: Cluster administration
+status: draft
+owner: smari
+created: 2026-12-15
+priority: must
+milestone: v1
+links:
+  decisions: []
+  requirements: [REQ-001, REQ-008, REQ-009, REQ-012, REQ-015, REQ-017]
+  designs: [PRD-001]
+  ux: [UX-002]
+  test_specs: []
+  guides: []
+  standards: []
+  plans: []
+  pipelines: []
+  changes: [CR-002]
+  code: [node/src/main/java/io/artemis/node/Application.java, node/src/main/resources/application.yml]
+  tests: [node/src/test/java/io/artemis/node/NodeTest.java]
+acceptance:
+  - AC1: A single node started with no peers forms a one-node cluster that serves every operation (proposed, for development)
+  - AC2: A new cluster forms from 3 or 5 nodes each started with the addresses of the others
+  - AC3: A node started with the address of any existing node joins the cluster without other nodes restarting
+  - AC4: Cluster status lists every node with its state (joining, up, down, leaving), its shard replica count and data size, plus the number of shards below their replication factor
+  - AC5: The operator can decommission a node and see its progress as replicas still to move
+  - AC6: Administration operations are separate from data operations, so permissions can grant one without the other (REQ-017)
+  - AC7: Every node reads its settings from its configuration file and environment, and a setting it does not recognise stops start-up with the setting's name in the error (proposed)
+---
+
+## Why
+
+Operators need to form a cluster, grow or shrink it and see its health without editing internals (spec.md section 6.1, cluster admin endpoints).
+
+## What
+
+Artemis offers administration operations for cluster formation, membership, status and decommissioning, separate from data operations.
+
+## Out of scope
+
+- A graphical console.
+- Rolling upgrades between versions (not requested yet).
+
+## Open questions
+
+- (smari) Confirm the single-node development mode (AC1) and strict configuration checking (AC7).

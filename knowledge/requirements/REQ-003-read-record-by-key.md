@@ -1,0 +1,41 @@
+---
+id: REQ-003
+type: requirement
+title: Read a record by key
+status: draft
+owner: smari
+created: 2026-12-15
+priority: must
+milestone: v1
+links:
+  decisions: []
+  requirements: [REQ-002, REQ-007, REQ-013]
+  designs: [PRD-001]
+  ux: [UX-001]
+  test_specs: []
+  guides: []
+  standards: []
+  plans: []
+  pipelines: []
+  changes: [CR-002]
+  code: [storage/src/main/java/io/artemis/storage/StorageEngine.java]
+  tests: []
+acceptance:
+  - AC1: A read by key returns the record's key, vector and metadata exactly as the last acknowledged put stored them
+  - AC2: A read of a key that was never put, or was deleted, returns a not-found result, distinct from an error
+  - AC3: A read on a collection that does not exist fails with collection-not-found
+  - AC4: A read reflects every write to that key acknowledged before the read began, at the default consistency of REQ-013
+---
+
+## Why
+
+Applications fetch a known record directly, without a similarity search (spec.md section 4, key lookup).
+
+## What
+
+A client reads one record by collection and key.
+
+## Out of scope
+
+- Reading several keys in one request.
+- Range scans over keys for clients (the storage engine's ordered scan is internal).
