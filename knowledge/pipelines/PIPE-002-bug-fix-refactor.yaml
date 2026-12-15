@@ -1,0 +1,34 @@
+id: PIPE-002
+type: pipeline
+title: Bug fix or refactor
+status: draft
+owner: smari
+created: 2026-12-15
+links:
+  changes: [CR-001]
+
+pipeline: bug-fix-refactor
+trigger: [change-request, incident]
+stages:
+  - id: intake
+    steps: [capture, impact-assessment]
+    review: { lenses: [requirement-fit], loop: per-step }
+    produces: [change]
+    routes_to: impact.entry_stage
+    escalate_to: standard-product-development   # if a requirement or design changes, re-enter PIPE-001 at that layer
+  - id: development
+    agent: org-default
+    produces: [plan, test-spec, code, tests]  # plan in the CR, then a regression case in the affected test spec, then code
+    retries: 3
+    handoff: item-owner
+    max_bounces: 2
+    review: { lenses: [requirement-fit, architecture-standards, security, reliability], loop: per-pr }
+  - id: testing
+    run: ci
+    verify_against: test-spec
+    test_levels: [unit, functional, integration, security, performance]
+    on_gap: raise-change-request
+  - id: release
+    environments: [production]
+    gates: [evidence-complete, release-approval]
+knowledge_base: write-on-review-pass

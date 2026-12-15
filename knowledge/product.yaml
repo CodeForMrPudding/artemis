@@ -1,0 +1,56 @@
+product: artemis
+name: Artemis
+description: >
+  A distributed, horizontally scalable database that stores high-dimensional
+  vectors by key and retrieves them by similarity, with sharding, per-shard
+  Raft replication and automatic rebalancing, built without an embedded
+  third-party vector-search engine.
+knowledge_layout: monorepo-folder
+repos:
+  - name: artemis (local, no remote)
+    role: code + knowledge
+    knowledge_path: knowledge/
+owners:
+  default: smari
+required_artifacts:        # every pipeline stage with this id must produce these
+  intake: [change]
+  product: [requirement, ux]
+  pre-development: [design, test-spec, guide]
+  development: [code, tests]
+milestones:                # allowed requirement milestones; a delivery plan assigns them
+  - unscheduled            # not yet placed
+  - v1                     # spec.md "Goals"
+  - later                  # spec.md "Non-Goals (initially)" and "if/when" items
+gates_available:
+  - evidence-complete
+  - release-approval
+agents_available:
+  - claude-code
+approvers:                 # who holds each approval named in a pipeline
+  product-owner: smari
+  architecture-board: smari
+  release-approval: smari
+mandatory_gates:           # no pipeline may drop these
+  release: [release-approval]
+test_levels:               # every test spec has a section per level, plus Use cases
+  - unit
+  - functional
+  - integration
+  - security
+  - performance
+lenses_available:          # checklists: knowledge-loop skill references/lenses.md; reliability in AGENTS.md
+  - requirement-fit
+  - architecture-standards
+  - security
+  - reliability
+id_prefixes:
+  requirement: REQ
+  decision: ADR
+  change: CR
+  pipeline: PIPE
+  design: [DES, PRD, ARCH]
+  plan: PLAN
+  guide: GUIDE
+  standard: STD
+  ux: UX
+  test-spec: TST

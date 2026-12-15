@@ -1,0 +1,45 @@
+id: PIPE-001
+type: pipeline
+title: Standard product development
+status: draft
+owner: smari
+created: 2026-12-15
+links:
+  changes: [CR-001]
+
+# Lenses must be listed under lenses_available in product.yaml. reliability is Artemis-specific (AGENTS.md).
+
+pipeline: standard-product-development
+trigger: [change-request]
+stages:
+  - id: intake
+    steps: [capture, impact-assessment]
+    review: { lenses: [requirement-fit], loop: per-step }     # intake has no approval
+    produces: [change]
+    routes_to: impact.entry_stage        # product | pre-development | development
+  - id: product
+    steps: [discovery, requirements, product-definition, ux-design]
+    produces: [requirement, ux, design]   # design: the product definition (PRD)
+    review: { lenses: [requirement-fit], loop: per-step }
+    approval: product-owner             # approvers in product.yaml
+  - id: pre-development
+    steps: [architecture, spec, design, test-spec, user-guide, implementation-plan]
+    produces: [decision, design, test-spec, guide, plan]
+    review: { lenses: [requirement-fit, architecture-standards, security, reliability], loop: per-step }
+    approval: architecture-board        # approvers in product.yaml
+  - id: development
+    agent: org-default
+    produces: [code, tests]             # tests implement the test spec's cases
+    retries: 3
+    handoff: item-owner
+    max_bounces: 2
+    review: { lenses: [requirement-fit, architecture-standards, security, reliability], loop: per-pr }
+  - id: testing
+    run: ci
+    verify_against: test-spec
+    test_levels: [unit, functional, integration, security, performance]
+    on_gap: raise-change-request
+  - id: release
+    environments: [production]
+    gates: [evidence-complete, release-approval]
+knowledge_base: write-on-review-pass     # artifacts commit to the CR branch when review passes; the main branch only by merge after approval
