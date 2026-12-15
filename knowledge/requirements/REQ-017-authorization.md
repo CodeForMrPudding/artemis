@@ -21,10 +21,10 @@ links:
   code: []
   tests: []
 acceptance:
-  - AC1: Permissions grant read, write or admin on a named collection, or cluster administration; a request without the needed permission is rejected with permission-denied and executes nothing
+  - AC1: Permissions grant read, write or admin on a named collection, or cluster administration; a request without the needed permission is rejected with permission-denied and executes nothing; UX-001 and UX-002 name the permission each operation needs
   - AC2: A permission change takes effect on every node within 10 s (proposed)
   - AC3: Listing collections returns only collections the caller can read
-  - AC4: Every permission-denied response is written to the audit log
+  - AC4: Permission denials are audited as REQ-020 AC1 defines
 ---
 
 ## Why

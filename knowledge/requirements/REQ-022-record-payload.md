@@ -22,7 +22,7 @@ links:
   tests: []
 acceptance:
   - AC1: A put may carry opaque payload bytes of up to 1 MiB (proposed); a read by key returns them unchanged
-  - AC2: Search results include the payload only when the request asks for it
+  - AC2: Search results include the payload only when the request asks for it (proposed)
   - AC3: Payload bytes are never searched or filtered on
 ---
 

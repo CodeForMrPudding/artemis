@@ -18,10 +18,10 @@ links:
   plans: []
   pipelines: []
   changes: [CR-002]
-  code: []
+  code: [node/src/main/resources/logback.xml]
   tests: []
 acceptance:
-  - AC1: Each node exposes metrics in Prometheus text format (proposed) covering request count and latency by operation, errors by code, shard count and size, Raft leaders and replication lag, rebalancing moves in progress, and index build queue depth
+  - AC1: Each node exposes metrics in Prometheus text format (proposed) covering request count and latency by operation, errors by code, shard count and size, Raft leaders and replication lag, rebalancing moves in progress, and index build queue depth, and cache hit rates
   - AC2: Logs are structured, one JSON event per line (proposed), with time, level, node, module and the request id when there is one
   - AC3: A sampled request's trace covers the receiving node, query planning and each shard contacted, across nodes; the sampling rate is configurable
   - AC4: A liveness endpoint reports whether the process runs; a readiness endpoint reports whether the node has joined and recovered its shards, and is not ready during recovery

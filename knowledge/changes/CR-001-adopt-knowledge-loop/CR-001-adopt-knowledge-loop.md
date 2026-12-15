@@ -21,7 +21,7 @@ links:
   standards: [STD-001, STD-002, STD-003]
   plans: []
   pipelines: [PIPE-001, PIPE-002]
-  changes: []
+  changes: [CR-002]
   code: [tools/kb/validate.py]
   tests: []
 ---

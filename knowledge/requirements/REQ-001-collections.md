@@ -9,7 +9,7 @@ priority: must
 milestone: v1
 links:
   decisions: []
-  requirements: [REQ-002, REQ-004, REQ-005, REQ-014, REQ-017]
+  requirements: [REQ-002, REQ-004, REQ-005, REQ-014, REQ-017, REQ-019, REQ-020]
   designs: [PRD-001]
   ux: [UX-001]
   test_specs: []
@@ -21,14 +21,15 @@ links:
   code: []
   tests: []
 acceptance:
-  - AC1: Creating a collection with a name, a dimension and a default metric makes it available for writes and searches; describing it returns the name, dimension, default metric, index configuration and record count
+  - AC1: Creating a collection with a name, a dimension and a default metric makes it available for writes and searches; describing it returns the name, dimension, default metric, index configuration and record count (record count proposed)
   - AC2: Creating a collection whose name already exists is rejected, and the existing collection and its records are unchanged
   - AC3: A collection name of 1 to 64 (proposed) characters from letters, digits, '_' and '-', starting with a letter, is accepted; any other name is rejected and the error states the rule
   - AC4: A dimension from 1 to 4096 (proposed) is accepted; a dimension outside that range is rejected and the error states the range
   - AC5: Listing collections returns every collection the caller can read exactly once, with its name and dimension
   - AC6: Dropping a collection removes it and all its records; later reads, writes and searches on it fail with collection-not-found, and dropping an absent collection fails the same way
   - AC7: No operation changes a collection's dimension after creation; creating a collection under an existing name with a different dimension is rejected as in AC2
-  - AC8: Once create or drop returns success through any node, every node in the cluster treats the collection as existing or absent accordingly
+  - AC8: Once create or drop returns success, every node in the cluster treats the collection as existing or absent accordingly
+  - AC9: Creating and dropping a collection are administration operations and need cluster administration permission (REQ-017 AC1; proposed); describing a collection needs read permission on it
 ---
 
 ## Why
@@ -49,4 +50,6 @@ Clients create, describe, list and drop collections. A collection has a name, a 
 
 - (smari) Confirm the proposed name rule and the dimension range 1 to 4096 in AC3 and AC4.
 - (smari) Can the default metric or index configuration change after creation, for example with a background rebuild? spec/09 asks whether schema changes are versioned.
-- (smari) Should index configuration be part of this requirement's interface, or chosen automatically until ADR on the v1 index (planned in CR-002) settles the knobs?
+- (smari) Should index configuration be part of this requirement's interface, or chosen automatically until the decision on the v1 index (ADR-009, planned in CR-002) settles the knobs?
+- (smari) Is the record count in a collection description (AC1) wanted? It is proposed.
+- (smari) AC9: creating and dropping collections need cluster administration (proposed), because no collection permission can exist before the collection does. Alternatively a separate create-collection permission.

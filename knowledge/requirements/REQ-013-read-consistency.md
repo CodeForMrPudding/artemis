@@ -22,9 +22,9 @@ links:
   tests: []
 acceptance:
   - AC1: By default, a key read reflects every write acknowledged before the read began
-  - AC2: 'By default (strong), a search reflects every write acknowledged before the search began: new and replaced records are eligible and deleted records are absent'
-  - AC3: A search may ask for bounded consistency; it then reflects every write acknowledged at least 1 s (proposed) before it began and may be served by any replica
-  - AC4: Every response states the consistency level it was served at
+  - AC2: 'By default (strong, proposed), a search reflects every write acknowledged before the search began: new and replaced records are eligible, and a record deleted by such a write never appears'
+  - AC3: A search may ask for bounded consistency; it then reflects every write acknowledged at least 1 s (proposed) before it began, possibly missing later ones
+  - AC4: Every read and search response states the consistency level it was served at; writes have no consistency level
 ---
 
 ## Why

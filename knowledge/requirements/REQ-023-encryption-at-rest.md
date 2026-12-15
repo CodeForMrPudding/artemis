@@ -22,7 +22,7 @@ links:
   tests: []
 acceptance:
   - AC1: With at-rest encryption enabled, no record, index or log file on disk contains a vector, metadata value or payload in the clear
-  - AC2: Encryption keys can be rotated without downtime
+  - AC2: Encryption keys can be rotated with no request failing during the rotation
 ---
 
 ## Why

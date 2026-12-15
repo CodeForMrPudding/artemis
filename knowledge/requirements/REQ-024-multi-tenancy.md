@@ -21,8 +21,8 @@ links:
   code: []
   tests: []
 acceptance:
-  - AC1: A tenant can never read, list or infer another tenant's collections or records
-  - AC2: One tenant's load cannot push another tenant's p99 latency beyond its own limits
+  - AC1: No response to a tenant reveals the name, existence, count or content of another tenant's collections or records
+  - AC2: Under any load from other tenants, a tenant's p99 latency stays within 1.5 times (proposed) its p99 when it runs alone
 ---
 
 ## Why

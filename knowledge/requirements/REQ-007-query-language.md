@@ -40,7 +40,7 @@ Artemis accepts statements in a small query language covering lookup, put, delet
 ## Out of scope
 
 - SQL compatibility and joins (spec.md section 2, non-goals).
-- Statements that change collections; those use the administration API (REQ-014, UX-002).
+- Statements that create, drop or describe collections; those are structured requests only (REQ-001, UX-001; proposed).
 - Multi-statement scripts and transactions.
 
 ## Open questions

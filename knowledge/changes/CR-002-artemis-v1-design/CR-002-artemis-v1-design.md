@@ -21,7 +21,7 @@ links:
   standards: []
   plans: []
   pipelines: []
-  changes: []
+  changes: [CR-001]
   code: []
   tests: []
 ---
@@ -36,7 +36,7 @@ Source material, all at commit `deee400`:
 
 - `spec.md`: goals, non-goals, data model, query model, the 12 modules and their interactions, open questions.
 - `spec/01` to `spec/12`: per-module purpose, responsibilities, dependencies, open questions.
-- `.learning/journal.md`: codec requirements smari added on 2026-10-28 (CPU-efficient, fully off-heap, native endianness); the pending recommendation of explicit little-endian and encoding into caller-owned off-heap memory; the proposed log-structured storage substrate (components C1 to C7); collection configuration and payload deferred in code; native image needing Visual Studio Build Tools on Windows.
+- `.learning/journal.md`: codec requirements smari added on 2026-10-28 (CPU-efficient, fully off-heap, native endianness); the pending recommendation of explicit little-endian and encoding into caller-owned off-heap memory, which smari has not decided (CR-001 Impact assessment); the proposed log-structured storage substrate (components C1 to C7); collection configuration and payload deferred in code; native image needing Visual Studio Build Tools on Windows.
 - Existing code in `storage/` and `node/`.
 
 ## Impact assessment
@@ -53,10 +53,12 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 | REQ-023 to REQ-027 | New. Later features: encryption at rest, multi-tenancy, cross-region replication, custom metrics, embedding provider hook |
 | UX-001 | New. Query language and client API: grammar, structured requests, states, error catalogue |
 | UX-002 | New. Cluster operation: node configuration, administration operations, monitoring endpoints, states, operator messages |
-| Existing code | Traced, not changed: `Key`, `Vector`, `VectorRecord`, `StorageEngine` (REQ-002, REQ-003); `RecordCodec`, `CorruptRecordException`, `StorageConfiguration` (REQ-009); `node` application and `application.yml` (REQ-014) |
-| `spec.md`, `spec/` | Not changed here. Superseded by PRD-001 and the REQs now, and by ARCH-001, the ADRs and the DES items at pre-development; a later CR removes them |
+| Existing code | Traced, not changed: `Key`, `Vector`, `VectorRecord`, `StorageEngine` (REQ-002); `StorageEngine`, `CloseableIterator` (REQ-003); `RecordCodec`, `CorruptRecordException`, `StorageConfiguration` (REQ-009); `node` application, `application.yml`, `StorageConfiguration` (REQ-014); `logback.xml` (REQ-015). `RecordCodecTest` is linked to REQ-009 but is `@Disabled` until the codec is built |
+| `spec.md`, `spec/` | Not changed here. Superseded by PRD-001 and the REQs once smari approves them, and by ARCH-001, the ADRs and the DES items at pre-development; a later CR removes them |
 
 **Entry stage:** product, PIPE-001, because the change defines product behavior (requirements and interfaces) where none is recorded yet.
+
+**Interface specifications and guides for later features.** REQ-023 to REQ-027 (milestone `later`) are client- or operator-facing but get no UX specification or guide now. Their interfaces depend on v1 decisions not yet made (index, authentication, wire protocol), so they are written by the CR that schedules each feature; until then their acceptance criteria are the record.
 
 **Proposed values.** Many acceptance criteria carry numbers marked "(proposed)": limits, timeouts and performance targets `spec.md` does not give. Each is listed under its item's Open questions for smari to confirm or change at approval.
 
@@ -66,11 +68,11 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 |---|---|---|
 | ARCH-001 | Architecture from `spec.md` sections 5 to 7: modules, boundaries, interactions, request paths, deployment | — |
 | ADR-001 | Runtime: Java 25, Micronaut 5, GraalVM native image | Record as built |
-| ADR-002 | Engines built in this repository, no embedded vector-search or storage engine | Record from `spec.md` section 1 |
+| ADR-002 | What is built in this repository | No embedded vector-search engine is fixed by `spec.md` section 1; storage engine built here versus embedded is open (spec/05). Recommendation: build it here |
 | ADR-003 | Storage substrate | Log-structured: write-ahead log, memtable, immutable segments, manifest, compaction (journal proposal) |
-| ADR-004 | Persisted byte order and memory | Explicit little-endian; off-heap through the Foreign Function and Memory API (journal recommendation; smari asked for native endianness) |
+| ADR-004 | Persisted byte order and memory | smari decides: smari asked for native endianness; the journal recommends explicit little-endian (the same bytes on x86 and ARM, safe to ship between nodes). Off-heap through the Foreign Function and Memory API either way |
 | ADR-005 | Replication: one Raft group per shard (Multi-Raft) | Record from `spec.md` section 6.7 |
-| ADR-006 | Raft implementation | Written here, consistent with ADR-002 (spec/07 lists it open) |
+| ADR-006 | Raft implementation | Open (spec/07: from scratch or an adapted library). Recommendation: written here |
 | ADR-007 | Metadata service on its own Raft group | Record from `spec.md` section 6.9 |
 | ADR-008 | v1 partitioning | Hash of key; similarity-aware partitioning later (spec/06) |
 | ADR-009 | v1 approximate index | HNSW with exact search as the fallback and correctness baseline (spec/04) |
@@ -80,6 +82,8 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 | ADR-013 | Client authentication mechanism | Open: API keys, mutual TLS or tokens (REQ-016) |
 | ADR-014 | Vector kernels | Open: Java Vector API (incubator) or scalar code the compiler vectorizes; native image support decides |
 | ADR-015 | Observability libraries | Open: Micrometer and OpenTelemetry, or others (REQ-015) |
+| ADR-016 | Write-ahead log and Raft log | Open (spec.md section 6.5, spec/05): one log serving both, or Raft log applied into a separate storage log; and how long each is kept. Protected area |
+| ADR-017 | Index build timing | Open (spec/04): synchronous on write, or background with exact search over records not yet indexed. Drives the cost of strong search (REQ-013 AC2) |
 | DES-001 to DES-012 | One design per module of `spec.md` section 6, each with interfaces, data model, failure handling, performance budgets | — |
 | DES-013 | Record binary format and codec (`RecordCodec`), from the journal's codec requirements | — |
 | TST-001 onward | One test specification per feature and per module with logic | — |
@@ -102,6 +106,33 @@ Written at pre-development.
 
 | Round | Stage | Lens | Finding | Cites | Severity | Decision |
 |---|---|---|---|---|---|---|
+| 1 | intake | requirement-fit | REQ-023 to REQ-027 are user-facing but have no UX specification, and the CR does not say why | AGENTS.md Stages | blocking | Fixed: CR says their UX specifications and guides are written by the CR that schedules each feature |
+| 1 | product | requirement-fit | PRD-001 states storage and consensus are built in-house; spec/05 and spec/07 leave that open; ADR-002 cited the wrong source | spec.md section 1; spec/05; spec/07; STD-001 rule 6 | blocking | Fixed: PRD-001 limits the fact to vector search, marks the rest proposed with an Open question; ADR-002 and ADR-006 rows re-cited |
+| 1 | product | requirement-fit | REQ-004 AC10 (deleted records never appear) contradicts bounded search (REQ-013 AC3) | REQ-004; REQ-013 | blocking | Fixed: moved into REQ-013 AC2, which owns strong search; REQ-004 AC10 is now the sharded exact-search criterion and AC11 states the mode |
+| 1 | product | requirement-fit | Create and drop collection placed in both client and administration interfaces, with no permission for creating a collection that does not exist | REQ-001, REQ-007, REQ-008, REQ-014, REQ-017, REQ-020 | blocking | Fixed: structured client-API requests needing cluster admin (REQ-001 AC9, proposed); REQ-007, REQ-014 AC6, REQ-017 AC1 aligned; both UX operation tables name the permission per operation |
+| 1 | product | requirement-fit | About 15 values and behaviors with no source and no "(proposed)" mark | lenses.md (invented facts); STD-001 rule 6 | blocking | Fixed: each marked "(proposed)" in its criterion and listed under Open questions; REQ-006 AC4 names the spec/02 conflict |
+| 1 | product | requirement-fit | Storage quota per collection has no source; spec/01's per-client request quotas are missing | spec/01 | blocking | Fixed: REQ-019 AC3 adds request quotas per credential (proposed period); the storage quota is marked proposed with an Open question |
+| 1 | product | requirement-fit | Compound criteria in several requirements | STD-001 rule 5 | advisory | Partly fixed: REQ-004 AC7, REQ-010 AC3, REQ-011 AC6, REQ-012 AC4, REQ-018 AC1 split. Dismissed for REQ-001 AC1, AC6, REQ-002 AC3, REQ-016 AC3: each pairs an outcome with its own failure branch and stays one test |
+| 1 | product | requirement-fit | Missing numbers or definitions (node capacity, split disruption, convergence times, sync interval, recall monotonicity, later-item lags) | STD-001 rules 3, 5 | advisory | Fixed: each given a definition or a proposed number |
+| 1 | product | requirement-fit | Tension between failover and "keeps serving", and between moves and splits | REQ-010, REQ-011, REQ-012 | advisory | Fixed: REQ-011 AC3 serves again after failover; splits and merges cause no failures, only up to 1 s of delay |
+| 1 | product | requirement-fit | Missing scope: space reclaim, overload, writes to absent collections, response size, cache metric, audit retention, GPU | spec/03, 04, 05, 10, 11 | advisory | Fixed: REQ-002 AC10, AC11; REQ-008 AC7, AC8; REQ-015 AC1; REQ-020 AC3; GPU under Out of scope in REQ-005 and REQ-021 |
+| 1 | product | requirement-fit | "Development mode" undefined | STD-001 rule 2 | advisory | Fixed: defined once in REQ-018 AC1; REQ-016 AC6 keeps authentication in it |
+| 1 | product | requirement-fit | REQ-008 and REQ-013 state placement ("any node", "any replica") | STD-001 rule 4 | advisory | Fixed: "any instance that serves the client API"; bounded search no longer names replicas |
+| 1 | product | requirement-fit | Facts stated twice (REQ-003 AC4, REQ-016 AC3, REQ-017 AC4) | STD-001 rule 7 | advisory | Fixed: they now point to REQ-013 AC1 and REQ-020 AC1. Dismissed for REQ-001 AC7, which applies AC2 to a case a reader would otherwise ask about |
+| 1 | product | requirement-fit | Principle 3 claims mode is always reported, with no criterion; "fast" | STD-001 rule 3 | advisory | Fixed: REQ-004 AC11; Users table cites REQ-021 |
+| 1 | product | requirement-fit | REQ-001 cites REQ-019 without a link | STD-002 | advisory | Fixed: linked both ways |
+| 1 | intake | requirement-fit | No planned item for the write-ahead log and Raft log relationship, or for index build timing | spec.md section 6.5; spec/04; spec/05 | advisory | Fixed: ADR-016 and ADR-017 planned |
+| 1 | intake | requirement-fit | `CloseableIterator` and `logback.xml` untraced; disabled test linked; "superseded now" | STD-002 | advisory | Fixed: traced to REQ-003 and REQ-015; disabled test noted; "once approved" |
+| 1 | product | requirement-fit | UX: developer-visible criteria in no flow (REQ-007, REQ-008, REQ-013 AC1, REQ-017 AC3, REQ-022 AC3) | lenses.md UX | blocking | Fixed: flow F7 for statements; other criteria added to F3, F6, F8, F9; float32 rounding rule stated |
+| 1 | product | requirement-fit | UX: REQ-021 AC4 recall setting has no field | REQ-021 AC4 | blocking | Fixed: `search_effort` per collection, `effort` per search, `WITH EFFORT n` (proposed) |
+| 1 | product | requirement-fit | UX: only search states its consistency level | REQ-013 AC4 | blocking | Fixed: `Get` returns `consistency`; REQ-013 AC4 says writes have none |
+| 1 | product | requirement-fit | UX: permission per operation undefined; create and drop placement contradicts REQ-007 | REQ-007; REQ-014 AC6; REQ-017 AC1 | blocking | Fixed with the matching requirement finding above |
+| 1 | product | requirement-fit | UX: no way to obtain the first credential; development mode and authentication unclear | REQ-016 AC1 | blocking | Fixed: REQ-016 AC5 and AC6; UX-002 flow O0 and `artemis.security.initial-admin-secret` (proposed) |
+| 1 | product | requirement-fit | UX: missing surfaces and unexplained empty or in-progress states | lenses.md UX | blocking | Fixed: every operation and endpoint has a row; each "not applicable" says why |
+| 1 | product | requirement-fit | UX: implied errors without codes (malformed fields, admin argument errors, start-up and certificate failures) | REQ-008 AC3 | blocking | Fixed: `INVALID_ARGUMENT` with `field`, common errors listed for admin operations, log messages for invalid values and certificate failures |
+| 1 | product | requirement-fit | UX: `METADATA_TOO_LARGE` gives no limits | REQ-002 AC7 | blocking | Fixed: three exact messages with the limits |
+| 1 | product | requirement-fit | UX: messages without an action | authoring.md | blocking | Fixed: every listed message names what to do |
+| 1 | product | requirement-fit | UX advisories: grammar gaps, request field shapes, proposed markings, admin table markings, retry semantics of create and drop, readiness per shard, no re-replication target, metric names, audit values, configuration defaults and scope, criteria with no surface, `INVALID_TOP_K` wording | UX-001; UX-002 | advisory | Fixed, except readiness per shard and removing a dead node, which are Open questions for smari |
 
 ## Approvals
 

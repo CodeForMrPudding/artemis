@@ -18,13 +18,13 @@ links:
   plans: []
   pipelines: []
   changes: [CR-002]
-  code: [storage/src/main/java/io/artemis/storage/StorageEngine.java]
+  code: [storage/src/main/java/io/artemis/storage/StorageEngine.java, storage/src/main/java/io/artemis/storage/CloseableIterator.java]
   tests: []
 acceptance:
   - AC1: A read by key returns the record's key, vector and metadata exactly as the last acknowledged put stored them
   - AC2: A read of a key that was never put, or was deleted, returns a not-found result, distinct from an error
   - AC3: A read on a collection that does not exist fails with collection-not-found
-  - AC4: A read reflects every write to that key acknowledged before the read began, at the default consistency of REQ-013
+  - AC4: A read's consistency is the one REQ-013 AC1 defines, and the response states it (REQ-013 AC4)
 ---
 
 ## Why

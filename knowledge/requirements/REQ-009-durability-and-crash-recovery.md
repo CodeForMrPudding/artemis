@@ -25,7 +25,7 @@ acceptance:
   - AC2: After a restart, a node's data contains every acknowledged write; a write in flight at the crash is either fully present or absent, never partly applied
   - AC3: Data damaged on disk (a flipped bit, a truncated file) is detected when it is read or recovered; the node never returns a damaged record and logs the file and offset
   - AC4: A shard whose local data is damaged recovers it from another replica (REQ-011); a node with no healthy replica to recover from keeps that shard offline and reports it, rather than serving partial data
-  - AC5: The operator can choose a sync policy of per-write (default) or interval; for interval, the guide states the maximum time window of acknowledged writes a single-node power loss can lose, and the node never exceeds it
+  - AC5: The operator can choose a sync policy of per-write (default) or interval, every 10 ms by default (proposed); for interval, the guide states the maximum time window of acknowledged writes a single-node power loss can lose, and the node never exceeds it
   - AC6: A node restarting with 1 GiB (proposed) of unflushed log per shard is ready to serve that shard within 60 s (proposed)
 ---
 

@@ -24,7 +24,7 @@ acceptance:
   - AC1: A search with the filter field = value returns only records whose metadata has that field with exactly that value, ordered as REQ-004 defines
   - AC2: In exact mode, a filtered search returns min(k, number of matching records) results; a filter never makes an exact search return fewer matches than exist
   - AC3: Several equality conditions joined with AND (proposed) return only records matching all of them
-  - AC4: A filter on a field that no record has returns an empty result, not an error
+  - AC4: A filter on a field that no record has returns an empty result, not an error (proposed)
   - AC5: 'Filter values compare as exact strings: case-sensitive and byte-equal in UTF-8'
   - AC6: In approximate mode, a filtered search meets the recall target of REQ-021 measured against an exact filtered search
 ---
@@ -45,4 +45,4 @@ A search may carry a filter over metadata. Only records that match the filter ar
 ## Open questions
 
 - (smari) Is equality with AND enough for v1? spec/02 asks between equality only and ranges or booleans.
-- (smari) Are metadata fields schemaless (proposed, matching `VectorRecord` today) or declared per collection, as spec/09 suggests ("metadata schema/indexed fields")?
+- (smari) Are metadata fields schemaless (proposed, matching `VectorRecord` today) or declared per collection, as spec/09 suggests ("metadata schema/indexed fields")? AC4 follows from schemaless fields and conflicts with spec/02, which validates that "filter references valid metadata fields".

@@ -23,8 +23,10 @@ links:
 acceptance:
   - AC1: Every client request, data and administration, carries a credential; a request without a valid credential is rejected with an authentication error and executes nothing
   - AC2: The operator can create and revoke credentials; a revoked credential is rejected by every node within 10 s (proposed)
-  - AC3: Every failed authentication is written to the audit log (REQ-020); no log, metric or error contains the credential's secret
+  - AC3: No log, metric, audit event or error contains a credential's secret; failed authentications are audited as REQ-020 AC1 defines
   - AC4: Stored credentials cannot be turned back into the secret (stored as a one-way hash, proposed)
+  - AC5: A new cluster creates its first credential, with cluster administration permission, from a secret the operator supplies in configuration at first start (proposed); a cluster started without one refuses every request until it is set
+  - AC6: Authentication applies in every mode, including development mode (REQ-018 AC1) and a one-node cluster (proposed)
 ---
 
 ## Why
@@ -39,3 +41,7 @@ Every client request is authenticated. The v1 mechanism (API keys, mutual TLS or
 
 - Single sign-on and external identity providers (OIDC) unless the mechanism decision picks them.
 - Node-to-node authentication: REQ-018.
+
+## Open questions
+
+- (smari) Confirm the first-credential bootstrap (AC5) and that development mode keeps authentication (AC6).

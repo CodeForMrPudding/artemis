@@ -26,11 +26,12 @@ acceptance:
   - AC3: A search that names no metric uses the collection's default metric, and the response names the metric used
   - AC4: A search that names no k returns up to 10 (proposed) results; k from 1 to 1000 (proposed) is accepted and any other k is rejected with the range in the error
   - AC5: A query vector whose length differs from the collection's dimension, or that has a non-finite component, is rejected as for a put (REQ-002 AC5, AC6)
-  - AC6: Records with equal scores are ordered by key in ascending unsigned byte order, so the same search over the same data always returns the same order
-  - AC7: A search in exact mode returns the true top k, the same records and order as a brute-force comparison against every record; the default approximate mode meets the recall target of REQ-021
-  - AC8: Each result includes the record's metadata; the vector is included only when the request asks for it
-  - AC9: An exact-mode search over a collection split across several shards returns the same result as over the same records held in one shard
-  - AC10: A record deleted by a write acknowledged before the search began never appears in its results
+  - AC6: Records with equal scores are ordered by key in ascending unsigned byte order (proposed), so the same search over the same data always returns the same order
+  - AC7: A search in exact mode returns the true top k, the same records and order as a brute-force comparison against every record
+  - AC8: A search that does not ask for exact mode runs in approximate mode (proposed default) and meets the recall target of REQ-021
+  - AC9: Each result includes the record's metadata; the vector is included only when the request asks for it (proposed)
+  - AC10: An exact-mode search over a collection split across several shards returns the same result as over the same records held in one shard
+  - AC11: Every search response states whether it was served in exact or approximate mode
 ---
 
 ## Why
@@ -52,3 +53,5 @@ A client sends a query vector, optionally a metric, a result count k, an exact o
 - (smari) Confirm the proposed default k of 10 and maximum of 1000 in AC4.
 - (smari) Is paging or streaming of large result sets needed in v1? spec/02 lists it as open.
 - (smari) Ties ordered by key (AC6) are proposed for determinism; confirm.
+- (smari) Approximate as the default mode (AC8) and vectors returned only on request (AC9) are proposed; confirm.
+- Changed in review round 1 (draft, not yet cited elsewhere): the old AC7 was split into AC7 and AC8, so the old AC8 and AC9 are now AC9 and AC10; the old AC10 (deleted records never appear) moved to REQ-013 AC2, which owns it; AC11 is new.

@@ -21,8 +21,8 @@ links:
   code: []
   tests: []
 acceptance:
-  - AC1: A collection can be replicated to a second region, and reads there reflect writes from the first region within a stated lag
-  - AC2: Losing a whole region loses no write older than the stated lag
+  - AC1: A collection can be replicated to a second region, and reads there reflect writes from the first region within 5 s (proposed)
+  - AC2: Losing a whole region loses no write acknowledged more than 5 s (proposed) before the loss
 ---
 
 ## Why
@@ -39,4 +39,4 @@ Artemis replicates collections across regions.
 
 ## Open questions
 
-- (smari) Target lag and failover behavior.
+- (smari) Confirm the 5 s lag and define failover behavior.

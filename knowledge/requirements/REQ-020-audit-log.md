@@ -9,7 +9,7 @@ priority: should
 milestone: v1
 links:
   decisions: []
-  requirements: [REQ-015, REQ-016, REQ-017]
+  requirements: [REQ-001, REQ-015, REQ-016, REQ-017]
   designs: [PRD-001]
   ux: [UX-002]
   test_specs: []
@@ -23,7 +23,7 @@ links:
 acceptance:
   - AC1: Every administration operation (create or drop collection, node join or decommission, credential or permission change), every failed authentication and every permission denial is written to the audit log with time, identity, operation, target and outcome
   - AC2: Audit events never contain secrets, vectors or metadata values
-  - AC3: No Artemis operation edits or deletes audit events
+  - AC3: No Artemis operation edits or deletes audit events; events older than the retention period, 90 days by default (proposed), are removed automatically
 ---
 
 ## Why
@@ -41,3 +41,4 @@ Artemis records sensitive operations in an append-only audit log.
 ## Open questions
 
 - (smari) Should successful data reads of restricted collections also be audited? spec/12 mentions "access to restricted collections".
+- (smari) Confirm the 90-day retention.
