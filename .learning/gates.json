@@ -1,0 +1,26 @@
+{
+  "components": {
+    "s2-codec": {
+      "concepts": [
+        "binary encoding and endianness",
+        "fixed vs variable-length fields",
+        "UTF-8: characters vs bytes",
+        "ByteBuffer (position, limit, order)",
+        "float bit representation",
+        "defensive parsing of untrusted input"
+      ],
+      "files": [
+        "storage/src/main/java/io/artemis/storage/RecordCodec.java"
+      ],
+      "history": [
+        {
+          "at": "2026-10-02 02:11",
+          "event": "locked"
+        }
+      ],
+      "status": "locked",
+      "title": "Binary record codec"
+    }
+  },
+  "version": 1
+}

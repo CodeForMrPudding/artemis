@@ -1,0 +1,13 @@
+.gradle/
+build/
+out/
+.micronaut/
+*.iml
+*.ipr
+*.iws
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local data directories created by running a node
+data/

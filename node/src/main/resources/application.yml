@@ -1,0 +1,7 @@
+micronaut:
+  application:
+    name: artemis-node
+
+artemis:
+  storage:
+    data-dir: ./data
