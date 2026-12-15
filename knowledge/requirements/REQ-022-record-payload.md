@@ -41,3 +41,4 @@ A record may hold opaque payload bytes alongside its metadata.
 ## Open questions
 
 - (smari) Confirm payload is v1; the storage data model (`VectorRecord`) defers it today.
+- (smari) Confirm the 1 MiB limit (AC1, proposed) and payload in search results only on request (AC2, proposed).

@@ -9,7 +9,7 @@ priority: could
 milestone: later
 links:
   decisions: []
-  requirements: [REQ-017]
+  requirements: [REQ-017, REQ-019]
   designs: [PRD-001]
   ux: []
   test_specs: []
@@ -22,7 +22,7 @@ links:
   tests: []
 acceptance:
   - AC1: No response to a tenant reveals the name, existence, count or content of another tenant's collections or records
-  - AC2: Under any load from other tenants, a tenant's p99 latency stays within 1.5 times (proposed) its p99 when it runs alone
+  - AC2: While every other tenant uses up to its own limits (REQ-019), a tenant's p99 latency stays within 1.5 times (proposed) its p99 when it runs alone
 ---
 
 ## Why
@@ -40,3 +40,4 @@ One cluster serves several tenants with isolated data and fair resource use.
 ## Open questions
 
 - (smari) Logical isolation only, or dedicated nodes per tenant?
+- (smari) Confirm the 1.5 times latency limit (AC2, proposed).

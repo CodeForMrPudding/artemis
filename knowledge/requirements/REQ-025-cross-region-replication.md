@@ -39,4 +39,4 @@ Artemis replicates collections across regions.
 
 ## Open questions
 
-- (smari) Confirm the 5 s lag and define failover behavior.
+- (smari) Confirm the 5 s lag for reads (AC1, proposed) and for region loss (AC2, proposed), and define failover behavior.

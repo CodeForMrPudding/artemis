@@ -44,5 +44,5 @@ A search may carry a filter over metadata. Only records that match the filter ar
 
 ## Open questions
 
-- (smari) Is equality with AND enough for v1? spec/02 asks between equality only and ranges or booleans.
-- (smari) Are metadata fields schemaless (proposed, matching `VectorRecord` today) or declared per collection, as spec/09 suggests ("metadata schema/indexed fields")? AC4 follows from schemaless fields and conflicts with spec/02, which validates that "filter references valid metadata fields".
+- (smari) Is equality with AND (AC3, proposed) enough for v1? spec/02 asks between equality only and ranges or booleans.
+- (smari) Are metadata fields schemaless (proposed, matching `VectorRecord` today) or declared per collection, as spec/09 suggests ("metadata schema/indexed fields")? AC4 (proposed) follows from schemaless fields and conflicts with spec/02, which validates that "filter references valid metadata fields".

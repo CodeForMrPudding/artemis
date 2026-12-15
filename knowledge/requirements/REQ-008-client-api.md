@@ -11,7 +11,7 @@ links:
   decisions: []
   requirements: [REQ-007, REQ-014, REQ-015, REQ-016, REQ-019]
   designs: [PRD-001]
-  ux: [UX-001]
+  ux: [UX-001, UX-002]
   test_specs: []
   guides: []
   standards: []
@@ -46,5 +46,5 @@ Artemis exposes a client API for data and collection operations. Any instance th
 
 ## Open questions
 
-- (smari) Confirm the 16 MiB request limit, the 64 MiB response limit and the 30 s default deadline.
+- (smari) Confirm the 16 MiB request limit (AC4), the 30 s default deadline (AC6) and the 64 MiB response limit (AC7), all proposed.
 - (smari) Is an HTTP+JSON surface wanted for v1 alongside, or instead of, gRPC? spec/01 lists it as open.

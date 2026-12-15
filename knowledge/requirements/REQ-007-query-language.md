@@ -45,5 +45,6 @@ Artemis accepts statements in a small query language covering lookup, put, delet
 
 ## Open questions
 
-- (smari) UX-001 changes the spec's search form from `GET "[0.12, ...]"` to an unquoted vector `GET [0.12, ...]`, because a quoted vector cannot be told apart from a quoted key. Confirm.
-- (smari) Confirm the 1 MiB text limit (AC4) and case rules (AC3).
+- (smari) UX-001 changes the spec's search form from `GET "[0.12, ...]"` to an unquoted vector `GET [0.12, ...]` (proposed), because a quoted vector cannot be told apart from a quoted key, and makes the metric optional (REQ-004 AC3). Confirm.
+- (smari) Confirm the case rules (AC3) and the 1 MiB text limit (AC4), both proposed.
+- (smari) Collections are created, dropped and described through structured requests only, with no statements for it (Out of scope, proposed). Confirm.

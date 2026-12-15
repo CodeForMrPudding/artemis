@@ -49,7 +49,7 @@ This document turns `spec.md` sections 1 to 4 into the product definition. Archi
 | Custom similarity metrics | REQ-026 | later |
 | Embedding provider hook | REQ-027 | later |
 
-`v1` holds the goals of `spec.md` section 2; `later` holds its non-goals marked "initially" and its "if/when" items. PLAN-001 (planned in CR-002) orders the work inside v1.
+`v1` holds the goals of `spec.md` section 2 and the module responsibilities of section 6. `later` holds the non-goals marked "initially", the "if/when" items, and custom metrics, which spec/03 puts later. PLAN-001 (planned in CR-002) orders the work inside v1.
 
 ## Principles
 

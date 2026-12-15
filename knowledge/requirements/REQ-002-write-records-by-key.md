@@ -51,5 +51,5 @@ A client puts a record (key, vector, metadata) into a collection, replacing any 
 
 ## Open questions
 
-- (smari) Confirm the proposed metadata limits in AC7 and the space-reclaim target in AC11.
+- (smari) Confirm the metadata limits (AC7) and the space-reclaim target (AC11), all proposed.
 - (smari) Metadata values are strings today (`VectorRecord`). Should v1 also support numbers and booleans, which range filters (REQ-006) would need?

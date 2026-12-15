@@ -9,7 +9,7 @@ priority: should
 milestone: v1
 links:
   decisions: []
-  requirements: [REQ-001, REQ-008]
+  requirements: [REQ-001, REQ-008, REQ-024]
   designs: [PRD-001]
   ux: [UX-001, UX-002]
   test_specs: []
@@ -22,8 +22,9 @@ links:
   tests: []
 acceptance:
   - AC1: The operator can set a request rate limit per credential; a request over the limit is rejected with a retryable rate-limited error that says when to retry
-  - AC2: The operator can set a storage quota per collection in records or bytes (proposed); a put that would exceed it is rejected with quota-exceeded, while reads and deletes still succeed
-  - AC3: The operator can set a request quota per credential per day (proposed); a request beyond it is rejected with a retryable quota-exceeded error that says when the quota resets
+  - AC2: The operator can set a storage quota per collection in records or bytes (proposed); a put that would exceed it is rejected with storage-quota-exceeded, while reads and deletes still succeed
+  - AC3: The operator can set a request quota per credential per day, reset at 00:00 UTC (proposed); a request beyond it is rejected with a retryable request-quota-exceeded error that says when the quota resets
+  - AC4: The operator can read back every limit and quota in force (proposed)
 ---
 
 ## Why
@@ -40,5 +41,6 @@ Operators limit request rates and request quotas per credential (spec/01) and st
 
 ## Open questions
 
-- (smari) spec/01 asks for per-client request quotas (AC3). The per-collection storage quota (AC2) is proposed with no source; keep it?
-- (smari) Is the per-day period for request quotas right?
+- (smari) spec/01 asks for per-client request quotas (AC3). The per-collection storage quota (AC2, proposed) has no source; keep it?
+- (smari) Is a daily period with a reset at 00:00 UTC right for request quotas (AC3, proposed)?
+- (smari) Confirm reading limits back (AC4, proposed).

@@ -21,11 +21,11 @@ links:
   code: []
   tests: []
 acceptance:
-  - AC1: Every client request, data and administration, carries a credential; a request without a valid credential is rejected with an authentication error and executes nothing
+  - AC1: Every client request, data and administration, is made under a valid credential, sent with the request or bound to its connection; a request without one is rejected with an authentication error and executes nothing
   - AC2: The operator can create and revoke credentials; a revoked credential is rejected by every node within 10 s (proposed)
-  - AC3: No log, metric, audit event or error contains a credential's secret; failed authentications are audited as REQ-020 AC1 defines
+  - AC3: No log, metric, audit event or error contains a credential's secret
   - AC4: Stored credentials cannot be turned back into the secret (stored as a one-way hash, proposed)
-  - AC5: A new cluster creates its first credential, with cluster administration permission, from a secret the operator supplies in configuration at first start (proposed); a cluster started without one refuses every request until it is set
+  - AC5: While a cluster has no credential, it creates the first one, holding cluster admin, from a secret the operator supplies in configuration (proposed); until then it refuses every request
   - AC6: Authentication applies in every mode, including development mode (REQ-018 AC1) and a one-node cluster (proposed)
 ---
 
@@ -35,7 +35,7 @@ A database reachable over a network must know who is calling before it does anyt
 
 ## What
 
-Every client request is authenticated. The v1 mechanism (API keys, mutual TLS or tokens) is an architecture decision planned in CR-002.
+Every client request is authenticated. The v1 mechanism (API keys, mutual TLS or tokens) is an architecture decision planned in CR-002 (ADR-013). AC3 to AC5 assume credentials that carry a secret (proposed); if ADR-013 chooses client certificates instead, they change with it.
 
 ## Out of scope
 
@@ -44,4 +44,6 @@ Every client request is authenticated. The v1 mechanism (API keys, mutual TLS or
 
 ## Open questions
 
-- (smari) Confirm the first-credential bootstrap (AC5) and that development mode keeps authentication (AC6).
+- (smari) Confirm the 10 s revocation limit (AC2, proposed) and storing only a one-way hash (AC4, proposed).
+- (smari) Confirm the first-credential bootstrap (AC5, proposed) and that development mode keeps authentication (AC6, proposed).
+- (smari) Do v1 credentials carry a secret, as AC3 to AC5 assume (proposed)? ADR-013 decides the mechanism.

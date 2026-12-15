@@ -23,7 +23,7 @@ links:
 acceptance:
   - AC1: 'Client connections use TLS 1.3 (proposed); a plaintext client connection is refused unless the operator enables development mode (proposed), which is defined as exactly this: plaintext client connections allowed'
   - AC2: A node in development mode logs a warning at start-up saying so
-  - AC3: Node-to-node traffic is encrypted and mutually authenticated; a node whose certificate is not signed by the cluster's certificate authority cannot join or send any request
+  - AC3: Node-to-node traffic is encrypted and mutually authenticated; a node whose certificate is not signed by the cluster's certificate authority (proposed) cannot join or send any request
   - AC4: Certificates can be replaced on each node without restarting the cluster (proposed)
 ---
 
@@ -41,4 +41,6 @@ All client and node-to-node traffic is encrypted, and nodes authenticate each ot
 
 ## Open questions
 
-- (smari) Confirm TLS 1.3 only, development mode, and certificate replacement without restart (spec/12 leaves rotation open).
+- (smari) Confirm TLS 1.3 only and development mode (AC1, proposed).
+- (smari) Confirm one certificate authority per cluster (AC3, proposed; spec/10 says "mutual TLS or equivalent") and replacing certificates without a restart (AC4, proposed; spec/12 leaves rotation open).
+- (smari) The health and metrics port (REQ-015 AC5) is not a client connection, so AC1 does not cover it. Should it support TLS?

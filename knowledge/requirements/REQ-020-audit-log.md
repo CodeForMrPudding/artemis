@@ -5,7 +5,7 @@ title: Audit log
 status: draft
 owner: smari
 created: 2026-12-15
-priority: should
+priority: must
 milestone: v1
 links:
   decisions: []
@@ -21,9 +21,9 @@ links:
   code: []
   tests: []
 acceptance:
-  - AC1: Every administration operation (create or drop collection, node join or decommission, credential or permission change), every failed authentication and every permission denial is written to the audit log with time, identity, operation, target and outcome
+  - AC1: Every administration operation that changes something (create or drop collection; node join, decommission or removal; credential, permission, limit or quota change), every failed authentication and every permission denial is written to the audit log with time, identity, operation, target and outcome
   - AC2: Audit events never contain secrets, vectors or metadata values
-  - AC3: No Artemis operation edits or deletes audit events; events older than the retention period, 90 days by default (proposed), are removed automatically
+  - AC3: No client or administration operation edits or deletes audit events; events older than the retention period, 90 days by default and configurable (proposed), are removed automatically
 ---
 
 ## Why
@@ -40,5 +40,6 @@ Artemis records sensitive operations in an append-only audit log.
 
 ## Open questions
 
+- (smari) Priority is raised from should to must (proposed), because REQ-017 AC4, a must, depends on it. Confirm.
 - (smari) Should successful data reads of restricted collections also be audited? spec/12 mentions "access to restricted collections".
-- (smari) Confirm the 90-day retention.
+- (smari) Confirm the 90-day default retention (AC3, proposed).

@@ -15,7 +15,7 @@ links:
 
 ## Users and goals
 
-An **application developer** stores the embeddings their application produces and finds the nearest ones, sometimes within a metadata subset. They work from a client library or a shell, read errors in code, and decide from the response whether to retry.
+An **application developer** stores the embeddings their application produces and finds the nearest ones, sometimes within a metadata subset. They call the client API from their own code, read errors there, and decide from the response whether to retry.
 
 The developer meets Artemis through two equivalent surfaces (REQ-007 AC5):
 
@@ -28,28 +28,35 @@ The wire protocol that carries both (gRPC, HTTP+JSON or both) is an architecture
 
 | Flow | Starts when | Ends when | Acceptance criteria |
 |---|---|---|---|
-| F1 Create a collection | Developer with cluster administration needs a place for vectors of one dimension | Collection described with its settings, or creation refused with the reason | REQ-001 AC1, AC2, AC3, AC4, AC7, AC8, AC9; REQ-021 AC4 |
+| F1 Create a collection | Developer with cluster admin needs a place for vectors of one dimension | Collection described with its settings, or creation refused with the reason | REQ-001 AC1, AC2, AC3, AC4, AC7, AC8, AC9; REQ-017 AC6; REQ-021 AC4 |
 | F2 Put a record | Application has a key, vector and metadata | Write acknowledged durable, or rejected with the reason | REQ-002 AC1, AC2, AC4, AC5, AC6, AC7, AC8, AC10; REQ-022 AC1; REQ-019 AC2 |
 | F3 Read by key | Application knows a key | Record returned with its consistency level, or not-found | REQ-003 AC1, AC2, AC3, AC4; REQ-013 AC1, AC4; REQ-022 AC1 |
 | F4 Delete a record | Application removes a key | Delete acknowledged, also for an absent key | REQ-002 AC3, AC8, AC9, AC10 |
 | F5 Search | Application has a query vector | Top-k results with scores, and the metric, mode and consistency named | REQ-004 AC1 to AC11; REQ-005 AC1 to AC6; REQ-013 AC2, AC3, AC4; REQ-021 AC4; REQ-022 AC2 |
 | F6 Filtered search | Search limited to a metadata subset | Only matching records returned | REQ-006 AC1 to AC6; REQ-022 AC3 |
 | F7 Write and send a statement | Developer types or builds a statement | Statement runs as its structured request, or fails with the offset of the error | REQ-007 AC1 to AC6; REQ-008 AC1, AC2, AC4, AC6 |
-| F8 Handle an error and retry | Any request fails | Developer knows from `code` and `retryable` whether to fix the request or retry | REQ-008 AC3, AC5, AC7, AC8; REQ-002 AC9; REQ-011 AC5, AC6, AC7; REQ-019 AC1, AC3; REQ-016 AC1; REQ-017 AC1 |
-| F9 List, describe and drop collections | Developer looks around or cleans up | Readable collections listed; collection described; collection gone | REQ-001 AC1, AC5, AC6, AC9; REQ-017 AC3 |
+| F8 Handle an error and retry | Any request fails | Developer knows from `code` and `retryable` whether to fix the request or retry | REQ-008 AC3, AC5, AC7, AC8; REQ-002 AC9; REQ-009 AC8; REQ-011 AC5, AC6, AC7; REQ-019 AC1, AC3; REQ-016 AC1; REQ-017 AC1, AC5 |
+| F9 See what I can access | Developer holds some or full access and wants to know to what | Every visible collection listed and described, each with the permissions the caller holds | REQ-001 AC5, AC9, AC10; REQ-017 AC3, AC5, AC6, AC9 |
+| F10 Drop a collection | Developer with cluster admin cleans up | Collection, its records and its permissions gone | REQ-001 AC6, AC8, AC9; REQ-017 AC7 |
 
 ```mermaid
 flowchart LR
     A[Send request] --> B{Valid credential?}
     B -- no --> E0[UNAUTHENTICATED: fix the credential]
-    B -- yes --> P{Permitted?}
+    B -- yes --> Q{Within rate limit, quota and capacity?}
+    Q -- no --> E3[RATE_LIMITED / REQUEST_QUOTA_EXCEEDED / OVERLOADED: retry later]
+    Q -- yes --> V{Collection exists and caller holds any permission on it?}
+    V -- no --> E4[COLLECTION_NOT_FOUND: check the name or ask for access]
+    V -- yes --> P{Holds the permission this operation needs?}
     P -- no --> E1[PERMISSION_DENIED: ask for access]
     P -- yes --> C{Valid request?}
     C -- no --> E2[Validation error: fix the request]
-    C -- yes --> D{Capacity, quota and shards available before the deadline?}
-    D -- no --> E3[OVERLOADED / RATE_LIMITED / UNAVAILABLE / TIMEOUT: retry]
+    C -- yes --> D{Shards answer before the deadline?}
+    D -- no --> E5[UNAVAILABLE / TIMEOUT: retry]
     D -- yes --> S[Success]
 ```
+
+The collection check is skipped for operations that name no collection (`ListCollections`) and for `CreateCollection`, which answers `PERMISSION_DENIED` to every caller without cluster admin, whether or not the name is taken (REQ-017 AC5). A request too large to read, or a statement that cannot be parsed, is refused before the collection check, so those errors say nothing about the collection.
 
 ## Query language
 
@@ -72,7 +79,10 @@ identifier  = letter { letter | digit | "_" | "-" | "." } ;
 metric      = "cosine" | "l2" | "dot" | "manhattan" ;
 option      = "VECTOR" | "PAYLOAD" | "PARTIAL" | "BOUNDED" | "EFFORT" integer ;
 integer     = digit { digit } ;              (* unsigned decimal *)
-string      = '"' { character | escape } '"' ;  (* JSON string escapes *)
+letter      = "A" .. "Z" | "a" .. "z" ;      (* ASCII only *)
+digit       = "0" .. "9" ;
+hexdigit    = digit | "A" .. "F" | "a" .. "f" ;
+string      = JSON string ;                  (* RFC 8259: double quotes, JSON escapes, UTF-8 *)
 number      = JSON number ;                  (* decimal and exponent forms, e.g. -1.5e-3 *)
 ```
 
@@ -90,26 +100,36 @@ GET [0.12, 0.98, -0.31] WITH BOUNDED, EFFORT 8
 Rules:
 
 - `GET` followed by a string or a hex key is a key lookup; followed by `[` it is a search (REQ-007 AC1). The spec's form `GET "[0.12, ...]"` is not used, because a quoted vector cannot be told apart from a quoted key (proposed; Open questions).
-- Keywords, metric names and options are case-insensitive; keys, field names and values are case-sensitive (REQ-007 AC3). Reserved words: `GET`, `PUT`, `DELETE`, `TOP`, `WHERE`, `AND`, `EXACT`, `WITH`, `VECTOR`, `PAYLOAD`, `PARTIAL`, `BOUNDED`, `EFFORT` and the metric names; a field with one of these names is written quoted.
+- Spaces, tabs and line breaks may stand between any two tokens and are needed only where two words would run together. A statement has no comments and no trailing semicolon.
+- The metric may be left out, unlike in `spec.md` section 4; the collection's default then applies (REQ-004 AC3, proposed).
+- A metadata field given twice, or a `WITH` option given twice, is a `SYNTAX_ERROR` at the second one. `EFFORT` together with `EXACT` is also a `SYNTAX_ERROR`, because exact mode has no effort setting.
+- `offset` in a `SYNTAX_ERROR` counts Unicode code points from 0 at the start of the statement.
+- Keywords, metric names and options are case-insensitive, also in structured requests; keys, field names and values are case-sensitive (REQ-007 AC3). Reserved words: `GET`, `PUT`, `DELETE`, `TOP`, `WHERE`, `AND`, `EXACT`, `WITH`, `VECTOR`, `PAYLOAD`, `PARTIAL`, `BOUNDED`, `EFFORT` and the metric names; a field with one of these names is written quoted.
 - Numbers in a vector are read as the nearest float32 value, ties to even (REQ-007 AC6). A number that is finite in decimal but overflows float32 is rejected with `NON_FINITE_COMPONENT`.
-- `TOP` defaults to 10 (REQ-004 AC4). `EXACT` selects exact mode; without it the search is approximate (REQ-004 AC7, AC8). `WITH VECTOR` and `WITH PAYLOAD` add those to results (REQ-004 AC9, REQ-022 AC2). `WITH PARTIAL` accepts partial results (REQ-011 AC7). `WITH BOUNDED` selects bounded consistency (REQ-013 AC3). `WITH EFFORT n` sets the recall-versus-latency setting for this search (REQ-021 AC4).
+- `TOP` defaults to 10 (REQ-004 AC4). `EXACT` selects exact mode; without it the search is approximate, except on a metric with no index, which is searched in exact mode (REQ-004 AC7, AC8; REQ-005 AC6). `WITH VECTOR` and `WITH PAYLOAD` add those to results (REQ-004 AC9, REQ-022 AC2). `WITH PARTIAL` accepts partial results (REQ-011 AC7). `WITH BOUNDED` selects bounded consistency (REQ-013 AC3). `WITH EFFORT n` sets the recall-versus-latency setting for this search, from 1 (fastest) to 10 (highest recall) (REQ-021 AC4).
 - Statement text over 1 MiB is rejected before parsing (REQ-007 AC4). Payload bytes are set through structured requests only; statements have no payload literal (proposed).
 - Every statement runs exactly as the structured request it maps to (REQ-007 AC5): the same checks, permissions, errors and response.
 
 ## Structured requests
 
-Permissions are from REQ-017 AC1: `read`, `write` or `admin` on a collection, or `admin` on `cluster`. Collection `admin` includes `read` and `write` and lets the holder grant permissions on that collection (proposed). Creating and dropping collections need `cluster` admin (REQ-001 AC9).
+Permissions are `read`, `write` or `admin` on a collection, or cluster admin, which is `admin` on `cluster` (REQ-017).
+
+- **Cluster admin** includes every permission on every collection (REQ-017 AC6), so whoever creates a collection can use it at once.
+- **Collection `admin`** includes `read` and `write` (REQ-017 AC9, proposed) and lets the holder grant and revoke permissions on that collection with `GrantPermission` and `RevokePermission` (UX-002; REQ-014 AC6, proposed).
+- **Any permission on a collection** makes it visible: the caller can list it, describe it and see in `permissions` what they hold (REQ-017 AC3). An operation they lack the permission for answers `PERMISSION_DENIED` and names it.
+- **No permission on a collection** makes it invisible: every operation naming it answers `COLLECTION_NOT_FOUND`, exactly as if it did not exist (REQ-017 AC5).
+- **Dropping a collection** removes every permission on it (REQ-017 AC7).
 
 | Operation | Needs | Request fields | Success response fields |
 |---|---|---|---|
-| `CreateCollection` | `cluster` admin | `name`, `dimension`, `metric`, `search_effort` (optional, 1 to 10, default 5), `index` (optional object; its fields are set by the v1 index decision, ADR-009; `{}` gives the defaults) | `name`, `dimension`, `metric`, `search_effort`, `index`, `record_count` |
-| `DescribeCollection` | `read` on it | `name` | as `CreateCollection` |
-| `ListCollections` | any valid credential | — | `collections[]`: `name`, `dimension`; only readable ones |
+| `CreateCollection` | `cluster` admin | `name`, `dimension`, `metric`, `search_effort` (optional, 1 to 10, default 5), `index` (optional object; its fields are set by the v1 index decision, ADR-009; `{}` gives the defaults) | `name`, `dimension`, `metric`, `search_effort`, `index`, `record_count`, `permissions[]` (what the caller holds: `read`, `write`, `admin`) |
+| `DescribeCollection` | any permission on it | `name` | as `CreateCollection` |
+| `ListCollections` | any valid credential | — | `collections[]`: `name`, `dimension`, `permissions[]`; only visible ones |
 | `DropCollection` | `cluster` admin | `name` | — |
 | `Put` | `write` | `collection`, `key`, `vector`, `metadata` (optional, default `{}`), `payload` (optional bytes) | — |
 | `Get` | `read` | `collection`, `key` | `found`, `consistency`; when found: `key`, `vector`, `metadata`, `payload` |
 | `Delete` | `write` | `collection`, `key` | — |
-| `Search` | `read` | `collection`, `vector`, `metric` (optional), `k` (optional), `filter[]` of `{field, value}` (optional), `exact` (default false), `effort` (optional, 1 to 10), `include_vector`, `include_payload`, `allow_partial` (all default false), `consistency` (`strong` default, or `bounded`) | `results[]`: `key`, `score`, `metadata`, and `vector`, `payload` when asked; `metric`, `mode` (`approximate`, `exact`), `consistency`, `partial`, `missing_shards[]` |
+| `Search` | `read` | `collection`, `vector`, `metric` (optional), `k` (optional), `filter[]` of `{field, value}` (optional), `exact` (default false), `effort` (optional, 1 to 10; refused together with `exact`), `include_vector`, `include_payload`, `allow_partial` (all default false), `consistency` (`strong` default, or `bounded`) | `results[]`: `key`, `score`, `metadata`, and `vector`, `payload` when asked; `metric`, `mode` (`approximate`, `exact`), `consistency`, `partial`, `missing_shards[]` |
 | `Query` | as the mapped operation | `collection`, `statement` | the response of the operation the statement maps to |
 
 Every request may carry `deadline_ms` (default 30000; REQ-008 AC5, AC6). Every response, success or error, carries `request_id` (REQ-008 AC2), which also appears in the node's logs for that request.
@@ -121,17 +141,21 @@ Every operation is synchronous: the response arrives once the work is done, or a
 | Surface | Empty | In progress | Error | Success |
 |---|---|---|---|---|
 | `CreateCollection` | Not applicable: creates something | Waits until every node treats the collection as existing (REQ-001 AC8) | Content catalogue | The collection's description, `record_count: 0` |
-| `DescribeCollection` | `record_count: 0` for a collection with no records | Waits for the read only | `COLLECTION_NOT_FOUND`, `PERMISSION_DENIED`, common errors | The description |
-| `ListCollections` | `collections: []` when the caller can read none (REQ-017 AC3) | Waits for the read only | Common errors | Every readable collection once (REQ-001 AC5) |
-| `DropCollection` | Dropping an absent collection fails with `COLLECTION_NOT_FOUND` (REQ-001 AC6) | Waits until every node treats the collection as absent | Content catalogue | Empty body; later requests on it fail with `COLLECTION_NOT_FOUND` |
+| `DescribeCollection` | `record_count: 0` for a collection with no records | Waits for the read only | `COLLECTION_NOT_FOUND` (absent or no access), common errors | The description, with the caller's `permissions` |
+| `ListCollections` | `collections: []` when the caller holds no permission on any collection (REQ-017 AC3) | Waits for the read only | Common errors | Every visible collection once, with the caller's `permissions` (REQ-001 AC5) |
+| `DropCollection` | Dropping an absent collection fails with `COLLECTION_NOT_FOUND` (REQ-001 AC6) | Waits until every node treats the collection as absent | Content catalogue | Empty body; the collection, its records and every permission on it are gone, and later requests on it fail with `COLLECTION_NOT_FOUND` |
 | `Put` | Not applicable: writes a record | Waits until the write is durable and replicated (REQ-002 AC8); never partly acknowledged | Content catalogue; on `TIMEOUT`, `outcome_unknown: true` (the write may have applied; retrying is safe, REQ-002 AC9) | Empty body |
 | `Delete` | Deleting an absent key succeeds and changes nothing (REQ-002 AC3) | As `Put` | As `Put` | Empty body |
 | `Get` | `found: false` for an absent or deleted key; not an error (REQ-003 AC2) | Waits for the read only | Content catalogue | `found: true`, the record, `consistency` |
-| `Search` | `results: []` when no record matches (REQ-006 AC4) | Waits for every shard it contacts, or for the deadline | Content catalogue; with `allow_partial`, missing shards give a success with `partial: true` and `missing_shards` | `results` most similar first, ties by key (REQ-004 AC6); `mode`, `metric`, `consistency` named |
-| `Search` on a metric with no index | As `Search` | As `Search` | As `Search` | Success with `mode: exact` (REQ-005 AC6) |
+| `Search` | `results: []` when no record matches (REQ-006 AC4) | Waits for every shard it contacts, or for the deadline | Content catalogue; with `allow_partial`, shards that are down or have not answered by the deadline give a success with `partial: true` and `missing_shards` instead of `UNAVAILABLE` or `TIMEOUT` (REQ-011 AC7) | `results` most similar first, ties by key (REQ-004 AC6); `mode`, `metric`, `consistency` named |
+| `Search` on a metric with no index | As `Search` | As `Search` | As `Search` | Success with `mode: exact` (REQ-005 AC6); `effort` has no effect |
 | `Query` | As the mapped operation | As the mapped operation | `SYNTAX_ERROR` with offset, `STATEMENT_TOO_LARGE`, or the mapped operation's errors | As the mapped operation |
 
-**Retrying collection operations.** `CreateCollection` and `DropCollection` that hit `TIMEOUT` carry `outcome_unknown: true`. A retry may then return `COLLECTION_EXISTS` or `COLLECTION_NOT_FOUND`; after a timed-out create or drop, those codes mean the first attempt succeeded.
+**Retrying collection operations.** `CreateCollection` and `DropCollection` that hit `TIMEOUT` carry `outcome_unknown: true`. A retry may then return `COLLECTION_EXISTS` or `COLLECTION_NOT_FOUND`, usually because the first attempt succeeded. Another client may have created the collection instead, so describe it and check its settings before using it.
+
+**Damaged data.** A read or search that meets damaged data on one node is answered from a healthy replica, so the developer sees a normal response. With no healthy replica it fails with `UNAVAILABLE` (REQ-009 AC8).
+
+**Plaintext connections.** A plaintext connection to a node that is not in development mode is closed during connection set-up, before any request, so there is no error code. The client library reports a failed TLS handshake (REQ-018 AC1).
 
 ## Content
 
@@ -144,25 +168,25 @@ Every error response has `code`, `message`, `retryable`, `request_id` and, where
 | `REQUEST_TOO_LARGE` | no | Request is {size} bytes; the limit is 16 MiB. Send fewer or smaller records per request. | |
 | `RESPONSE_TOO_LARGE` | no | The response would be {size} bytes; the limit is 64 MiB. Lower k, or leave out vectors and payloads. | |
 | `INVALID_ARGUMENT` | no | Field '{field}' is invalid: {rule}. Fix the field and send the request again. | `field` |
-| `COLLECTION_NOT_FOUND` | no | Collection '{name}' does not exist. Create it first, or check the name. | |
+| `COLLECTION_NOT_FOUND` | no | Collection '{name}' does not exist, or you have no access to it. Check the name, or ask an operator for access. | |
 | `COLLECTION_EXISTS` | no | Collection '{name}' already exists. Use it, or drop it first. | |
-| `INVALID_COLLECTION_NAME` | no | Collection name '{name}' is invalid: use 1 to 64 letters, digits, '_' or '-', starting with a letter. | |
+| `INVALID_COLLECTION_NAME` | no | Collection name '{name}' is invalid: use 1 to 64 ASCII letters, digits, '_' or '-', starting with a letter. | |
 | `INVALID_DIMENSION` | no | Dimension {dimension} is out of range; use 1 to 4096. | |
-| `INVALID_KEY` | no | Key is {length} bytes; keys must be 1 to 1024 bytes. | |
+| `INVALID_KEY` | no | Key is {length} bytes; keys must be 1 to 1024 bytes. Use a key within that range. | |
 | `DIMENSION_MISMATCH` | no | Vector has {actual} dimensions; collection '{name}' expects {expected}. Send a vector of {expected} components. | `actual`, `expected` |
 | `NON_FINITE_COMPONENT` | no | Vector component {index} is {value}; every component must be a finite float32 number. Replace it. | `index` |
 | `METADATA_TOO_LARGE` | no | One of: "Metadata has {count} fields; the limit is 64. Remove fields." / "Metadata field name '{name}' is {length} bytes; the limit is 128. Shorten it." / "Metadata value of field '{name}' is {length} bytes; the limit is 1024. Shorten it." | `limit` |
 | `PAYLOAD_TOO_LARGE` | no | Payload is {size} bytes; the limit is 1 MiB. Store a smaller payload, or keep large content outside Artemis. | |
 | `UNKNOWN_METRIC` | no | Unknown metric '{metric}'. Use one of: cosine, l2, dot, manhattan. | |
 | `ZERO_VECTOR` | no | The query vector is all zeros, which has no direction under cosine. Use another vector or metric. | |
-| `INVALID_TOP_K` | no | k is {k}; it must be 1 to 1000. Ask for fewer results. | |
+| `INVALID_TOP_K` | no | k is {k}; use a k from 1 to 1000. | |
 | `UNAUTHENTICATED` | no | The request has no valid credential. Check the credential your client sends. | |
 | `PERMISSION_DENIED` | no | Your credential cannot {operation} on '{target}'; it needs {permission}. Ask an operator for access. | `permission` |
 | `RATE_LIMITED` | yes | Too many requests for this credential. Retry after {retry_after_ms} ms. | `retry_after_ms` |
-| `REQUEST_QUOTA_EXCEEDED` | yes | This credential has used its daily request quota of {quota}. Retry after {retry_after_ms} ms, when it resets. | `retry_after_ms` |
-| `STORAGE_QUOTA_EXCEEDED` | no | Collection '{name}' has reached its storage quota of {quota}. Delete records or ask an operator to raise it. | |
+| `REQUEST_QUOTA_EXCEEDED` | yes | This credential has used its daily request quota of {quota}. Retry after {retry_after_ms} ms, when it resets at 00:00 UTC. | `retry_after_ms` |
+| `STORAGE_QUOTA_EXCEEDED` | no | This put would take collection '{name}' over its storage quota of {quota}. Delete records or ask an operator to raise it. | |
 | `OVERLOADED` | yes | The node is too busy to take this request. Retry with backoff. | |
-| `UNAVAILABLE` | yes | Shards {shards} cannot serve this request right now. Retry, or set allow_partial for searches. | `missing_shards` |
+| `UNAVAILABLE` | yes | Shards {shards} cannot serve this request right now. Retry. For a search, you can also accept partial results: allow_partial in a request, WITH PARTIAL in a statement. | `missing_shards` |
 | `TIMEOUT` | yes | The request passed its deadline of {deadline_ms} ms. Retry it; retrying a put or delete is safe. | `outcome_unknown` (writes and collection operations) |
 | `INTERNAL` | no | Artemis hit an internal error. Report request id {request_id} to your operator. | |
 
@@ -177,8 +201,7 @@ Every error response has `code`, `message`, `retryable`, `request_id` and, where
 ## Open questions
 
 - (smari) Collection named by the request, not the statement text (proposed). Or add `FROM <collection>` to statements?
-- (smari) Search uses an unquoted vector, `GET [0.12, ...]`, instead of the spec's `GET "[0.12, ...]"` (proposed), so keys and vectors can be told apart. Confirm.
+- (smari) Search uses an unquoted vector, `GET [0.12, ...]`, instead of the spec's `GET "[0.12, ...]"` (proposed), so keys and vectors can be told apart; and the metric is optional, where the spec requires it (proposed). Confirm.
 - (smari) Keys as quoted UTF-8 with an `0x` hex form for raw bytes (proposed); is the hex form needed?
 - (smari) `EXACT`, `WITH ...` and `search_effort`/`effort` (1 to 10, default 5) are proposed additions. Confirm, or wait for ADR-009 to set index-specific knobs.
-- (smari) Collection `admin` including `read`, `write` and granting on that collection is proposed.
 - (smari) Confirm the error codes and messages; they become a stable contract once approved.

@@ -26,7 +26,7 @@ acceptance:
   - AC3: A search naming an unknown metric is rejected and the error lists the supported metrics
   - AC4: Under cosine, an all-zero query vector is rejected, and stored all-zero vectors never appear in cosine results (proposed)
   - AC5: Scores match a double-precision reference computation within a relative error of 1e-5 (proposed) for any vector up to the maximum dimension
-  - AC6: A search whose metric has no index in the collection is answered in exact mode, and the response says exact mode was used (proposed)
+  - AC6: A search on a metric that has no index in the collection is answered in exact mode, and the response says so
 ---
 
 ## Why
@@ -46,5 +46,4 @@ Artemis computes cosine similarity, Euclidean (L2) distance, dot product and Man
 ## Open questions
 
 - (smari) How should cosine treat all-zero vectors (AC4)? Rejecting the query and skipping stored zero vectors is proposed.
-- (smari) Confirm the 1e-5 relative error bound in AC5.
-- (smari) AC6: when a metric has no index, answer in exact mode (proposed), or reject the search? Exact mode can be slow on large collections.
+- (smari) Confirm the relative error bound of 1e-5 (AC5, proposed).

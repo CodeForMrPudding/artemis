@@ -21,10 +21,15 @@ links:
   code: []
   tests: []
 acceptance:
-  - AC1: Permissions grant read, write or admin on a named collection, or cluster administration; a request without the needed permission is rejected with permission-denied and executes nothing; UX-001 and UX-002 name the permission each operation needs
+  - AC1: Permissions are read, write or admin on one collection, and cluster admin; a caller who holds some permission on a collection but not the one a request needs is rejected with permission-denied, which names the missing permission, and nothing is executed; so is a caller without cluster admin on an operation that needs it and names no existing collection
   - AC2: A permission change takes effect on every node within 10 s (proposed)
-  - AC3: Listing collections returns only collections the caller can read
-  - AC4: Permission denials are audited as REQ-020 AC1 defines
+  - AC3: 'A collection is visible to every caller who holds any permission on it: listing returns exactly the visible collections, and the caller can describe each one and see which permissions they hold on it'
+  - AC4: Permission denials are audited as REQ-020 AC1 defines, including requests answered with collection-not-found because the caller holds no permission (AC5)
+  - AC5: 'A request naming a collection on which the caller holds no permission gets the same collection-not-found response as one naming a collection that does not exist: the same code, message and fields, decided before anything else in the request is checked against the collection. Creating a collection is the exception: without cluster admin it is always permission-denied, whether or not the name is taken'
+  - AC6: Cluster admin includes read, write and admin on every collection, including collections created later
+  - AC7: Dropping a collection removes every permission granted on it; a new collection with the same name starts with none
+  - AC8: Revoking a credential or a permission is refused, changing nothing, when it would leave the cluster with no credential holding cluster admin, also when several such requests arrive at the same time
+  - AC9: Admin on a collection includes read and write on it (proposed)
 ---
 
 ## Why
@@ -33,9 +38,15 @@ Different applications and people sharing a cluster need different access, and a
 
 ## What
 
-Each authenticated identity holds permissions per collection and for cluster administration, checked on every request.
+Each authenticated identity holds permissions per collection, or cluster admin, checked on every request. UX-001 and UX-002 name the permission each operation needs. Callers with partial or complete access see what they can do; callers with none cannot tell a collection exists.
 
 ## Out of scope
 
 - Record-level permissions.
 - Tenant isolation: REQ-024.
+- Hiding a collection's existence through response time (see Open questions).
+
+## Open questions
+
+- (smari) Confirm the 10 s limit for permission changes (AC2, proposed) and that admin on a collection includes read and write (AC9, proposed).
+- (smari) Not-found responses are identical in content (AC5), but a careful caller might still tell the two cases apart by response time. Is that acceptable in v1 (proposed)?

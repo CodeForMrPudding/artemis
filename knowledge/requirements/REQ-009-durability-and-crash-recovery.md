@@ -25,8 +25,10 @@ acceptance:
   - AC2: After a restart, a node's data contains every acknowledged write; a write in flight at the crash is either fully present or absent, never partly applied
   - AC3: Data damaged on disk (a flipped bit, a truncated file) is detected when it is read or recovered; the node never returns a damaged record and logs the file and offset
   - AC4: A shard whose local data is damaged recovers it from another replica (REQ-011); a node with no healthy replica to recover from keeps that shard offline and reports it, rather than serving partial data
-  - AC5: The operator can choose a sync policy of per-write (default) or interval, every 10 ms by default (proposed); for interval, the guide states the maximum time window of acknowledged writes a single-node power loss can lose, and the node never exceeds it
+  - AC5: The operator can choose a sync policy of per-write (the default) or interval, every 10 ms unless configured otherwise (interval value proposed)
   - AC6: A node restarting with 1 GiB (proposed) of unflushed log per shard is ready to serve that shard within 60 s (proposed)
+  - AC7: Under the interval policy, a single-node power loss loses at most the writes that node acknowledged during the last sync interval, and the operator guide states this
+  - AC8: A client read that meets damaged data is answered from a healthy replica, or fails with a retryable unavailable error when there is none (proposed); it never returns the damaged data
 ---
 
 ## Why
@@ -45,5 +47,6 @@ Each node persists the data of its shards so that acknowledged writes survive pr
 
 ## Open questions
 
-- (smari) Confirm the recovery budget in AC6.
-- (smari) Is interval sync wanted in v1, given that replication (REQ-011) already protects against a single node's power loss?
+- (smari) Confirm the recovery budget (AC6, proposed).
+- (smari) Is interval sync wanted in v1, and is 10 ms the right default interval (AC5, proposed)? Replication (REQ-011) already protects against a single node's power loss.
+- (smari) Confirm that a client read meeting damage is answered from another replica or fails as unavailable (AC8, proposed).

@@ -42,5 +42,5 @@ Reads and searches are strongly consistent by default. Searches may opt into bou
 
 ## Open questions
 
-- (smari) Strong-by-default search (proposed) means recent writes must be searchable before an index catches up. Accept that cost, or make bounded the default for search?
-- (smari) Confirm the 1 s staleness bound.
+- (smari) Strong-by-default search (AC2, proposed) means recent writes must be searchable before an index catches up. Accept that cost, or make bounded the default for search?
+- (smari) Confirm the 1 s staleness bound (AC3, proposed).

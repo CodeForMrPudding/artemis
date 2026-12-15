@@ -22,7 +22,7 @@ links:
   tests: []
 acceptance:
   - AC1: An operator can register a metric under a new name; searches can then select it like a built-in metric
-  - AC2: A custom metric that fails, hangs or returns a non-finite score never crashes the node, and the search fails with an error naming the metric
+  - AC2: A custom metric that fails, returns a non-finite score or is still running at the request's deadline never crashes the node, and the search fails with an error naming the metric
 ---
 
 ## Why
