@@ -2,7 +2,7 @@
 id: STD-002
 type: standard
 title: IDs, links and status lifecycle
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-15
 lens: architecture-standards

@@ -104,13 +104,14 @@ Configuration and content; no test specification needed (see Impact assessment).
 
 | Stage | Items | Approved by | Date | How |
 |---|---|---|---|---|
+| development | PIPE-001, PIPE-002, STD-001, STD-002, STD-003 | smari | 2026-12-15 | in conversation; smari also asked the agent to merge the branch into `master` |
 
 ## Hand-off
 
 ## Outcome
 
 - Created: AGENTS.md, `knowledge/README.md`, `knowledge/product.yaml`, `knowledge/_templates/`, PIPE-001, PIPE-002, STD-001, STD-002, STD-003, `tools/kb/validate.py`. Removed: `.learning/`.
-- Review: intake and development passed in round 2 (two rounds; 2 blocking and 16 advisory findings, all fixed, none dismissed). PIPE-001, PIPE-002, STD-001, STD-002 and STD-003 are `proposed`, waiting for smari's approval.
-- Testing: `python tools/kb/validate.py knowledge` reports OK. `./gradlew build` was not run: the change touches no build file or Java source.
+- Review: intake and development passed in round 2 (two rounds; 2 blocking and 16 advisory findings, all fixed, none dismissed). PIPE-001, PIPE-002, STD-001, STD-002 and STD-003 were approved by smari on 2026-12-15.
+- Testing: `python tools/kb/validate.py knowledge` reports OK. `./gradlew build` passed on 2026-12-15, before the merge (`RecordCodecTest` stays disabled until the codec is built).
 - Merge request: branch `cr-001-adopt-knowledge-loop` into `master`, handed to smari on 2026-12-15.
 - Raised: none.
