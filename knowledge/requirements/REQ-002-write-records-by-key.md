@@ -9,7 +9,7 @@ priority: must
 milestone: v1
 links:
   decisions: []
-  requirements: [REQ-001, REQ-003, REQ-006, REQ-007, REQ-009, REQ-011, REQ-013, REQ-022, REQ-027]
+  requirements: [REQ-001, REQ-003, REQ-004, REQ-006, REQ-007, REQ-009, REQ-011, REQ-013, REQ-022, REQ-027]
   designs: [PRD-001]
   ux: [UX-001, UX-002]
   test_specs: []
@@ -28,7 +28,7 @@ acceptance:
   - AC5: A vector whose length differs from the collection's dimension is rejected and the error states both lengths
   - AC6: A vector with a NaN or infinite component is rejected and the error names the position of the first such component
   - AC7: Metadata is a map from field name to string value; metadata with more than 64 fields (proposed), a field name over 128 bytes (proposed) or a value over 1024 bytes (proposed) is rejected and the error names the limit exceeded
-  - AC8: A put or delete returns success only after it is durable as REQ-009 defines and replicated as REQ-011 defines
+  - AC8: 'A put or delete returns success only after it is acknowledged as REQ-011 AC2 defines: durable on a majority of the shard''s replicas'
   - AC9: Repeating the same put or delete gives the same final state as doing it once, so a client may retry after a timeout
   - AC10: A put or delete on a collection that does not exist fails with collection-not-found and writes nothing
   - AC11: 'Disk space held by deleted or replaced records is reclaimed: after half the records of a shard are deleted, its disk use falls by at least 40% within 1 hour (proposed)'

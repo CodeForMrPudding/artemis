@@ -25,7 +25,7 @@ acceptance:
   - AC2: 'Each result''s score is the metric''s value: cosine similarity, Euclidean distance, dot product or Manhattan distance; for cosine and dot a higher score is more similar, for l2 and manhattan a lower score is more similar, and results are always ordered most similar first'
   - AC3: A search naming an unknown metric is rejected and the error lists the supported metrics
   - AC4: Under cosine, an all-zero query vector is rejected, and stored all-zero vectors never appear in cosine results (proposed)
-  - AC5: Scores match a double-precision reference computation within a relative error of 1e-5 (proposed) for any vector up to the maximum dimension
+  - AC5: 'Scores for any vector up to the maximum dimension match a double-precision reference within 1e-5 (proposed): relative to the reference score for l2 and manhattan, relative to the product of the two vectors'' lengths for dot, and absolute for cosine'
   - AC6: A search on a metric that has no index in the collection is answered in exact mode, and the response says so
 ---
 
@@ -46,4 +46,4 @@ Artemis computes cosine similarity, Euclidean (L2) distance, dot product and Man
 ## Open questions
 
 - (smari) How should cosine treat all-zero vectors (AC4)? Rejecting the query and skipping stored zero vectors is proposed.
-- (smari) Confirm the relative error bound of 1e-5 (AC5, proposed).
+- (smari) Confirm the error bound of 1e-5 and how it is measured for each metric (AC5, proposed).

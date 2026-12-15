@@ -21,15 +21,18 @@ links:
   code: []
   tests: []
 acceptance:
-  - AC1: Permissions are read, write or admin on one collection, and cluster admin; a caller who holds some permission on a collection but not the one a request needs is rejected with permission-denied, which names the missing permission, and nothing is executed; so is a caller without cluster admin on an operation that needs it and names no existing collection
-  - AC2: A permission change takes effect on every node within 10 s (proposed)
+  - AC1: Permissions are read, write or admin on one collection, and cluster admin; a caller who holds some permission on a collection but not the one a request needs is rejected with permission-denied, which names the missing permission, and nothing is executed
+  - AC2: A permission change takes effect within 10 s (proposed) on every node that serves requests (REQ-016 AC8)
   - AC3: 'A collection is visible to every caller who holds any permission on it: listing returns exactly the visible collections, and the caller can describe each one and see which permissions they hold on it'
   - AC4: Permission denials are audited as REQ-020 AC1 defines, including requests answered with collection-not-found because the caller holds no permission (AC5)
-  - AC5: 'A request naming a collection on which the caller holds no permission gets the same collection-not-found response as one naming a collection that does not exist: the same code, message and fields, decided before anything else in the request is checked against the collection. Creating a collection is the exception: without cluster admin it is always permission-denied, whether or not the name is taken'
+  - AC5: 'A request acting on a collection on which the caller holds no permission gets the same collection-not-found response as one naming a collection that does not exist: the same code, message and fields, decided before anything else in the request is checked against the collection'
   - AC6: Cluster admin includes read, write and admin on every collection, including collections created later
-  - AC7: Dropping a collection removes every permission granted on it; a new collection with the same name starts with none
+  - AC7: Dropping a collection removes every permission granted on it; a new collection with the same name starts with none on every node from the moment it exists, without the delay AC2 allows
   - AC8: Revoking a credential or a permission is refused, changing nothing, when it would leave the cluster with no credential holding cluster admin, also when several such requests arrive at the same time
   - AC9: Admin on a collection includes read and write on it (proposed)
+  - AC10: An operation that needs cluster admin and does not act on an existing collection, such as creating a collection or a credential, is rejected with permission-denied for every caller without cluster admin, before any name in the request is looked up
+  - AC11: Every caller can read their own permissions, including whether they hold cluster admin
+  - AC12: A caller with admin on a collection can list which credentials hold a permission on it (proposed)
 ---
 
 ## Why
@@ -48,5 +51,5 @@ Each authenticated identity holds permissions per collection, or cluster admin, 
 
 ## Open questions
 
-- (smari) Confirm the 10 s limit for permission changes (AC2, proposed) and that admin on a collection includes read and write (AC9, proposed).
+- (smari) Confirm the 10 s limit for permission changes (AC2, proposed), that admin on a collection includes read and write (AC9, proposed) and that collection admins can list who holds permissions on it (AC12, proposed).
 - (smari) Not-found responses are identical in content (AC5), but a careful caller might still tell the two cases apart by response time. Is that acceptable in v1 (proposed)?

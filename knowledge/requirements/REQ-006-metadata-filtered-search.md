@@ -22,7 +22,7 @@ links:
   tests: []
 acceptance:
   - AC1: A search with the filter field = value returns only records whose metadata has that field with exactly that value, ordered as REQ-004 defines
-  - AC2: In exact mode, a filtered search returns min(k, number of matching records) results; a filter never makes an exact search return fewer matches than exist
+  - AC2: In exact mode, a filtered search returns min(k, number of eligible records) results (REQ-004 defines eligible); a filter never makes an exact search return fewer records than are eligible
   - AC3: Several equality conditions joined with AND (proposed) return only records matching all of them
   - AC4: A filter on a field that no record has returns an empty result, not an error (proposed)
   - AC5: 'Filter values compare as exact strings: case-sensitive and byte-equal in UTF-8'

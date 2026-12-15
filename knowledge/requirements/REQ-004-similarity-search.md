@@ -9,7 +9,7 @@ priority: must
 milestone: v1
 links:
   decisions: []
-  requirements: [REQ-001, REQ-005, REQ-006, REQ-007, REQ-010, REQ-011, REQ-013, REQ-021, REQ-027]
+  requirements: [REQ-001, REQ-002, REQ-005, REQ-006, REQ-007, REQ-010, REQ-011, REQ-013, REQ-021, REQ-027]
   designs: [PRD-001]
   ux: [UX-001]
   test_specs: []
@@ -40,7 +40,7 @@ Similarity search is why Artemis exists: find the stored vectors nearest to a qu
 
 ## What
 
-A client sends a query vector, optionally a metric, a result count k, an exact or approximate mode and a metadata filter (REQ-006). Artemis returns the k most similar records with their scores. Approximate mode may still compare some records one by one, for example those not indexed yet; the response then still says approximate.
+A client sends a query vector, optionally a metric, a result count k, an exact or approximate mode and a metadata filter (REQ-006). Artemis returns the k most similar records with their scores. A record is eligible when it matches the filter, if there is one, and its vector can be compared under the metric (REQ-005 AC4). Approximate mode may still compare some records one by one, for example those not indexed yet; the response then still says approximate.
 
 ## Out of scope
 

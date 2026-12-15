@@ -9,7 +9,7 @@ priority: must
 milestone: v1
 links:
   decisions: []
-  requirements: [REQ-002, REQ-003, REQ-004, REQ-006, REQ-008]
+  requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-006, REQ-008]
   designs: [PRD-001]
   ux: [UX-001]
   test_specs: []

@@ -9,9 +9,9 @@ priority: must
 milestone: v1
 links:
   decisions: []
-  requirements: [REQ-002, REQ-011, REQ-014, REQ-023]
+  requirements: [REQ-002, REQ-011, REQ-012, REQ-014, REQ-015, REQ-023]
   designs: [PRD-001]
-  ux: [UX-002]
+  ux: [UX-001, UX-002]
   test_specs: []
   guides: []
   standards: []
@@ -22,13 +22,14 @@ links:
   tests: [storage/src/test/java/io/artemis/storage/RecordCodecTest.java, storage/src/test/java/io/artemis/storage/StorageConfigurationTest.java]
 acceptance:
   - AC1: Under the default sync policy, every write acknowledged by a node survives a kill of the node's process and a power loss of its host
-  - AC2: After a restart, a node's data contains every acknowledged write; a write in flight at the crash is either fully present or absent, never partly applied
+  - AC2: After a restart, a node's data contains every write it acknowledged, except writes the interval policy allows a power loss to lose (AC7); a write in flight at the crash is either fully present or absent, never partly applied
   - AC3: Data damaged on disk (a flipped bit, a truncated file) is detected when it is read or recovered; the node never returns a damaged record and logs the file and offset
   - AC4: A shard whose local data is damaged recovers it from another replica (REQ-011); a node with no healthy replica to recover from keeps that shard offline and reports it, rather than serving partial data
   - AC5: The operator can choose a sync policy of per-write (the default) or interval, every 10 ms unless configured otherwise (interval value proposed)
   - AC6: A node restarting with 1 GiB (proposed) of unflushed log per shard is ready to serve that shard within 60 s (proposed)
   - AC7: Under the interval policy, a single-node power loss loses at most the writes that node acknowledged during the last sync interval, and the operator guide states this
   - AC8: A client read that meets damaged data is answered from a healthy replica, or fails with a retryable unavailable error when there is none (proposed); it never returns the damaged data
+  - AC9: 'A write counts as durable on a node once the node''s sync policy covers it: under per-write it survives a process kill and a power loss; under interval it survives a process kill at once, and a power loss from the next sync on'
 ---
 
 ## Why

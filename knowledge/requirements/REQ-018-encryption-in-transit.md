@@ -9,9 +9,9 @@ priority: must
 milestone: v1
 links:
   decisions: []
-  requirements: [REQ-016]
+  requirements: [REQ-015, REQ-016, REQ-023]
   designs: [PRD-001]
-  ux: [UX-002]
+  ux: [UX-001, UX-002]
   test_specs: []
   guides: []
   standards: []
@@ -25,6 +25,7 @@ acceptance:
   - AC2: A node in development mode logs a warning at start-up saying so
   - AC3: Node-to-node traffic is encrypted and mutually authenticated; a node whose certificate is not signed by the cluster's certificate authority (proposed) cannot join or send any request
   - AC4: Certificates can be replaced on each node without restarting the cluster (proposed)
+  - AC5: A node without its own certificate, private key and certificate authority refuses to start and names the missing setting, except a one-node cluster in development mode, which needs none and cannot be joined until they are set (proposed)
 ---
 
 ## Why
@@ -43,4 +44,5 @@ All client and node-to-node traffic is encrypted, and nodes authenticate each ot
 
 - (smari) Confirm TLS 1.3 only and development mode (AC1, proposed).
 - (smari) Confirm one certificate authority per cluster (AC3, proposed; spec/10 says "mutual TLS or equivalent") and replacing certificates without a restart (AC4, proposed; spec/12 leaves rotation open).
+- (smari) Confirm that a node refuses to start without certificates, except a one-node development cluster (AC5, proposed).
 - (smari) The health and metrics port (REQ-015 AC5) is not a client connection, so AC1 does not cover it. Should it support TLS?

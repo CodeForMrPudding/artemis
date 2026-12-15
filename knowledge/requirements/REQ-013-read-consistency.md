@@ -21,9 +21,9 @@ links:
   code: []
   tests: []
 acceptance:
-  - AC1: By default, a key read reflects every write acknowledged before the read began
+  - AC1: A key read reflects every write to that key acknowledged before the read began (proposed)
   - AC2: 'By default (strong, proposed), a search reflects every write acknowledged before the search began: new and replaced records are eligible, and a record deleted by such a write never appears'
-  - AC3: A search may ask for bounded consistency; it then reflects every write acknowledged at least 1 s (proposed) before it began, possibly missing later ones
+  - AC3: A search may ask for bounded consistency (proposed); it then reflects every write acknowledged at least 1 s (proposed) before it began, possibly missing later ones
   - AC4: Every read and search response states the consistency level it was served at; writes have no consistency level
 ---
 
@@ -42,5 +42,6 @@ Reads and searches are strongly consistent by default. Searches may opt into bou
 
 ## Open questions
 
+- (smari) spec.md section 9 and spec/07 leave the consistency model open. Key reads that always see acknowledged writes (AC1) and an opt-in bounded search (AC3) are proposed. Confirm both.
 - (smari) Strong-by-default search (AC2, proposed) means recent writes must be searchable before an index catches up. Accept that cost, or make bounded the default for search?
 - (smari) Confirm the 1 s staleness bound (AC3, proposed).

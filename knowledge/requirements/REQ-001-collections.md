@@ -9,7 +9,7 @@ priority: must
 milestone: v1
 links:
   decisions: []
-  requirements: [REQ-002, REQ-004, REQ-005, REQ-014, REQ-017, REQ-019, REQ-020]
+  requirements: [REQ-002, REQ-004, REQ-005, REQ-007, REQ-008, REQ-014, REQ-017, REQ-019, REQ-020]
   designs: [PRD-001]
   ux: [UX-001]
   test_specs: []
@@ -28,7 +28,7 @@ acceptance:
   - AC5: Listing collections returns every collection visible to the caller (REQ-017 AC3) exactly once, with its name, its dimension and the permissions the caller holds on it
   - AC6: Dropping a collection removes it and all its records; later reads, writes and searches on it fail with collection-not-found, and dropping an absent collection fails the same way
   - AC7: No operation changes a collection's dimension after creation; creating a collection under an existing name with a different dimension is rejected as in AC2
-  - AC8: Once create or drop returns success, every node in the cluster treats the collection as existing or absent accordingly
+  - AC8: Once create or drop returns success, every node that serves requests treats the collection as existing or absent accordingly; a node that was down or cut off learns of the change before it serves that collection again
   - AC9: Creating and dropping a collection need cluster admin (proposed); describing it needs any permission on it
   - AC10: Describing a collection returns its name, dimension, default metric, index configuration, the permissions the caller holds on it, and its record count (record count proposed)
 ---

@@ -11,7 +11,7 @@ links:
   decisions: []
   requirements: [REQ-004, REQ-006, REQ-010]
   designs: [PRD-001]
-  ux: [UX-001]
+  ux: [UX-001, UX-002]
   test_specs: []
   guides: []
   standards: []

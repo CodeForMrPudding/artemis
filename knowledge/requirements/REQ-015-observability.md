@@ -9,7 +9,7 @@ priority: must
 milestone: v1
 links:
   decisions: []
-  requirements: [REQ-008, REQ-014, REQ-020]
+  requirements: [REQ-008, REQ-009, REQ-014, REQ-018, REQ-020]
   designs: [PRD-001]
   ux: [UX-002]
   test_specs: []
@@ -25,7 +25,7 @@ acceptance:
   - AC2: Logs are structured, one JSON event per line (proposed), with time, level, node, module and the request id when there is one
   - AC3: A sampled request's trace covers the receiving node, query planning and each shard contacted, across nodes; the sampling rate is configurable
   - AC4: A liveness endpoint reports whether the process runs; a readiness endpoint reports ready once the node has joined and each of its shards is either recovered or reported offline (REQ-009 AC4), and not ready before that
-  - AC5: The health and metrics endpoints listen on their own port, need no credential, and expose no collection names, keys, vectors, metadata or payloads (proposed)
+  - AC5: The health and metrics endpoints listen on their own port, need no credential, and expose no collection names, keys, vectors, metadata or payloads
 ---
 
 ## Why
@@ -43,4 +43,3 @@ Every node emits metrics, structured logs and traces, and exposes liveness and r
 ## Open questions
 
 - (smari) Confirm Prometheus text format for metrics (AC1, proposed) and one JSON event per line for logs (AC2, proposed).
-- (smari) Confirm a separate port with no credential for health and metrics (AC5, proposed). Probes and scrapers rarely carry credentials, and spec/01 leaves the security of admin endpoints open.

@@ -21,7 +21,7 @@ links:
   code: []
   tests: []
 acceptance:
-  - AC1: Every administration operation that changes something (create or drop collection; node join, decommission or removal; credential, permission, limit or quota change), every failed authentication and every permission denial is written to the audit log with time, identity, operation, target and outcome
+  - AC1: Every administration operation that changes something (create or drop collection; node join, decommission, cancelled decommission, removal or forced removal; credential, recovery, permission, limit or quota change), every failed authentication and every permission denial is written to the audit log with time, identity, operation, target and outcome
   - AC2: Audit events never contain secrets, vectors or metadata values
   - AC3: No client or administration operation edits or deletes audit events; events older than the retention period, 90 days by default and configurable (proposed), are removed automatically
 ---

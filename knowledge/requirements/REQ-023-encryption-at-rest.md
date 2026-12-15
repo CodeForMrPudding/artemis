@@ -9,7 +9,7 @@ priority: could
 milestone: later
 links:
   decisions: []
-  requirements: [REQ-009]
+  requirements: [REQ-009, REQ-018]
   designs: [PRD-001]
   ux: []
   test_specs: []

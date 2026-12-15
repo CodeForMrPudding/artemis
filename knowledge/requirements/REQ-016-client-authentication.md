@@ -9,7 +9,7 @@ priority: must
 milestone: v1
 links:
   decisions: []
-  requirements: [REQ-008, REQ-017, REQ-018, REQ-020]
+  requirements: [REQ-008, REQ-012, REQ-017, REQ-018, REQ-020]
   designs: [PRD-001]
   ux: [UX-001, UX-002]
   test_specs: []
@@ -22,11 +22,13 @@ links:
   tests: []
 acceptance:
   - AC1: Every client request, data and administration, is made under a valid credential, sent with the request or bound to its connection; a request without one is rejected with an authentication error and executes nothing
-  - AC2: The operator can create and revoke credentials; a revoked credential is rejected by every node within 10 s (proposed)
+  - AC2: The operator can create and revoke credentials; a revoked credential is rejected within 10 s (proposed) by every node that serves requests
   - AC3: No log, metric, audit event or error contains a credential's secret
   - AC4: Stored credentials cannot be turned back into the secret (stored as a one-way hash, proposed)
   - AC5: While a cluster has no credential, it creates the first one, holding cluster admin, from a secret the operator supplies in configuration (proposed); until then it refuses every request
   - AC6: Authentication applies in every mode, including development mode (REQ-018 AC1) and a one-node cluster (proposed)
+  - AC7: An operator who can change a node's configuration and restart it can supply a recovery secret, from which the cluster creates a new credential holding cluster admin; each secret value works once, existing credentials are unchanged, and the recovery is audited
+  - AC8: A node that has been unable to confirm the current credentials and permissions for 10 s (proposed) refuses requests as unavailable until it can, except as REQ-012 AC12 allows
 ---
 
 ## Why
@@ -35,7 +37,7 @@ A database reachable over a network must know who is calling before it does anyt
 
 ## What
 
-Every client request is authenticated. The v1 mechanism (API keys, mutual TLS or tokens) is an architecture decision planned in CR-002 (ADR-013). AC3 to AC5 assume credentials that carry a secret (proposed); if ADR-013 chooses client certificates instead, they change with it.
+Every client request is authenticated. The v1 mechanism (API keys, mutual TLS or tokens) is an architecture decision planned in CR-002 (ADR-013). AC3 to AC5 and AC7 assume credentials that carry a secret (proposed); if ADR-013 chooses client certificates instead, they change with it.
 
 ## Out of scope
 
@@ -46,4 +48,5 @@ Every client request is authenticated. The v1 mechanism (API keys, mutual TLS or
 
 - (smari) Confirm the 10 s revocation limit (AC2, proposed) and storing only a one-way hash (AC4, proposed).
 - (smari) Confirm the first-credential bootstrap (AC5, proposed) and that development mode keeps authentication (AC6, proposed).
-- (smari) Do v1 credentials carry a secret, as AC3 to AC5 assume (proposed)? ADR-013 decides the mechanism.
+- (smari) AC8 (proposed) is the price of AC2: a node cut off from the cluster's records stops serving after 10 s, because it can no longer tell whether a credential was revoked. The alternative is to keep serving with old permissions until the connection returns. Which do you prefer?
+- (smari) Do v1 credentials carry a secret, as AC3 to AC5 and AC7 assume (proposed)? ADR-013 decides the mechanism.

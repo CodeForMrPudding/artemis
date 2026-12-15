@@ -9,9 +9,9 @@ priority: must
 milestone: v1
 links:
   decisions: []
-  requirements: [REQ-001, REQ-008, REQ-009, REQ-012, REQ-015, REQ-017]
+  requirements: [REQ-001, REQ-008, REQ-009, REQ-011, REQ-012, REQ-015, REQ-017]
   designs: [PRD-001]
-  ux: [UX-002]
+  ux: [UX-001, UX-002]
   test_specs: []
   guides: []
   standards: []
@@ -24,10 +24,11 @@ acceptance:
   - AC1: A single node started with no peers forms a one-node cluster that serves every operation, with one replica per shard (REQ-011 AC8)
   - AC2: A new cluster forms from 2 or more nodes (proposed) each started with the addresses of the others
   - AC3: A node started with the address of any existing node joins the cluster without other nodes restarting
-  - AC4: 'Cluster status lists every member with its state (proposed names: joining, up, down, leaving), its shard replica count and its data size, plus the number of shards below the configured number of replicas and the number of shards offline'
+  - AC4: 'Cluster status lists every member with its state (proposed names: joining, up, down, leaving), its shard replica count and its data size'
   - AC5: The operator can decommission a node and see its progress as replicas still to move
   - AC6: Administration operations (creating and dropping collections, membership, credentials, permissions, limits, audit) need cluster admin, except that admin on a collection also allows granting and revoking permissions on that collection (proposed); data operations need read or write (REQ-017)
-  - AC7: Every node reads its settings from its configuration file and environment, and an unrecognised setting under `artemis.` or an invalid value stops start-up with the setting's name in the error (proposed)
+  - AC7: Every node reads its settings from its configuration file and environment; an unrecognised setting under `artemis.` in the file, or an invalid value from either source, stops start-up with the setting's name in the error, and an unrecognised `ARTEMIS_` environment variable is logged (proposed)
+  - AC8: Cluster status also gives the number of shards with fewer replicas than configured, the number that cannot accept writes because no majority of their replicas is up, and the number with a replica offline because it is damaged (REQ-009 AC4)
 ---
 
 ## Why
