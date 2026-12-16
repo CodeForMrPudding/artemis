@@ -9,7 +9,7 @@ decided:
 links:
   ux: [UX-001]
   requirements: [REQ-004, REQ-005, REQ-006, REQ-013, REQ-021]
-  decisions: [ADR-002, ADR-003, ADR-014, ADR-017]
+  decisions: [ADR-002, ADR-003, ADR-004, ADR-014, ADR-017]
   designs: [ARCH-001]
   standards: []
   plans: []
@@ -27,6 +27,7 @@ HNSW (hierarchical navigable small world) is a graph that links each vector to n
 Each segment gets its own immutable HNSW graph for the collection's default metric, and everything without a graph is searched exactly.
 
 - **Search in a shard:** search every segment's graph, scan the memtable and any segment without a graph, then merge. A record counts only if it is the newest version of its key.
+- **Copies:** a new replica receives the finished graphs with the snapshot (ADR-003) and builds only the missing ones. A graph file means the same on every node (ADR-004).
 - **Exact mode, and metrics other than the default:** scan all vectors (REQ-005 AC6).
 - **Filters:** each segment lists its records by metadata field and value, so the number of matches is known first. Few matches are scanned exactly. Otherwise the graph is walked, and the walk continues until it has enough matching candidates. DES-004 sets the switch-over point from measurements, so that REQ-006 AC6 holds on both sides of it.
 - **Collection settings (`index` in UX-001):** `m`, links per vector, 16 by default (proposed); `ef_construction`, candidates while building, 200 by default (proposed).
@@ -45,7 +46,7 @@ Vectors stay uncompressed in v1.
 
 - Compaction rebuilds graphs, which is the largest use of CPU while data is loaded. Copying the largest graph and adding the other records to it reduces that.
 - A search is fast only when vectors and graphs fit in memory. One million vectors of 768 dimensions need about 3 GiB.
-- Replicas have different graphs, so an approximate search may return slightly different results on another replica. Exact search does not (ADR-014).
+- Replicas can have different graphs, so an approximate search may return slightly different results on another replica. Exact search does not (ADR-014).
 
 ## Open questions
 

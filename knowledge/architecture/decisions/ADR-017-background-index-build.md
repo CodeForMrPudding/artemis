@@ -7,7 +7,7 @@ owner: smari
 created: 2026-12-16
 decided:
 links:
-  requirements: [REQ-004, REQ-013, REQ-015, REQ-021]
+  requirements: [REQ-004, REQ-011, REQ-013, REQ-015, REQ-021]
   decisions: [ADR-003, ADR-009]
   designs: [ARCH-001]
   standards: []
@@ -25,7 +25,8 @@ A write never waits for an index. Graphs are built in the background for each se
 
 - A segment is searchable as soon as it is published, and its graph is added when it is ready.
 - Graphs are built on their own threads, half as many as the processor cores by default (proposed). Requests keep the other cores.
-- **Limit on unindexed records:** above 200,000 records without a graph in one shard (proposed), compaction waits, so that building catches up. Above 400,000 (proposed) the shard slows its writes.
+- **Limit on unindexed records:** above 200,000 records without a graph in one shard (proposed), compaction waits, so that building catches up. Above 400,000 on the shard's leader (proposed), the leader slows writes.
+- **Other replicas** over a limit never slow writes, and neither does one that is still copying (REQ-011 AC9). Searches prefer replicas below the limits.
 - The length of the build queue is a metric (REQ-015 AC1).
 
 ## Options considered

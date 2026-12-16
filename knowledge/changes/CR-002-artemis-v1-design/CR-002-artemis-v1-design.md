@@ -10,7 +10,7 @@ pipeline: PIPE-001
 entry_stage: product
 entry_step:
 stage: pre-development
-handoff: smari
+handoff:
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027]
   decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019]
@@ -86,7 +86,7 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 | ADR-017 | Index build timing | Open (spec/04): synchronous on write, or background with exact search over records not yet indexed. Drives the cost of strong search (REQ-013 AC2) |
 | ADR-018 | Where audit events are stored | Added on 2026-12-16; no other planned item covered it. Recommendation: an internal replicated shard |
 | ADR-019 | How limits hold across nodes and shards | Added on 2026-12-16 from review round 1. Recommendation: allowances handed out by the cluster records' leader |
-| REQ-015, REQ-018, REQ-020, UX-002 | Changed: readiness, node identity, audit floods, and the settings ADR-010, ADR-011 and ADR-015 need | Return to `draft`; approved again with this stage |
+| REQ-012, REQ-015, REQ-018, REQ-020, UX-002, STD-003 | Changed: returning nodes (REQ-012 AC11), readiness, node identity, audit floods, the settings ADR-010, ADR-011 and ADR-015 need, and which module reads which settings (STD-003 rule 7) | Return to `draft`; approved again with this stage |
 | PRD-001 | Changed: storage and Raft are built here, no longer open | Returns to `draft`; approved again with this stage |
 | DES-001 to DES-012 | One design per module of `spec.md` section 6, each with interfaces, data model, failure handling, performance budgets | — |
 | DES-013 | Record binary format and codec (`RecordCodec`), from the journal's codec requirements | — |
@@ -166,7 +166,15 @@ Made by smari on 2026-12-16, in conversation, on the questions round 1 of the ar
 | How is a flood of failed logins recorded? | The first ones each minute one by one, then combined with a count | ADR-018; REQ-020 AC4 |
 | Is a running node ready while it cannot confirm the cluster's records? | No | ADR-015; REQ-015 AC4; UX-002 |
 | Does each node's certificate name that node? | Yes | ADR-011; REQ-018 AC6; UX-002 `artemis.cluster.node-id` |
-| May a node that never returns take its last failed logins and denials with it? | Yes; administration changes are never lost | ADR-018; REQ-020 AC5 |
+| May a node that never returns take its last failed logins and denials with it? | Yes; administration changes are never lost | ADR-018; REQ-020 AC7 |
+
+Made by smari on 2026-12-16, in conversation, on the hand-off after round 2 of the architecture step.
+
+| Question | Decision | Recorded in |
+|---|---|---|
+| Removed nodes that return together and reach no current member (B2-B4) | Accept that they may serve old data | REQ-012 AC11; ADR-007; UX-002 flow O14 |
+| Proposed fixes for B2-B1, B2-B2, B2-B3 and A2-B1 | Approved | ADR-016; ADR-003, ADR-009, ADR-017 |
+| Review after the two-round limit | One more full round, round 3 | Reviews |
 
 ## Dependencies
 
@@ -257,13 +265,13 @@ Written at pre-development.
 | 1 | pre-development, architecture | security, reliability | B-A1 to B-A8: lease confirmation, returning replicas, proof of a complete log, stale heartbeat notes, secret hashing, mapped reads and memory, comparing seeds, port settings | review report, round 1 | advisory | Fixed in ADR-003, 004, 005, 007, 012, 013, 015, 016, UX-002. Partly dismissed: a slow hash for operator secrets, because every request checks its key; connection and stream limits go to DES-001 |
 | 1 | pre-development, architecture | requirement-fit, architecture-standards | A-A1 to A-A13: routing module, compaction hook, node id, client TLS, filter switch-over, measurement gate, merge steps, deployment and later features, missing links, long sentences, native-image checks, audit record type, memory bound | review report, round 1 | advisory | Fixed in ARCH-001 and the ADRs named |
 | 2 | pre-development, architecture | all | Round-1 fixes verified by two fresh reviewers: all eight blocking findings resolved as raised. A-A10 (long sentences), B-A2 and B-A3 are only partly resolved; B-A2 and B-A3 continue in the findings below | review.md step 4 | — | Recorded |
-| 2 | pre-development, architecture | reliability | B2-B1: a replica that is killed while it rebuilds can pass the proof of a complete log, vote again and help lose an acknowledged write | REQ-011 AC2; ADR-016 | blocking | Open, fix proposed under Hand-off |
-| 2 | pre-development, architecture | reliability | B2-B2: a rebuilt replica counts again from a commit position that may lag, so a new leader can let it count too early | REQ-011 AC2, AC3; ADR-016 | blocking | Open, fix proposed under Hand-off |
-| 2 | pre-development, architecture | reliability | B2-B3: with two replicas, the damaged one votes under the exception and can then never count again | REQ-009 AC4; ADR-016 | blocking | Open, fix proposed under Hand-off |
-| 2 | pre-development, architecture | reliability, security | B2-B4: after a forced removal, two removed nodes that return together are a majority of the old cluster records and can serve old data | REQ-012 AC11, AC14; ADR-005, ADR-007 | blocking | Open, needs smari's decision |
-| 2 | pre-development, architecture | requirement-fit, architecture-standards | A2-B1: ARCH-001 says graphs are never copied, ADR-003 makes them part of a snapshot; without them a new replica searches slowly and may slow writes | REQ-011 AC9; REQ-012 AC5; REQ-021 AC2 | blocking | Open, fix proposed under Hand-off |
-| 2 | pre-development, architecture | requirement-fit, architecture-standards | A2-A1 to A2-A14: interfaces for lease, membership and allowance; removal without a majority that needs no confirmation; diagram edges; owner of each setting prefix; first leader after a split; audit path of refused changes; proposed mark on 1 s and REQ-019 AC5; audit growth over all nodes; credential id format; flows for the changed criteria; splitting them; long sentences; development mode; order of the size check | review report, round 2 | advisory | Open |
-| 2 | pre-development, architecture | security, reliability | B2-A1 to B2-A9: sync policy of the previous run; telling a torn entry from damage; a leader without a lease; allowances across splits, merges and moves; audit growth; what an unconfirmed node accepts; id and message limits; how voters report; certificate reload | review report, round 2 | advisory | Open |
+| 2 | pre-development, architecture | reliability | B2-B1: a replica that is killed while it rebuilds can pass the proof of a complete log, vote again and help lose an acknowledged write | REQ-011 AC2; ADR-016 | blocking | Fixed: ADR-016 rule 2, a mark on disk that overrides every proof |
+| 2 | pre-development, architecture | reliability | B2-B2: a rebuilt replica counts again from a commit position that may lag, so a new leader can let it count too early | REQ-011 AC2, AC3; ADR-016 | blocking | Fixed: ADR-016 rule 5, a new entry of the leader's own term |
+| 2 | pre-development, architecture | reliability | B2-B3: with two replicas, the damaged one votes under the exception and can then never count again | REQ-009 AC4; ADR-016 | blocking | Fixed: ADR-016 rule 6 says when such a replica counts again |
+| 2 | pre-development, architecture | reliability, security | B2-B4: after a forced removal, two removed nodes that return together are a majority of the old cluster records and can serve old data | REQ-012 AC11, AC14; ADR-005, ADR-007 | blocking | Fixed from smari's decision: records epoch in ADR-007; the remaining gap is in REQ-012 AC11 and UX-002 O14 |
+| 2 | pre-development, architecture | requirement-fit, architecture-standards | A2-B1: ARCH-001 says graphs are never copied, ADR-003 makes them part of a snapshot; without them a new replica searches slowly and may slow writes | REQ-011 AC9; REQ-012 AC5; REQ-021 AC2 | blocking | Fixed: snapshots carry the graphs (ADR-003, ADR-009), and only the leader slows writes (ADR-017) |
+| 2 | pre-development, architecture | requirement-fit, architecture-standards | A2-A1 to A2-A14: interfaces for lease, membership and allowance; removal without a majority that needs no confirmation; diagram edges; owner of each setting prefix; first leader after a split; audit path of refused changes; proposed mark on 1 s and REQ-019 AC5; audit growth over all nodes; credential id format; flows for the changed criteria; splitting them; long sentences; development mode; order of the size check | review report, round 2 | advisory | Fixed in ARCH-001, the ADRs, REQ-015, REQ-018, REQ-020, UX-002 and STD-003 |
+| 2 | pre-development, architecture | security, reliability | B2-A1 to B2-A9: sync policy of the previous run; telling a torn entry from damage; a leader without a lease; allowances across splits, merges and moves; audit growth; what an unconfirmed node accepts; id and message limits; how voters report; certificate reload | review report, round 2 | advisory | Fixed in ARCH-001, the ADRs, REQ-015, REQ-018, REQ-020, UX-002 and STD-003 |
 
 ## Approvals
 
@@ -273,7 +281,9 @@ Written at pre-development.
 
 ## Hand-off
 
-**2026-12-16, to smari.** Round 2 of the architecture step raised five blocking findings, so the two-round limit applies (AGENTS.md "Limits"). Branch `cr-002-artemis-v1-design-pre-development`. No fix is applied yet.
+None open. History:
+
+**2026-12-16, to smari.** Round 2 of the architecture step raised five blocking findings, so the two-round limit applied (AGENTS.md "Limits"). smari answered the same day: the gap in B2-B4 is accepted, the proposed fixes are approved, and one more full round follows.
 
 | Finding | Proposed fix |
 |---|---|
@@ -283,12 +293,12 @@ Written at pre-development.
 | A2-B1 | Snapshots carry the graphs that exist. Searches prefer replicas whose graphs are ready, and a replica still copying never slows writes |
 | B2-B4 | The cluster records get an epoch that each forced removal raises. A node that starts asks every member it knows, and stops if any of them has a newer epoch |
 
-Needed from smari:
+Asked of smari:
 
 1. **B2-B4.** If the returning nodes cannot reach any current member, they cannot know that they were removed, and they serve. Accept that and say so in REQ-012 AC11 (recommended), or make a restarted node wait until every member it knows has answered, so that one dead node stops restarted nodes from serving?
 2. **Review.** Allow one more full round after the fixes (recommended), or review the changes only?
 
-History:
+Earlier, in the product stage:
 
 - **2026-12-15, to smari.** Round 2 of the product stage raised 8 blocking findings, six of them product decisions (AGENTS.md "Limits"). smari decided them the same day (see Decisions). The answers and the round-2 advisories were applied, and round 3 reviewed them.
 - **2026-12-15, to smari again.** Round 3 raised 10 blocking findings, most of them in text added after round 2. smari decided the open points and allowed one more full round, round 4.

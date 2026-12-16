@@ -17,7 +17,9 @@ links:
 
 ## Context
 
-Distance calculation dominates search and index building. Java may not reorder float additions, so a plain loop that sums floats does not use vector instructions. Exact searches must also return the same records in the same order on every node (REQ-004 AC6, AC10). Nodes may have processors of different widths.
+Distance calculation dominates search and index building. Java may not reorder float additions, so a plain loop that sums floats does not use vector instructions.
+
+Exact searches must also return the same records in the same order on every node (REQ-004 AC6, AC10). Nodes may have processors of different widths.
 
 Support was checked on 2026-12-16. The release notes of GraalVM for JDK 24 and 25 describe Vector API support in native images. The option is `-H:+VectorAPISupport`, which is off by default in 25.0, and it cannot be combined with shared arenas (ADR-004).
 

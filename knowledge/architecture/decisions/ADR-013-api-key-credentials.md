@@ -24,7 +24,7 @@ Every client request needs a valid credential (REQ-016 AC1). REQ-016 AC3 to AC5,
 
 A client proves its identity with an API key sent in the `authorization` metadata of each gRPC request. smari chose this on 2026-12-16.
 
-- **Form:** `artemis_<credential id>_<secret>`, where the secret is 32 random bytes from the JDK's secure generator in base64url. The key is split at its first two underscores, because a secret may contain more. The id lets a failed attempt be audited without its secret (REQ-020). A presented id that breaks the id format is recorded as `unknown`.
+- **Form:** `artemis_<credential id>_<secret>`. The id is 16 random characters from `a` to `z` and `2` to `7` (proposed). The secret is 32 random bytes from the JDK's secure generator in base64url. The key is split at its first two underscores, because a secret may contain more. The id lets a failed attempt be audited without its secret (REQ-020). A presented id that breaks the id format is recorded as `unknown`.
 - **Storage:** the cluster records keep a random salt and the SHA-256 hash of salt and secret. Comparison takes the same time whether or not it matches.
 - **Operator-chosen secrets** (first admin and recovery, REQ-016 AC5, AC7) are sent as they are. They carry no id, so they are compared with the few credentials made that way.
 - **Every request is checked** against the node's own copy of the cluster records, so a revoked key fails within 10 s (ADR-007).
@@ -40,3 +40,7 @@ A client proves its identity with an API key sent in the `authorization` metadat
 - A fast hash is safe only because generated secrets have 256 random bits. An operator-chosen secret can be weak, so GUIDE-002 tells operators to generate it randomly and to revoke it after setup (UX-002 flow O0). A slow hash was rejected because every request checks its key.
 - A key works for whoever holds it. In development mode (REQ-018 AC1) it crosses the network unencrypted.
 - Changing a key means creating a second credential, moving clients to it and revoking the first.
+
+## Open questions
+
+- (smari) Confirm the format of the credential id (proposed).

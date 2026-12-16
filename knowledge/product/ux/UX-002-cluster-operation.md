@@ -25,9 +25,9 @@ Administration operations travel over the same client API as data operations (RE
 | Flow | Starts when | Ends when | Acceptance criteria |
 |---|---|---|---|
 | O0 Bootstrap the first credential | Operator starts a new cluster for the first time | Operator holds a working cluster-admin credential and can create others | REQ-016 AC1, AC5, AC6 |
-| O1 Start a one-node cluster | Operator starts one node with no seeds | Node ready and serving every operation, given certificates or development mode; plaintext warning logged in development mode | REQ-014 AC1, AC7; REQ-018 AC1, AC2, AC5; REQ-015 AC4; REQ-016 AC6 |
+| O1 Start a one-node cluster | Operator starts one node with no seeds | Node ready and serving every operation, given certificates or development mode; plaintext warning logged in development mode | REQ-014 AC1, AC7; REQ-018 AC1, AC2, AC5, AC6; REQ-015 AC4; REQ-016 AC6 |
 | O2 Form a cluster | Operator starts 2 or more nodes with each other's addresses | Status shows every node `up`, how many shards have replicas sharing a failure domain, and how many shards are under-replicated: none from 3 nodes on, with the default of 3 replicas | REQ-014 AC2, AC4, AC8; REQ-011 AC1, AC8, AC9, AC10 |
-| O3 Add a node | Operator starts a node with any existing node's address | Node `up`; data rebalanced within the tolerance | REQ-014 AC3; REQ-011 AC9; REQ-012 AC1, AC4, AC5, AC6, AC7; REQ-010 AC1, AC2 |
+| O3 Add a node | Operator starts a node with any existing node's address | Node `up`; data rebalanced within the tolerance | REQ-014 AC3; REQ-018 AC3, AC6, AC7; REQ-011 AC9; REQ-012 AC1, AC4, AC5, AC6, AC7; REQ-010 AC1, AC2 |
 | O4 Check cluster health | Operator or monitoring polls status | Operator sees node states, data sizes (including space reclaimed after deletes), and which shards are under-replicated, unavailable or damaged | REQ-014 AC4, AC8, AC9; REQ-011 AC1, AC9, AC10; REQ-002 AC11 |
 | O5 Decommission a node | Operator wants to remove a node | Repeating the request says the node is safe to remove; or it is refused because too few nodes would remain; or the operator cancels it | REQ-014 AC5; REQ-012 AC3, AC7, AC8, AC11, AC13 |
 | O6 Ride out a node failure | A node stops responding | Replicas restored on other nodes, or shards reported under-replicated when no node can take them; failed node shown `down` | REQ-012 AC2; REQ-011 AC3, AC4, AC5, AC8 |
@@ -37,8 +37,8 @@ Administration operations travel over the same client API as data operations (RE
 | O8 Set durability | Operator chooses a sync policy | Node runs with the chosen policy, named in its start-up log | REQ-009 AC5, AC7, AC9 |
 | O9 Manage access | Operator creates, lists or revokes a credential, or changes permissions | Change in force on every node, or refused because it would remove the last cluster admin | REQ-016 AC2, AC3, AC4; REQ-017 AC1, AC2, AC6, AC8, AC9, AC10, AC12; REQ-014 AC6 |
 | O10 Set limits | Operator sets or checks a rate limit, a request quota or a storage quota | Limit enforced and shown when read back | REQ-019 AC1, AC2, AC3, AC4, AC5 |
-| O11 Review the audit log | Operator investigates who did what | Matching audit events listed | REQ-020 AC1, AC2, AC3; REQ-016 AC3; REQ-017 AC4, AC5 |
-| O12 Monitor and trace | Monitoring scrapes metrics or an operator follows a slow request | Metrics, logs and trace for the request found by its request id | REQ-015 AC1, AC2, AC3, AC5; REQ-008 AC2 |
+| O11 Review the audit log | Operator investigates who did what | Matching audit events listed | REQ-020 AC1 to AC7; REQ-016 AC3; REQ-017 AC4, AC5 |
+| O12 Monitor and trace | Monitoring scrapes metrics or an operator follows a slow request | Metrics, logs and trace for the request found by its request id | REQ-015 AC1, AC2, AC3, AC5, AC6; REQ-008 AC2 |
 | O13 Rotate certificates | A certificate nears expiry | Every node uses the new certificate; no restart of the cluster | REQ-018 AC3, AC4 |
 
 Criteria with no operator surface are verified by the test specifications instead: REQ-009 AC1 and AC2 beyond what O7 shows, REQ-010 AC3 to AC6, REQ-011 AC2, REQ-021 AC1 to AC3.
@@ -77,6 +77,7 @@ A cluster with no credential and no such setting refuses every request with `UNA
 3. Otherwise the call is refused with `REMOVAL_WOULD_LOSE_DATA` and nothing has changed. The error lists the shards at risk with their collections, the other `down` nodes that hold copies of them, and a `confirmation` value (REQ-012 AC10). Bringing any of those nodes back is better than going on.
 4. To go on, call `RemoveNode` again with that `confirmation`. Each listed shard continues from its most complete healthy replica that is up, or starts empty when there is none, and its copies on every `down` node are given up, also on nodes not removed yet (REQ-012 AC14). If the list has changed since, the call is refused again with the new list.
 5. Repeat for each other dead node. Shards already settled in step 4 lose nothing more; a dead node may still hold other shards at risk, which are then listed.
+6. Keep every removed node switched off, or clear its data directory before it starts again. A removed node that reaches the cluster stops by itself. Several that return together and cannot reach it may serve their old data (REQ-012 AC11).
 
 A node that cannot reach a majority of the cluster's records answers `UNAVAILABLE` to everything else, but `GetClusterStatus` and `RemoveNode` still work there, also just after a restart. They accept a cluster admin, or the recovery secret of O15 in place of a credential (REQ-012 AC12).
 
@@ -129,7 +130,7 @@ All need cluster admin, except that `admin` on a collection also allows `GrantPe
 | `DecommissionNode` | `node_id` | `node_id`, `replicas_remaining`, `safe_to_remove`, `waiting_reason` (empty while it makes progress) |
 | `CancelDecommission` | `node_id` of a `leaving` node | — |
 | `RemoveNode` | `node_id` of a `down` node, `confirmation` (optional, from a refused call) | `shards_at_risk[]` and `cluster_records_at_risk` as confirmed; empty and false when nothing could be lost |
-| `CreateCredential` | `name` (unique; same rule as a collection name), `cluster_admin` (default false), `permissions[]` of `{collection, permission}` (optional) | `credential_id`, `secret` (shown once) |
+| `CreateCredential` | `name` (unique; same rule as a collection name), `cluster_admin` (default false), `permissions[]` of `{collection, permission}` (optional) | `credential_id` (16 characters, ADR-013), `secret` (shown once): the whole API key to send |
 | `ListCredentials` | — | `credentials[]`: `credential_id`, `name`, `created`, `cluster_admin`, `permissions[]` of `{collection, permission}`, `requests_per_second`, `requests_per_day` (0 when not set); never secrets |
 | `RevokeCredential` | `credential_id` | — |
 | `GrantPermission`, `RevokePermission` | `credential_id`, and either `collection` with `permission` (`read`, `write`, `admin`), or `cluster_admin: true` | — |
@@ -139,14 +140,14 @@ All need cluster admin, except that `admin` on a collection also allows `GrantPe
 | `ListStorageQuotas` | — | `quotas[]`: `collection`, `max_records` or `max_bytes`, `used` |
 | `ReadAuditLog` | `since`, `until`, `identity` (optional), `operation` (optional), `limit` (optional, 1 to 1000, default 100), `cursor` (optional) | `events[]`: `time`, `identity`, `client_address`, `operation`, `target`, `outcome`, `count` (1, or the number of events combined into one, REQ-020 AC4); `next_cursor` when there are more |
 
-Audit `operation` values: `collection.create`, `collection.drop`, `node.join`, `node.decommission`, `node.decommission_cancel`, `node.remove`, `node.remove_forced`, `credential.create`, `credential.recover`, `credential.revoke`, `permission.grant`, `permission.revoke`, `limit.set`, `quota.set`, `auth.failed`, `permission.denied`. For events with no caller (`node.join`, and creating the first or a recovered credential) `identity` is the node id; for a removal made with the recovery secret it is `recovery:{node id}`. For `auth.failed`, `identity` is the credential id the request presented, or `unknown` when none could be read. `outcome` is `success`, `refused` (permission, validation or a rule such as the last cluster admin) or `failed`. A request answered `COLLECTION_NOT_FOUND` because the caller has no access is recorded as `permission.denied`, so operators can tell it from a wrong name (REQ-017 AC4). Reading status, lists or the audit log changes nothing and is not audited (REQ-020 AC1).
+Audit `operation` values: `collection.create`, `collection.drop`, `node.join`, `node.decommission`, `node.decommission_cancel`, `node.remove`, `node.remove_forced`, `credential.create`, `credential.recover`, `credential.revoke`, `permission.grant`, `permission.revoke`, `limit.set`, `quota.set`, `auth.failed`, `permission.denied`. For events with no caller (`node.join`, and creating the first or a recovered credential) `identity` is the node id; for a removal made with the recovery secret it is `recovery:{node id}`. For `auth.failed`, `identity` is the credential id the request presented, or `unknown` when none could be read. `outcome` is `success`, `refused` (permission, validation or a rule such as the last cluster admin) or `failed`. A request answered `COLLECTION_NOT_FOUND` because the caller has no access is recorded as `permission.denied`, so operators can tell it from a wrong name (REQ-017 AC4). Reading status, lists or the audit log changes nothing and is not audited (REQ-020 AC1). A combined event (REQ-020 AC4, AC6) has `count` above 1 and the time of its first failure. Its `identity` and `target` are `multiple` when they differ, and so is `client_address` in the event for the rest.
 
 ### Endpoints for monitoring
 
 | Endpoint | Returns |
 |---|---|
 | `/health/live` | 200 while the process runs (REQ-015 AC4) |
-| `/health/ready` | 200 once the node has joined and each of its shards is recovered or reported offline; 503 with the reason before that, and while the node cannot confirm the cluster's records (REQ-015 AC4) |
+| `/health/ready` | 200 once the node has joined and each of its shards is recovered or reported offline; 503 with the reason before that, and while the node cannot confirm the cluster's records (REQ-015 AC4, AC6) |
 | `/metrics` | Metrics in Prometheus text format, with the families REQ-015 AC1 lists; metric names and log field names are set in the observability design (planned in CR-002) |
 
 The endpoints listen on `artemis.monitoring.port`, need no credential and use no TLS. They show shard ids but never collection names, keys or data (REQ-015 AC5).

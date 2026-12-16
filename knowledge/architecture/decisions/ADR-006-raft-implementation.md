@@ -37,7 +37,7 @@ Raft is a state machine with no threads, clock, disk or network. It takes one in
 ## Consequences
 
 - The caller must persist before it sends; the interface returns both in that order.
-- Forced removal (REQ-012 AC14) is outside Raft, because it continues a group without its majority. DES-007 and DES-008 specify it, and it always raises the shard's epoch (ADR-005).
+- Removing a node whose group has lost its majority is outside Raft, whether it needs confirmation or not (REQ-012 AC9, AC10). DES-007 and DES-008 specify it, and it always raises the shard's epoch (ADR-005).
 - No code uses the Raft module before its simulation passes.
 
 ## Open questions

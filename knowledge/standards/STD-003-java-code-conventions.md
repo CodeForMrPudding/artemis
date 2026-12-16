@@ -2,7 +2,7 @@
 id: STD-003
 type: standard
 title: Java code conventions
-status: approved
+status: draft
 owner: smari
 created: 2026-12-15
 lens: architecture-standards
@@ -22,7 +22,7 @@ Java code in Artemis follows the conventions the storage and node modules alread
 4. **I/O failures are checked exceptions.** Operations that touch disk or the network declare `IOException`, as every `StorageEngine` method does. Bytes that cannot be decoded throw `CorruptRecordException` or another `IOException` subclass, never an unchecked exception.
 5. **Resources are closed by the caller.** A type that holds files, memory or locks implements `AutoCloseable` and narrows `close()` to the exceptions it can throw (`CloseableIterator` throws none, `StorageEngine` throws `IOException`). Callers use try-with-resources.
 6. **Interfaces and entry points state their contract in Javadoc.** What each operation guarantees, as in `StorageEngine` and `CloseableIterator`, and what it throws, as in `RecordCodec.decode`; not how it works inside. New code also states what each operation rejects.
-7. **Configuration binds through records.** Each module's settings are a `@ConfigurationProperties("artemis.<module>")` record with `@Bindable(defaultValue = ...)` defaults, as in `StorageConfiguration`.
+7. **Configuration binds through records.** Each group of settings is a `@ConfigurationProperties("artemis.<group>")` record in the module that ARCH-001 assigns the group to, with `@Bindable(defaultValue = ...)` defaults, as in `StorageConfiguration`.
 8. **Packages follow modules.** Code for a module lives in `io.artemis.<module>` (`io.artemis.storage`, `io.artemis.node`).
 9. **Tests are JUnit 5, one class per subject.** The test class is `<Subject>Test`, where the subject is the class or module under test (`KeyTest`, `NodeTest`). Each method name states the behavior it checks (`ordersBytesAsUnsigned`). Once a test specification covers the subject, each test cites its case and criterion in a comment: `// TST-001 U-3, REQ-002 AC4`.
 

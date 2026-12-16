@@ -51,7 +51,7 @@ flowchart TB
     Q <-- "transport" --> N2
 ```
 
-Every node runs the same program. Roles such as shard leader or cluster records voter move between nodes while they run.
+The diagram shows the main paths only; the table below lists every allowed use. Every node runs the same program. Roles such as shard leader or cluster records voter move between nodes while they run.
 
 ### Modules
 
@@ -65,21 +65,40 @@ Each module is a Gradle project and a package `io.artemis.<module>` (STD-003). `
 | `observability` | Metrics, traces, log format, health and metrics endpoints | — | DES-011 |
 | `transport` | Connections, deadlines and retries between nodes | `security` | DES-010 |
 | `index` | Graphs, filter lists, search inside one shard; implements the compaction hook of `storage` (ADR-003) | `storage`, `math` | DES-004 |
-| `replication` | Raft, the replica of a shard, snapshots between nodes | `storage`, `index`, `transport` | DES-007 |
+| `replication` | Raft, the replica of a shard, running searches and reads on it, snapshots between nodes | `storage`, `index`, `transport` | DES-007 |
 | `metadata` | Cluster records, serving lease, forming a cluster, allowances, audit events | `replication`, `security` | DES-009 |
 | `cluster` | Shard map, split and merge decisions, membership, placement, rebalancing, node removal | `metadata`, `replication` | DES-006, DES-008 |
-| `query` | Statement parser, plans, routing of key operations and searches, fan-out, merging | `cluster`, `replication`, `index`, `transport` | DES-002 |
+| `query` | Statement parser, plans, routing of key operations and searches, fan-out, merging | `cluster`, `replication`, `transport` | DES-002 |
 | `api` | Client protocol, authentication, limits, error catalogue | `query`, `cluster`, `metadata`, `security` | DES-001 |
 | `node` | Start-up, configuration, shutdown | all | DES-001 |
 
-Every module may also use `observability`. A module uses only the modules in its row, so there are no cycles. `security` declares the lookup interfaces and `metadata` implements them, which keeps `transport` independent of the cluster records.
+Every module may also use `observability`. A module uses only the modules in its row, so there are no cycles. Lower modules declare small interfaces for what they need from higher ones, and `node` connects them at start-up:
+
+| Interface | Declared by | Implemented by |
+|---|---|---|
+| Credential and permission lookup | `security` | `metadata` |
+| Is this caller a current member? | `transport` | `metadata` |
+| Right to serve: lease and shard epoch | `replication` | `metadata` |
+| Storage allowance of a shard | `replication` | `metadata` |
+| Build a graph for a new segment | `storage` | `index` |
+
+Each group of settings belongs to one module, which reads it through a configuration record (STD-003 rule 7). `node` checks that no unknown setting exists under `artemis.` (REQ-014 AC7).
+
+| Settings under `artemis.` | Module |
+|---|---|
+| `storage` | `storage` |
+| `client` | `api` |
+| `cluster`, `rebalance` | `cluster` |
+| `security`, `tls` | `security` |
+| `audit` | `metadata` |
+| `monitoring`, `observability` | `observability` |
 
 ### State and who owns it
 
 | State | Where | Copies | Decision |
 |---|---|---|---|
 | Records of a shard | The shard's log, memtable and segments | Configured replicas, 3 by default | ADR-003, ADR-016 |
-| Search graphs and filter lists | Files beside each segment | Built by each replica, never replicated | ADR-009, ADR-017 |
+| Search graphs and filter lists | Files beside each segment | Built by each replica, or received with a snapshot; never in the shard's log | ADR-003, ADR-009, ADR-017 |
 | Cluster records: members, collections, shard map, credentials, permissions, limits | Their own Raft group | Every member | ADR-007 |
 | Audit events | Internal audit shard, with a local file on the way | As a shard | ADR-018 |
 | Rate allowances | Memory of the cluster records' leader | One | ADR-019 |
@@ -116,7 +135,7 @@ The records, cluster records and audit events are protected areas (AGENTS.md), a
 |---|---|---|
 | Split, merge | `cluster`, on the node that leads the cluster records | An entry in the shard's log, then the shard map |
 | Move or add a replica | `cluster`, same node | A learner copies a snapshot, then a joint membership change (ADR-006) |
-| Forced removal | The operator | A new epoch in the cluster records; the chosen replicas continue from it |
+| Removal of a dead node whose groups lost their majority, confirmed or not | The operator | A new epoch in the cluster records (ADR-007); the chosen replicas continue from it |
 
 Each step is written to the cluster records before it starts, so a new leader continues it or undoes it. Running a step twice has the same result as once.
 
@@ -165,7 +184,9 @@ Any node serves any client, so a load balancer may spread connections over all n
 | Disk to process | Length, checksum and version checked before use (ADR-003, ADR-016) |
 | Operator files to process | Every setting checked at start-up; secrets never logged (REQ-014 AC7, REQ-016 AC3) |
 
-The receiving node checks credentials and permissions once. Other nodes trust its requests because they accept them only from current members (ADR-011). A stolen node certificate therefore gives access to all data. The remedy is to remove that node and replace the cluster authority.
+The receiving node checks credentials and permissions once. Other nodes trust its requests because they accept them only from current members (ADR-011).
+
+A stolen node certificate therefore gives access to all data. The remedy is to remove that node and replace the cluster authority.
 
 Every length read from the network or disk is compared with its limit before memory is allocated.
 
@@ -174,6 +195,7 @@ Every length read from the network or disk is compared with its limit before mem
 | Failure | What happens | What the client sees |
 |---|---|---|
 | Node process or host stops | Its shards elect new leaders; after 30 s it is marked down and replicas are rebuilt | Retryable errors on affected shards for up to 10 s (REQ-011 AC4) |
+| A node cannot confirm the cluster records | Its shard leaders hand over after its lease ends, and it reports not ready | `UNAVAILABLE` from that node; other nodes answer |
 | A shard loses its majority | The shard stops; others continue | `UNAVAILABLE` naming the shard |
 | Cluster records lose their majority | Nodes stop serving after 10 s; status and node removal still work | `UNAVAILABLE` |
 | Damaged block or log | The replica stops counting for the majority and rebuilds from the shard's leader (ADR-016) | Nothing, or `UNAVAILABLE` with no healthy replica (REQ-009 AC8) |

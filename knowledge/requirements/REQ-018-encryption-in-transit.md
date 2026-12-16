@@ -26,7 +26,8 @@ acceptance:
   - AC3: Node-to-node traffic is encrypted and mutually authenticated; a node whose certificate is not signed by the cluster's certificate authority (proposed) cannot join or send any request
   - AC4: Certificates can be replaced on each node without restarting the cluster (proposed)
   - AC5: A node without its own certificate, private key and certificate authority refuses to start and names the missing setting, except a one-node cluster in development mode, which needs none and cannot be joined until they are set (proposed)
-  - AC6: Each node's certificate names that node; a connection that claims to be another node is refused, and a node that is not a current member is refused everything except asking to join
+  - AC6: Each node's certificate names that node, and a connection that claims to be another node is refused
+  - AC7: A node that is not a current member of the cluster is refused everything except asking to join
 ---
 
 ## Why

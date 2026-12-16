@@ -28,7 +28,7 @@ Each shard replica stores its data in its own log-structured engine: writes go t
 - **Segment:** a set of immutable files. It holds the records in order, the vectors together in one aligned block, and later the search index (ADR-009). A segment is written to temporary files, synced, and published by the manifest.
 - **Manifest:** the list of live segments and the last log entry they contain, which is always a committed one (ADR-016). It changes by writing a new file, syncing it and renaming it over the old one.
 - **Compaction:** merges segments of similar size. It also rewrites a segment in which over 30% of the records are deleted or replaced (proposed). `storage` declares a hook that `index` implements, so a new segment gets its graph without `storage` depending on `index`. Readers keep the segments they started with until they finish.
-- **Snapshot:** the manifest plus its segments. Segments never change, so a snapshot copies no data on the sending node.
+- **Snapshot:** the manifest plus its segments, with the graphs and filter lists that exist at that time. Segments never change, so a snapshot copies no data on the sending node.
 
 Every file starts with a format name and a version, and every block carries a CRC32C checksum. A block is checked when it is first read after the file is opened, and again by a slow background pass. A read that fails in mapped memory becomes a damage error for that shard, never a crash of the node (DES-005).
 

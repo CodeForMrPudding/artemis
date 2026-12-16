@@ -24,7 +24,7 @@ A node that is unreachable for 30 s must be marked down, and its shards get new 
 
 Every node sends a heartbeat each second (proposed) to every voter of the cluster records group (ADR-007). That group's leader decides who is down and writes it to the cluster records.
 
-- Every voter notes when it last heard from each node. The leader marks a node down only when a majority of the voters have not heard from it for 30 s. A change of leader therefore neither restarts the 30 s nor acts on the notes of one cut-off voter.
+- Every voter notes when it last heard from each node, and reports that in its answers to the leader. The leader marks a node down only when a majority of the voters have not heard from it for 30 s. A change of leader therefore neither restarts the 30 s nor acts on the notes of one cut-off voter.
 - A heartbeat from a node marked down brings it back as `joining` (UX-002).
 - A heartbeat carries the node's shard sizes and replica progress, which the rebalancer uses.
 - Marking a node down never changes who may vote in a shard. Shard leaders fail over by their own Raft timeouts (ADR-006), well before 30 s.

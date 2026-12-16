@@ -23,11 +23,15 @@ Rate limits and daily request quotas belong to a credential, and storage quotas 
 
 The leader of the cluster records hands out parts of each limit, called allowances. A node or shard never uses more than it was given, so a limit is never exceeded.
 
-- **Rate limits:** a node asks for an allowance when a limited credential first uses it, and renews it each second. Each allowance expires after 1 s, so a new leader waits 1 s before it hands out any.
+- **Rate limits:** a node asks for an allowance when a limited credential first uses it, and renews it each second. Each allowance expires after 1 s (proposed), so a new leader waits 1 s before it hands out any.
 - **Proof:** the leader hands out allowances only after it has confirmed with a majority that it still leads.
-- **Daily quotas:** each allowance is written to the cluster records before it is handed out, and lasts until it is used or until 00:00 UTC. It is at most 1% of the quota (proposed), so these entries stay rare.
-- **Storage quotas:** the allowance goes to the leader of each shard and is written to the cluster records, so it survives any change of leader. The shard's leader checks it before a put enters the log. Every replica counts the shard's use in the same way, because use follows from the log.
+- **Daily quotas:** each allowance is written to the cluster records before it is handed out, and lasts until it is used or until 00:00 UTC. It is 1% of the quota (proposed), but at least one request. The leader's clock alone decides when a day ends, and an allowance names its day.
+- **Storage quotas:** the allowance goes to each shard. It is written to the cluster records and then to the shard's log, so it survives any change of leader. The shard's leader checks it before a put enters the log. Every replica counts the shard's use in the same way, because use follows from the log.
 - **Before a refusal:** unused allowance is called back from the other nodes or shards. A request is refused only when none is left.
+- **Giving back:** a shard first writes the reduction to its own log. Only then does the leader of the cluster records hand that part out again.
+- **Splits and merges:** a split divides the allowance so that each half keeps at least what it uses. A merge adds both. A move changes nothing, because the allowance is in the shard's log.
+- **Lowered limits** apply to new allowances at once, and unused ones are called back.
+- **Cluster admins:** administration operations of a caller with cluster admin use no allowance (REQ-019 AC5).
 - **Credentials and collections without a limit** cost nothing extra.
 
 ## Options considered
@@ -47,4 +51,4 @@ The leader of the cluster records hands out parts of each limit, called allowanc
 
 ## Open questions
 
-- (smari) Confirm allowances of at most 1% of a daily quota, and the early refusal after a node fails (proposed).
+- (smari) Confirm the 1 s of a rate allowance, the 1% of a daily quota, and the early refusal after a node fails (proposed).

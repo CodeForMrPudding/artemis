@@ -27,10 +27,11 @@ Each shard is one Raft group, and a node runs many groups side by side.
 - **Key reads and strong searches** use a read index. The leader confirms with a majority that it still leads, and a replica answers once it has applied everything up to that point.
 - **Bounded searches** run on any replica that asked the leader for a confirmed read index less than 1 s ago and has applied it. The replica counts from when it sent the question, so no clocks are compared.
 - **Apply** is deterministic: the same log gives the same records on every replica. Segments, compaction and indexes are local and may differ.
-- **Split:** one entry in the shard's log. Every replica creates the second group at that point, from the segments it already has.
+- **Split:** one entry in the shard's log. Every replica creates the second group at that point, from the segments it already has. The leader of the old group also leads the new one from its start, so no election delays requests (REQ-010 AC3).
 - **Merge:** first the replicas of both shards are placed on the same nodes. Then one shard stops taking writes at a fixed entry, and the other takes over its range. DES-006 and DES-007 specify both.
 - **Epoch:** each shard has a number that rises with every split, merge, replica change or forced removal. A request or message with an older epoch is refused.
 - **Right to serve:** a replica serves its shard only while its node holds the serving lease (ADR-007). The cluster records must also list that replica at its current epoch. A forced removal takes effect after one lease period, so replicas given up have stopped by then.
+- **Leader without a lease:** it hands leadership to another replica, so the shard does not wait for its node.
 
 Groups share threads and connections. Heartbeats between two nodes travel together in one message.
 
@@ -44,4 +45,4 @@ Groups share threads and connections. Heartbeats between two nodes travel togeth
 
 - No write spans two shards atomically, and no requirement asks for it.
 - A strong search costs one extra round trip between nodes, shared by the searches that arrive together.
-- The epoch and the right to serve keep a returning node, or two that return together, from serving a shard they no longer own (REQ-012 AC11, AC14).
+- The epoch and the right to serve keep a returning node from serving a shard it no longer owns (REQ-012 AC11, AC14). ADR-007 covers removed nodes that return together, and the one gap that remains.
