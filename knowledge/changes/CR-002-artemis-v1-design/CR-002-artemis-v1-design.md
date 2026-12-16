@@ -10,7 +10,7 @@ pipeline: PIPE-001
 entry_stage: product
 entry_step:
 stage: pre-development
-handoff:
+handoff: smari
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027]
   decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019]
@@ -256,6 +256,14 @@ Written at pre-development.
 | 1 | pre-development, architecture | requirement-fit | A-B4: Nothing decides how limits hold across nodes and shards | REQ-019 | blocking | Fixed: new ADR-019 and rows in ARCH-001 |
 | 1 | pre-development, architecture | security, reliability | B-A1 to B-A8: lease confirmation, returning replicas, proof of a complete log, stale heartbeat notes, secret hashing, mapped reads and memory, comparing seeds, port settings | review report, round 1 | advisory | Fixed in ADR-003, 004, 005, 007, 012, 013, 015, 016, UX-002. Partly dismissed: a slow hash for operator secrets, because every request checks its key; connection and stream limits go to DES-001 |
 | 1 | pre-development, architecture | requirement-fit, architecture-standards | A-A1 to A-A13: routing module, compaction hook, node id, client TLS, filter switch-over, measurement gate, merge steps, deployment and later features, missing links, long sentences, native-image checks, audit record type, memory bound | review report, round 1 | advisory | Fixed in ARCH-001 and the ADRs named |
+| 2 | pre-development, architecture | all | Round-1 fixes verified by two fresh reviewers: all eight blocking findings resolved as raised. A-A10 (long sentences), B-A2 and B-A3 are only partly resolved; B-A2 and B-A3 continue in the findings below | review.md step 4 | — | Recorded |
+| 2 | pre-development, architecture | reliability | B2-B1: a replica that is killed while it rebuilds can pass the proof of a complete log, vote again and help lose an acknowledged write | REQ-011 AC2; ADR-016 | blocking | Open, fix proposed under Hand-off |
+| 2 | pre-development, architecture | reliability | B2-B2: a rebuilt replica counts again from a commit position that may lag, so a new leader can let it count too early | REQ-011 AC2, AC3; ADR-016 | blocking | Open, fix proposed under Hand-off |
+| 2 | pre-development, architecture | reliability | B2-B3: with two replicas, the damaged one votes under the exception and can then never count again | REQ-009 AC4; ADR-016 | blocking | Open, fix proposed under Hand-off |
+| 2 | pre-development, architecture | reliability, security | B2-B4: after a forced removal, two removed nodes that return together are a majority of the old cluster records and can serve old data | REQ-012 AC11, AC14; ADR-005, ADR-007 | blocking | Open, needs smari's decision |
+| 2 | pre-development, architecture | requirement-fit, architecture-standards | A2-B1: ARCH-001 says graphs are never copied, ADR-003 makes them part of a snapshot; without them a new replica searches slowly and may slow writes | REQ-011 AC9; REQ-012 AC5; REQ-021 AC2 | blocking | Open, fix proposed under Hand-off |
+| 2 | pre-development, architecture | requirement-fit, architecture-standards | A2-A1 to A2-A14: interfaces for lease, membership and allowance; removal without a majority that needs no confirmation; diagram edges; owner of each setting prefix; first leader after a split; audit path of refused changes; proposed mark on 1 s and REQ-019 AC5; audit growth over all nodes; credential id format; flows for the changed criteria; splitting them; long sentences; development mode; order of the size check | review report, round 2 | advisory | Open |
+| 2 | pre-development, architecture | security, reliability | B2-A1 to B2-A9: sync policy of the previous run; telling a torn entry from damage; a leader without a lease; allowances across splits, merges and moves; audit growth; what an unconfirmed node accepts; id and message limits; how voters report; certificate reload | review report, round 2 | advisory | Open |
 
 ## Approvals
 
@@ -265,7 +273,22 @@ Written at pre-development.
 
 ## Hand-off
 
-None open. History:
+**2026-12-16, to smari.** Round 2 of the architecture step raised five blocking findings, so the two-round limit applies (AGENTS.md "Limits"). Branch `cr-002-artemis-v1-design-pre-development`. No fix is applied yet.
+
+| Finding | Proposed fix |
+|---|---|
+| B2-B1 | "May have lost data" is a mark on disk, synced before any log is dropped or replaced. It overrides every proof and is cleared only when the replica counts again |
+| B2-B2 | The replica counts once the leader has committed an entry of its own term after the replica returned, and the replica holds it |
+| B2-B3 | When a leader was chosen with the replica's vote under the exception, the replica counts once it holds that leader's whole log as of its election |
+| A2-B1 | Snapshots carry the graphs that exist. Searches prefer replicas whose graphs are ready, and a replica still copying never slows writes |
+| B2-B4 | The cluster records get an epoch that each forced removal raises. A node that starts asks every member it knows, and stops if any of them has a newer epoch |
+
+Needed from smari:
+
+1. **B2-B4.** If the returning nodes cannot reach any current member, they cannot know that they were removed, and they serve. Accept that and say so in REQ-012 AC11 (recommended), or make a restarted node wait until every member it knows has answered, so that one dead node stops restarted nodes from serving?
+2. **Review.** Allow one more full round after the fixes (recommended), or review the changes only?
+
+History:
 
 - **2026-12-15, to smari.** Round 2 of the product stage raised 8 blocking findings, six of them product decisions (AGENTS.md "Limits"). smari decided them the same day (see Decisions). The answers and the round-2 advisories were applied, and round 3 reviewed them.
 - **2026-12-15, to smari again.** Round 3 raised 10 blocking findings, most of them in text added after round 2. smari decided the open points and allowed one more full round, round 4.
