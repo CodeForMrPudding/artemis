@@ -2,10 +2,11 @@
 id: PRD-001
 type: design
 title: Artemis product concept
-status: approved
+status: draft
 owner: smari
 created: 2026-12-15
 links:
+  designs: [ARCH-001]
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027]
   ux: [UX-001, UX-002]
   changes: [CR-002]
@@ -13,9 +14,9 @@ links:
 
 ## What Artemis is
 
-Artemis is a distributed database that stores high-dimensional vectors by key and returns the stored vectors most similar to a query vector. It scales by adding nodes, survives node failures through replication, and rebalances itself. Its similarity search is built in this repository, with no embedded third-party vector-search engine (`spec.md` section 1). Whether the storage engine and the Raft implementation are also built here is open (spec/05, spec/07); building them here is proposed and decided at pre-development (ADR-002, ADR-006).
+Artemis is a distributed database that stores high-dimensional vectors by key and returns the stored vectors most similar to a query vector. It scales by adding nodes, survives node failures through replication, and rebalances itself. Its similarity search is built in this repository, with no embedded third-party vector-search engine (`spec.md` section 1). The storage engine and the Raft implementation are built here too (ADR-002, ADR-006).
 
-This document turns `spec.md` sections 1 to 4 into the product definition. Architecture (`spec.md` sections 5 to 9 and `spec/`) moves to ARCH-001 and the decisions and designs planned in CR-002.
+This document turns `spec.md` sections 1 to 4 into the product definition. The architecture (`spec.md` sections 5 to 9 and `spec/`) is in ARCH-001, its decisions and the designs planned in CR-002.
 
 ## Users
 
@@ -56,7 +57,7 @@ This document turns `spec.md` sections 1 to 4 into the product definition. Archi
 1. **Small, predictable query surface** rather than a general query language (`spec.md` section 2).
 2. **Acknowledged means durable.** A write is acknowledged only once it will survive the failures REQ-009 and REQ-011 name.
 3. **No silent wrong answers.** Damaged data, unavailable shards and approximate results are always reported as such (REQ-009 AC3, REQ-011 AC6, REQ-004 AC11).
-4. **Built from the ground up (proposed beyond vector search).** Similarity search is written here (`spec.md` section 1); writing storage and consensus here too is proposed, so their behavior is known and testable end to end.
+4. **Built from the ground up.** Similarity search, storage and consensus are written here (`spec.md` section 1, ADR-002), so their behavior is known and testable end to end.
 
 ## Non-goals
 
@@ -70,5 +71,4 @@ The storage module holds the data model and the storage interface: `Key`, `Vecto
 
 ## Open questions
 
-- (smari) Build the storage engine and Raft here too (proposed), or embed an existing storage engine or adapt a Raft library, as spec/05 and spec/07 allow? Decided in ADR-002 and ADR-006.
 - (smari) The `v1` and `later` split follows `spec.md` section 2. Should v1 be cut further into delivery milestones (for example single-node first, then cluster)? PLAN-001 will propose an order.

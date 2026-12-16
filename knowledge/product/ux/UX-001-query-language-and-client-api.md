@@ -7,7 +7,7 @@ owner: smari
 created: 2026-12-15
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-011, REQ-013, REQ-014, REQ-016, REQ-017, REQ-018, REQ-019, REQ-021, REQ-022]
-  designs: [PRD-001]
+  designs: [ARCH-001, PRD-001]
   test_specs: []
   guides: []
   changes: [CR-002]

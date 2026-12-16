@@ -1,0 +1,51 @@
+---
+id: ADR-009
+type: decision
+title: Index each segment with HNSW and scan exactly where there is no index
+status: draft
+owner: smari
+created: 2026-12-16
+decided:
+links:
+  requirements: [REQ-004, REQ-005, REQ-006, REQ-021]
+  decisions: [ADR-002, ADR-003, ADR-014, ADR-017]
+  designs: [ARCH-001]
+  standards: []
+  plans: []
+  changes: [CR-002]
+---
+
+## Context
+
+Approximate search must reach recall@10 of 0.95 at a p95 of 20 ms over 1 million vectors (REQ-021 AC1, AC2). It must also work with filters (REQ-006 AC6) and deletes (REQ-013 AC2). spec/04 leaves the choice between HNSW and IVF-PQ open.
+
+HNSW (hierarchical navigable small world) is a graph that links each vector to near neighbours. IVF-PQ groups vectors into lists and compresses them.
+
+## Decision
+
+Each segment gets its own immutable HNSW graph for the collection's default metric, and everything without a graph is searched exactly.
+
+- **Search in a shard:** search every segment's graph, scan the memtable and any segment without a graph, then merge. A record counts only if it is the newest version of its key.
+- **Exact mode, and metrics other than the default:** scan all vectors (REQ-005 AC6).
+- **Filters:** each segment lists its records by metadata field and value. A filter that leaves few records is answered by scanning those records; otherwise the graph is walked and the filter applied to each result.
+- **Collection settings (`index` in UX-001):** `m`, links per vector, 16 by default; `ef_construction`, candidates while building, 200 by default (proposed).
+- **Effort 1 to 10** sets how many candidates a search keeps. DES-004 sets the numbers from measurements.
+
+Vectors stay uncompressed in v1.
+
+## Options considered
+
+- **HNSW per segment** — chosen. A graph that never changes needs no locks and no crash recovery, and a replica can build its own.
+- **One HNSW graph per shard, updated in place** — one graph to search. Rejected because deletes damage the graph, and changing it safely on disk needs its own log.
+- **IVF-PQ** — far less memory. Rejected for v1 because it needs training data and more tuning to reach the recall target. It can be added later as a second index type.
+- **Exact search only** — perfect recall. Rejected: scanning 1 million vectors of 768 dimensions reads about 3 GiB for each search.
+
+## Consequences
+
+- Compaction rebuilds graphs, which is the largest use of CPU while data is loaded. Copying the largest graph and adding the other records to it reduces that.
+- A search is fast only when vectors and graphs fit in memory. One million vectors of 768 dimensions need about 3 GiB.
+- Replicas have different graphs, so an approximate search may return slightly different results on another replica. Exact search does not (ADR-014).
+
+## Open questions
+
+- (smari) Confirm `m` 16 and `ef_construction` 200 as defaults (proposed).

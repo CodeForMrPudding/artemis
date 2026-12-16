@@ -13,8 +13,8 @@ stage: pre-development
 handoff:
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027]
-  decisions: []
-  designs: [PRD-001]
+  decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018]
+  designs: [ARCH-001, PRD-001]
   ux: [UX-001, UX-002]
   test_specs: []
   guides: []
@@ -84,6 +84,8 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 | ADR-015 | Observability libraries | Open: Micrometer and OpenTelemetry, or others (REQ-015) |
 | ADR-016 | Write-ahead log and Raft log | Open (spec.md section 6.5, spec/05): one log serving both, or Raft log applied into a separate storage log; and how long each is kept. Protected area |
 | ADR-017 | Index build timing | Open (spec/04): synchronous on write, or background with exact search over records not yet indexed. Drives the cost of strong search (REQ-013 AC2) |
+| ADR-018 | Where audit events are stored | Added on 2026-12-16; no other planned item covered it. Recommendation: an internal replicated shard |
+| PRD-001 | Changed: storage and Raft are built here, no longer open | Returns to `draft`; approved again with this stage |
 | DES-001 to DES-012 | One design per module of `spec.md` section 6, each with interfaces, data model, failure handling, performance budgets | — |
 | DES-013 | Record binary format and codec (`RecordCodec`), from the journal's codec requirements | — |
 | TST-001 onward | One test specification per feature and per module with logic. The storage one specifies the journal's crash simulator (kill mid-write, truncated and corrupted files) to verify REQ-009 AC1 to AC4 | — |
@@ -91,6 +93,8 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 | GUIDE-002 | Operator guide and runbooks, from UX-002, including the data-loss window of interval sync (REQ-009 AC7) | — |
 | PLAN-001 | Delivery order inside v1 (PRD-001 open question) | — |
 | Implementation plan | In this CR, ordered by PLAN-001 | — |
+
+**Links added to approved items.** REQ-001 to REQ-022, UX-001 and UX-002 got back-links to ARCH-001 and the decisions on 2026-12-16; their content is unchanged and they stay `approved` (STD-002).
 
 **Points the designs must settle**, found in product review and too detailed for requirements:
 
@@ -144,6 +148,15 @@ Made by smari on 2026-12-16, in conversation, with the approval of the product s
 | Not in v1 | Result paging, rebalancing by query load, changing a collection's metric after creation, TLS on the metrics port, auditing successful reads, an operator command-line tool | Open questions of REQ-004, REQ-012, REQ-001, REQ-018, REQ-020, UX-002 |
 | Left to pre-development | Client wire protocol (ADR-010), credential type (ADR-013), index settings (ADR-009), building storage and Raft here (ADR-002, ADR-006) | Planned items above |
 | Open questions of REQ-023 to REQ-027 | Wait for the CR that schedules each feature | REQ-023 to REQ-027 |
+
+Made by smari on 2026-12-16, in conversation, at the start of pre-development.
+
+| Question | Decision | Recorded in |
+|---|---|---|
+| Byte order on disk and between nodes | Little-endian | ADR-004 |
+| Storage engine and Raft: built here or libraries? | Both built here | ADR-002, ADR-006; PRD-001 |
+| Client protocol in v1 | gRPC only | ADR-010 |
+| Client credentials in v1 | API keys | ADR-013 |
 
 ## Dependencies
 

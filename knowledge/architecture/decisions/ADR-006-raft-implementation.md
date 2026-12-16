@@ -1,0 +1,45 @@
+---
+id: ADR-006
+type: decision
+title: Write Raft as a deterministic core tested by simulation
+status: draft
+owner: smari
+created: 2026-12-16
+decided:
+links:
+  requirements: [REQ-011, REQ-012, REQ-013]
+  decisions: [ADR-002, ADR-005, ADR-016]
+  designs: [ARCH-001]
+  standards: []
+  plans: []
+  changes: [CR-002]
+---
+
+## Context
+
+smari chose on 2026-12-16 to write Raft in this repository (ADR-002). Its failures appear only in rare orders of messages, crashes and delays, which ordinary tests do not reach.
+
+## Decision
+
+Raft is a state machine with no threads, clock, disk or network. It takes one input at a time and returns what to persist, send and apply.
+
+- **Features in v1:** leader election with a pre-vote, log replication, snapshots, replicas without a vote (learners), leader transfer, read index, and membership changes through joint consensus.
+- **Moving a replica:** the new replica joins as a learner, catches up, then replaces the old one in a single joint change. The number of voting replicas never drops (REQ-012 AC3), and a copying replica never delays a write (REQ-011 AC9).
+- **Timing:** heartbeats every 200 ms and an election after 1 to 2 s without one (proposed). This leaves room inside the 10 s of REQ-011 AC4.
+- **Simulation:** a test harness runs whole groups on one thread with a seeded random source. It drops, delays and reorders messages, crashes replicas and loses unsynced writes, then checks Raft's safety rules. A failure repeats from its seed.
+
+## Options considered
+
+- **Deterministic core** — chosen. Millions of fault schedules run in a normal build.
+- **One thread per group with blocking calls** — easier to read. Rejected because it does not scale to many shards per node and its failures cannot be repeated.
+- **Single-server membership changes instead of joint consensus** — less code. Rejected because replacing a replica passes through an even number of voters, which needs a larger majority during the move.
+
+## Consequences
+
+- The caller must persist before it sends; the interface returns both in that order.
+- Forced removal (REQ-012 AC14) is outside Raft, because it continues a group without its majority. DES-007 and DES-008 specify it, and it always raises the shard's epoch (ADR-005).
+- No code uses the Raft module before its simulation passes.
+
+## Open questions
+
+- (smari) Confirm the 200 ms heartbeat and the 1 to 2 s election timeout (proposed).

@@ -1,0 +1,45 @@
+---
+id: ADR-017
+type: decision
+title: Build indexes in the background and search new records exactly
+status: draft
+owner: smari
+created: 2026-12-16
+decided:
+links:
+  requirements: [REQ-004, REQ-013, REQ-021]
+  decisions: [ADR-003, ADR-009]
+  designs: [ARCH-001]
+  standards: []
+  plans: []
+  changes: [CR-002]
+---
+
+## Context
+
+A strong search must see every acknowledged write (REQ-013 AC2), while a shard takes 5,000 puts per second (REQ-021 AC3). Adding a vector to an HNSW graph costs hundreds of distance calculations. spec/04 leaves open whether that happens during the write.
+
+## Decision
+
+A write never waits for an index. Graphs are built in the background for each segment, and records not yet in a graph are searched exactly.
+
+- A segment is searchable as soon as it is published, and its graph is added when it is ready.
+- Graphs are built on a limited number of threads, half the processor cores by default (proposed), at lower priority than requests.
+- **Limit on unindexed records:** above 200,000 records without a graph in one shard (proposed), compaction waits, so that building catches up. Above 400,000 (proposed) the shard slows its writes.
+- The length of the build queue is a metric (REQ-015 AC1).
+
+## Options considered
+
+- **Background build with exact search of new records** — chosen. Writes stay fast, and strong search stays complete.
+- **Build during the write** — no scan needed. Rejected because it would set the write rate, and every replica would pay it before confirming.
+- **Background build, with new records missing from results** — fastest. Rejected because it breaks REQ-013 AC2.
+
+## Consequences
+
+- Searches get slower while much data is loaded, because more records are scanned. The limits bound this.
+- REQ-021 AC2 is measured with all graphs built. Search speed under heavy writes has no target yet.
+- Whether building keeps up with 5,000 puts per second on 16 cores is not known until it is measured. If it does not, writes slow down and REQ-021 AC3 fails for long loads.
+
+## Open questions
+
+- (smari) Confirm the thread share and the two limits (proposed).

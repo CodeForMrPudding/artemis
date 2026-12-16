@@ -1,0 +1,46 @@
+---
+id: ADR-007
+type: decision
+title: Keep the cluster's own records in one dedicated Raft group
+status: draft
+owner: smari
+created: 2026-12-16
+decided:
+links:
+  requirements: [REQ-001, REQ-012, REQ-014, REQ-016, REQ-017]
+  decisions: [ADR-005, ADR-008, ADR-012, ADR-013, ADR-018]
+  designs: [ARCH-001]
+  standards: []
+  plans: []
+  changes: [CR-002]
+---
+
+## Context
+
+Members, collections, the shard map, credentials, permissions and limits need one source of truth that survives node failure (`spec.md` section 6.9). Requests cannot wait for consensus to look them up. Yet a created collection must be known on every serving node (REQ-001 AC8), and a revoked credential must stop working within 10 s (REQ-016 AC2).
+
+## Decision
+
+One Raft group, separate from all shards, holds the cluster records, and every member keeps a full copy.
+
+- **Voters:** as many members as a shard aims for replicas (REQ-011 AC8), spread over failure domains. All other members are learners, so no member is ever without a copy.
+- **Lookups** read the node's own copy. A node that routes with an old shard map is refused by the shard's epoch (ADR-005), refreshes and tries again.
+- **Serving lease:** a node serves client requests only while its copy was confirmed as current less than 10 s ago (REQ-016 AC8). It counts from when it sent the question. Cluster status and node removal are the exceptions (REQ-012 AC12).
+- **Changes known everywhere:** creating or dropping a collection succeeds once each member has applied the change or its lease has run out.
+- **Conditional changes:** every change names the version it was based on, and is refused if that has moved on. The last-cluster-admin rule (REQ-017 AC8) is checked when the change is applied, so simultaneous requests cannot pass it together.
+- **Permissions** name a collection by an internal id that is never reused, so a new collection with an old name starts with none (REQ-017 AC7).
+
+**Forming a cluster (REQ-014 AC2).** A new node first asks its seeds for an existing cluster and joins it if there is one. Otherwise a cluster forms only when every seed answers that it has none and that its own list names the same nodes. The node with the smallest address among them then forms it, and the others join.
+
+## Options considered
+
+- **Dedicated Raft group with a copy on every member** — chosen.
+- **External store such as etcd** — proven. Rejected because operators would run a second cluster, and ADR-002 builds consensus here.
+- **Spreading records by gossip** — works in any outage. Rejected because nodes could disagree on who owns a shard or who is an administrator.
+
+## Consequences
+
+- While the group has no majority, all client requests stop after 10 s. REQ-016 AC8 accepts this.
+- Creating or dropping a collection can take up to 10 s when a node has just failed, which fits the 30 s default deadline.
+- A group where one seed is missing at first start does not form until that seed is up.
+- DES-009 specifies repair of a damaged copy and continuing after a forced removal (CR-002, points the designs must settle).

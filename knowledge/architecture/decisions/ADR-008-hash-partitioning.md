@@ -1,0 +1,44 @@
+---
+id: ADR-008
+type: decision
+title: Partition each collection by ranges of a keyed hash
+status: draft
+owner: smari
+created: 2026-12-16
+decided:
+links:
+  requirements: [REQ-004, REQ-010, REQ-012]
+  decisions: [ADR-003, ADR-005, ADR-007]
+  designs: [ARCH-001]
+  standards: []
+  plans: []
+  changes: [CR-002]
+---
+
+## Context
+
+A collection must spread over nodes (REQ-010 AC1), split and merge without failing requests (AC3, AC4), and send each key operation to one shard (AC5). spec/06 expects hash partitioning in v1.
+
+## Decision
+
+A record belongs to the shard that owns the range containing the 64-bit hash of its key.
+
+- **Hash:** SipHash-2-4 with a random 128-bit secret per collection, stored in the cluster records (ADR-007). It never changes during the life of the collection.
+- **Ranges:** each shard owns one continuous range of hash values. "Neighbouring" in REQ-010 AC4 means neighbouring ranges.
+- **Start:** a new collection has one shard that owns everything.
+- **Split:** the range is cut where half the data lies on each side.
+- **Order on disk:** records are stored by hash, then by key. A split therefore gives each half one continuous part of every segment, and both halves share the files until compaction separates them.
+- **Search** contacts every shard of the collection (REQ-010 AC6).
+
+## Options considered
+
+- **Ranges of a keyed hash** — chosen. Data spreads evenly, and splitting is cheap.
+- **Ranges of the key itself** — allows ordered scans. Rejected because keys written in order all reach one shard, and no requirement needs ordered scans.
+- **Fixed number of hash buckets** — simplest map. Rejected because the number must be guessed when the collection is created.
+- **Grouping similar vectors** — a search would contact fewer shards. Left for later, as spec/06 suggests: groups drift as data changes, and a key no longer tells its shard.
+
+## Consequences
+
+- `StorageEngine.scan` promises ascending key order today. DES-005 changes that contract to hash order, then key.
+- The cost of a search grows with the number of shards; the split threshold keeps that number low.
+- The random secret stops a client from choosing keys that all land in one shard.
