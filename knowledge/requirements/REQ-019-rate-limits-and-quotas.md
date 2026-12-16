@@ -25,7 +25,7 @@ acceptance:
   - AC2: The operator can set a storage quota per collection in records or bytes (proposed); a put that would exceed it is rejected with storage-quota-exceeded, while reads and deletes still succeed
   - AC3: The operator can set a request quota per credential per day, reset at 00:00 UTC (proposed); a request beyond it is rejected with a retryable request-quota-exceeded error that says when the quota resets
   - AC4: The operator can read back every limit and quota in force (proposed)
-  - AC5: Rate limits and request quotas never reject an operation that needs cluster admin, so a limit cannot lock administration out (proposed)
+  - AC5: Rate limits and request quotas never reject an administration operation from a caller who holds cluster admin, so a limit cannot lock administration out (proposed)
 ---
 
 ## Why

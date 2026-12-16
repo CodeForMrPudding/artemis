@@ -21,8 +21,8 @@ links:
   code: []
   tests: []
 acceptance:
-  - AC1: 'On the reference data set (proposed: 1 million vectors of dimension 768) approximate top-10 search reaches recall@10 of at least 0.95 (proposed) against exact search'
-  - AC2: On the reference data set and cluster, approximate top-10 search answers at p95 within 20 ms (proposed) at 100 searches per second (proposed)
+  - AC1: 'On the reference data set (proposed: 1 million vectors of dimension 768) approximate top-10 search under cosine at the default recall-versus-latency setting (proposed) reaches recall@10 of at least 0.95 (proposed) against exact search'
+  - AC2: On the reference data set and cluster, the searches of AC1 answer at p95 within 20 ms (proposed) at 100 searches per second (proposed)
   - AC3: On the reference cluster, a shard leader sustains at least 5,000 puts per second (proposed) of 768-dimension vectors at the default sync policy
   - AC4: A collection exposes a recall-versus-latency setting, per collection and, overriding it, per search (proposed); on the reference data set, mean recall@10 at a higher setting is at least the mean recall@10 at a lower one
 ---

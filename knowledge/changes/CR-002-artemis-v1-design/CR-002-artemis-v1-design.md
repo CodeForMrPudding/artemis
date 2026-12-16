@@ -94,7 +94,10 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 
 **Points the designs must settle**, found in product review and too detailed for requirements:
 
-- A replica that lost its last writes to a power loss under interval sync must not count towards a majority until it has caught up, or a second failure could lose an acknowledged write (REQ-009 AC7, REQ-011 AC2; ADR-006, ADR-016).
+- How Artemis knows that a removal can lose no acknowledged write (REQ-012 AC9). Counting the replicas that are down is not enough: a healthy replica may have lost its last writes to a power loss under interval sync, may have been rebuilt from a replica that was behind, or may not have caught up after an earlier removal (REQ-011 AC2; ADR-006, ADR-016).
+- Two nodes given up by a forced removal may return together and look like a majority of the old cluster; they must still serve nothing (REQ-012 AC11; ADR-005, ADR-007).
+- Every member keeps a copy of the cluster's own records, so they never start empty while a member is left; and what happens when they are damaged with no healthy copy (REQ-012 AC12, AC14; ADR-007).
+- Whether a node that cannot confirm credentials still reports ready, since load balancers send traffic to ready nodes (REQ-015 AC4, REQ-016 AC8; ADR-015).
 - How a shard, or the cluster's own records, changes its replicas when the old set has no majority (REQ-012 AC9, AC10; ADR-005, ADR-006, ADR-007).
 - How nodes started together with each other's addresses form one cluster and not several (REQ-014 AC2; ADR-007, ADR-012).
 - How every node learns of a dropped and recreated collection before it can apply an old permission (REQ-017 AC7; ADR-007).
@@ -103,7 +106,7 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 
 ## Decisions
 
-Made by smari on 2026-12-15, in conversation, on the questions rounds 2 and 3 raised.
+Made by smari on 2026-12-15, in conversation, on the questions rounds 2 to 4 raised.
 
 | Question | Decision | Recorded in |
 |---|---|---|
@@ -115,12 +118,15 @@ Made by smari on 2026-12-15, in conversation, on the questions rounds 2 and 3 ra
 | A search on a metric with no index (R-B3) | Runs in exact mode and says so | REQ-005 AC6; REQ-004 AC8 |
 | A search while shards are down (R-B2) | Fails by default; partial results when the request asks | REQ-011 AC6, AC7 |
 | When is a node ready? (R-B2) | Once each of its shards is recovered or reported offline | REQ-015 AC4 |
-| Can a dead node be removed? (follows from counting members while down) | Yes. Normal removal when the remaining replicas are certain to hold every acknowledged write, which covers a two-node cluster; otherwise a separate forced removal that lists the shards that may lose writes and needs confirmation (R3-B2) | REQ-012 AC9, AC10; UX-002 flow O14 |
+| Can a dead node be removed? (follows from counting members while down) | Yes. Normal removal when the remaining replicas are certain to hold every acknowledged write, which covers a two-node cluster; otherwise a separate forced removal that lists the shards that may lose writes and needs confirmation (R3-B2) | REQ-012 AC9, AC10, AC14, AC15; UX-002 flow O14 |
 | Can a cluster shrink below the configured number of replicas? | No, decommissioning is refused | REQ-012 AC8 |
 | How are health and metrics served? | On their own port, with no credential and no collection names or data. The port number 9090 is still proposed | REQ-015 AC5 |
 | Fewer failure domains than replicas (R3-B4) | The number of replicas wins; spread evenly and report shards whose replicas share a domain | REQ-011 AC10 |
 | The only cluster-admin secret is lost | Recovery through a node's configuration, always audited | REQ-016 AC7; UX-002 flow O15 |
-| Review after the two-round limit | One more full round (round 4) | Reviews |
+| An admin secret is lost while too few nodes are up to recover it (R4-B2) | The recovery secret itself authorises status and node removal on its node during the outage | REQ-016 AC9; REQ-012 AC12; UX-002 flows O14, O15 |
+| Failure domains with different numbers of nodes (R4-B3) | The spread over domains wins over even data; the smallest domain limits capacity | REQ-011 AC10; REQ-012 AC1; REQ-010 AC2 |
+| What does a node do that cannot confirm credentials? | It stops serving after 10 s, also when the whole cluster's records have no majority | REQ-016 AC2, AC8 |
+| Review after the two-round limit | One more full round (round 4), then one reviewer on the changes only (round 5) | Reviews |
 
 ## Dependencies
 
@@ -184,6 +190,14 @@ Written at pre-development.
 | 3 | product | requirement-fit | R3-B9: nothing says what a node without certificates does | REQ-018 AC1, AC3; REQ-014 AC1 | blocking | Fixed: REQ-018 AC5 (proposed) and a start-up message |
 | 3 | product | requirement-fit | R3-B10: a node that dies while joining or leaving is never `down`, so it cannot be removed; a node with an offline shard stays `joining` | REQ-012 AC2, AC9; REQ-015 AC4 | blocking | Fixed: diagram, `NODE_NOT_UP` and `NODE_NOT_DOWN` |
 | 3 | product | requirement-fit | 13 advisories on requirements and 13 on interface specifications | review reports, round 3 | advisory | Fixed, except: response time that could reveal a hidden collection, and TLS on the monitoring port, stay Open questions |
+| 4 | all | requirement-fit | Round-3 fixes verified by two fresh reviewers: all ten resolved for the case raised; gaps left by R3-B2 and R3-B4 are the findings below | review.md step 4 | — | Recorded |
+| 4 | product | requirement-fit | R4-B1: removal counts only replicas that are down or damaged, so it can call a removal safe and lose an acknowledged write: after interval-sync loss, after a rebuild from a replica that was behind, or when several nodes are removed in turn | REQ-012 AC9; REQ-011 AC2; owner decision on dead nodes | blocking | Fixed: REQ-012 AC9, AC10, AC14 and AC15 state the outcome, not a count; how to determine it is a design point |
+| 4 | product | requirement-fit | R4-B2: with the admin secret lost and no majority for the cluster's records, recovery and removal wait for each other | REQ-016 AC7; REQ-012 AC12 | blocking | Fixed from smari's decision: REQ-016 AC9, REQ-012 AC12 |
+| 4 | product | requirement-fit | R4-B3: even spread over failure domains contradicts even data and the capacity target when domains have different sizes | REQ-011 AC10; REQ-012 AC1; REQ-010 AC2 | blocking | Fixed from smari's decision |
+| 4 | product | requirement-fit | R4-B4: every collection is split over several nodes, yet small neighbouring shards merge | REQ-010 AC1, AC4 | blocking | Fixed: AC1 applies above the split threshold |
+| 4 | product | requirement-fit | R4-B5: `SetStorageQuota` on a collection without access is not-found in UX-001 and permission-denied in UX-002 | REQ-017 AC5, AC10 | blocking | Fixed: UX-002 follows the collection check |
+| 4 | product | requirement-fit | R4-B6: the invalid-value message writes a too-short admin secret to the log | REQ-016 AC3 | blocking | Fixed: separate message without the value |
+| 4 | product | requirement-fit | 10 advisories on requirements and 13 on interface specifications | review reports, round 4 | advisory | Fixed or added to the design points. Dismissed: splitting REQ-012 AC12, REQ-014 AC8 and REQ-016 AC7 into one outcome each, because the parts are only meaningful together and the test specification can number them |
 
 ## Approvals
 
@@ -196,6 +210,7 @@ None open. History:
 
 - **2026-12-15, to smari.** Round 2 of the product stage raised 8 blocking findings, six of them product decisions (AGENTS.md "Limits"). smari decided them the same day (see Decisions). The answers and the round-2 advisories were applied, and round 3 reviewed them.
 - **2026-12-15, to smari again.** Round 3 raised 10 blocking findings, most of them in text added after round 2. smari decided the open points and allowed one more full round, round 4.
+- **2026-12-15, to smari a third time.** Round 4 raised 6 blocking findings. smari decided the open points and asked for one reviewer on the changes only, round 5. Findings about how a mechanism works go to the design points.
 - The criteria of REQ-004 were renumbered in round 1, while the item was a draft: the old AC7 became AC7 and AC8, the old AC8 and AC9 became AC9 and AC10, and the old AC10 moved to REQ-013 AC2.
 
 ## Outcome

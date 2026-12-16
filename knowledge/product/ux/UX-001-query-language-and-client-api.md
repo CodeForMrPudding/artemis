@@ -35,17 +35,21 @@ The wire protocol that carries both (gRPC, HTTP+JSON or both) is an architecture
 | F5 Search | Application has a query vector | Top-k results with scores, and the metric, mode and consistency named | REQ-004 AC1 to AC11; REQ-005 AC1 to AC6; REQ-013 AC2, AC3, AC4; REQ-021 AC4; REQ-022 AC2 |
 | F6 Filtered search | Search limited to a metadata subset | Only matching records returned | REQ-006 AC1 to AC6; REQ-022 AC3 |
 | F7 Write and send a statement | Developer types or builds a statement | Statement runs as its structured request, or fails with the offset of the error | REQ-007 AC1 to AC6; REQ-008 AC1, AC2, AC4, AC6 |
-| F8 Handle an error and retry | Any request fails | Developer knows from `code` and `retryable` whether to fix the request or retry | REQ-008 AC3, AC5, AC7, AC8; REQ-002 AC9; REQ-009 AC8; REQ-011 AC5, AC6, AC7; REQ-019 AC1, AC3; REQ-016 AC1, AC8; REQ-017 AC1, AC5, AC10 |
+| F8 Handle an error and retry | Any request fails | Developer knows from `code` and `retryable` whether to fix the request or retry | REQ-008 AC3, AC5, AC7, AC8; REQ-002 AC9; REQ-009 AC8; REQ-011 AC5, AC6, AC7; REQ-019 AC1, AC3; REQ-016 AC1, AC2, AC8; REQ-017 AC1, AC5, AC10 |
 | F9 See what I can access | Developer holds some or full access and wants to know to what | The caller's own permissions read; every visible collection listed and described; for a collection admin, who else has access | REQ-001 AC5, AC9, AC10; REQ-017 AC3, AC5, AC6, AC9, AC11, AC12 |
 | F10 Drop a collection | Developer with cluster admin cleans up | Collection, its records and its permissions gone | REQ-001 AC6, AC8, AC9; REQ-017 AC7 |
 
 ```mermaid
 flowchart LR
-    A[Send request] --> B{Valid credential?}
+    A[Send request] --> Z{Node can confirm credentials?}
+    Z -- no --> E6[UNAVAILABLE: retry, or try another node]
+    Z -- yes --> B{Valid credential?}
     B -- no --> E0[UNAUTHENTICATED: fix the credential]
     B -- yes --> Q{Node has capacity, and caller is within rate limit and quota?}
     Q -- no --> E3[RATE_LIMITED / REQUEST_QUOTA_EXCEEDED / OVERLOADED: retry later]
-    Q -- yes --> V{Collection exists and caller holds any permission on it?}
+    Q -- yes --> R{Small enough to read, and statement parses?}
+    R -- no --> E7[REQUEST_TOO_LARGE / STATEMENT_TOO_LARGE / SYNTAX_ERROR: fix the request]
+    R -- yes --> V{Collection exists and caller holds any permission on it?}
     V -- no --> E4[COLLECTION_NOT_FOUND: check the name or ask for access]
     V -- yes --> P{Holds the permission this operation needs?}
     P -- no --> E1[PERMISSION_DENIED: ask for access]
@@ -56,7 +60,7 @@ flowchart LR
     D -- yes --> S[Success]
 ```
 
-Rate limits and request quotas do not apply to operations that need cluster admin (REQ-019 AC5). The collection check applies to operations that act on one existing collection. `ListCollections` and `GetMyPermissions` skip it. `CreateCollection`, and every administration operation in UX-002 that needs cluster admin and acts on no single collection, answer `PERMISSION_DENIED` to every caller without cluster admin before looking up any name (REQ-017 AC10). A request too large to read, or a statement that cannot be parsed, is refused before the collection check, so those errors say nothing about the collection.
+Rate limits and request quotas do not apply to administration operations from a caller who holds cluster admin (REQ-019 AC5). The collection check applies to operations that act on one existing collection. `ListCollections` and `GetMyPermissions` skip it. `CreateCollection`, and every administration operation in UX-002 that needs cluster admin and acts on no single collection, answer `PERMISSION_DENIED` to every caller without cluster admin before looking up any name (REQ-017 AC10). Errors for an unreadable request or statement come before the collection check, so they say nothing about the collection.
 
 ## Query language
 
@@ -163,13 +167,13 @@ Every operation is synchronous: the response arrives once the work is done, or a
 
 ## Content
 
-Every error response has `code`, `message`, `retryable`, `request_id` and, where listed, extra fields (REQ-008 AC3). Messages state what happened and what to do. `{...}` marks a value filled in. The common errors, used by every operation here and in UX-002, are `UNAUTHENTICATED`, `PERMISSION_DENIED`, `INVALID_ARGUMENT`, `RATE_LIMITED`, `REQUEST_QUOTA_EXCEEDED`, `OVERLOADED`, `UNAVAILABLE`, `TIMEOUT` and `INTERNAL`. Operations that need cluster admin never return the two limit codes (REQ-019 AC5).
+Every error response has `code`, `message`, `retryable`, `request_id` and, where listed, extra fields (REQ-008 AC3). Messages state what happened and what to do. `{...}` marks a value filled in. The common errors, used by every operation here and in UX-002, are `UNAUTHENTICATED`, `PERMISSION_DENIED`, `INVALID_ARGUMENT`, `REQUEST_TOO_LARGE`, `RATE_LIMITED`, `REQUEST_QUOTA_EXCEEDED`, `OVERLOADED`, `UNAVAILABLE`, `TIMEOUT` and `INTERNAL`. A caller who holds cluster admin never gets the two limit codes for an administration operation (REQ-019 AC5).
 
 | Code | Retryable | Message | Extra fields |
 |---|---|---|---|
 | `SYNTAX_ERROR` | no | Syntax error at offset {offset}: expected {expected}, found {found}. Fix the statement at that position. | `offset` |
 | `STATEMENT_TOO_LARGE` | no | Statement is {size} bytes; the limit is 1 MiB. Shorten it, or send the same operation as a structured request. | |
-| `REQUEST_TOO_LARGE` | no | Request is {size} bytes; the limit is 16 MiB. Send a smaller record. | |
+| `REQUEST_TOO_LARGE` | no | Request is {size} bytes; the limit is 16 MiB. Send a smaller request. | |
 | `RESPONSE_TOO_LARGE` | no | The response would be {size} bytes; the limit is 64 MiB. Lower k, or leave out vectors and payloads. | |
 | `INVALID_ARGUMENT` | no | Field '{field}' is invalid: {rule}. Fix the field and send the request again. | `field` |
 | `COLLECTION_NOT_FOUND` | no | Collection '{name}' does not exist, or you have no access to it. Check the name, or ask an operator for access. | |

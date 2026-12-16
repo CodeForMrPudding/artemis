@@ -27,11 +27,11 @@ Administration operations travel over the same client API as data operations (RE
 | O1 Start a one-node cluster | Operator starts one node with no seeds | Node ready and serving every operation, given certificates or development mode; plaintext warning logged in development mode | REQ-014 AC1, AC7; REQ-018 AC1, AC2, AC5; REQ-015 AC4; REQ-016 AC6 |
 | O2 Form a cluster | Operator starts 2 or more nodes with each other's addresses | Status shows every node `up`, how many shards have replicas sharing a failure domain, and how many shards are under-replicated: none from 3 nodes on, with the default of 3 replicas | REQ-014 AC2, AC4, AC8; REQ-011 AC1, AC8, AC9, AC10 |
 | O3 Add a node | Operator starts a node with any existing node's address | Node `up`; data rebalanced within the tolerance | REQ-014 AC3; REQ-011 AC9; REQ-012 AC1, AC4, AC5, AC6, AC7; REQ-010 AC1, AC2 |
-| O4 Check cluster health | Operator or monitoring polls status | Operator sees node states, data sizes (including space reclaimed after deletes), and which shards are under-replicated, unavailable or damaged | REQ-014 AC4, AC8; REQ-011 AC1, AC9, AC10; REQ-002 AC11 |
+| O4 Check cluster health | Operator or monitoring polls status | Operator sees node states, data sizes (including space reclaimed after deletes), and which shards are under-replicated, unavailable or damaged | REQ-014 AC4, AC8, AC9; REQ-011 AC1, AC9, AC10; REQ-002 AC11 |
 | O5 Decommission a node | Operator wants to remove a node | Repeating the request says the node is safe to remove; or it is refused because too few nodes would remain; or the operator cancels it | REQ-014 AC5; REQ-012 AC3, AC7, AC8, AC11, AC13 |
 | O6 Ride out a node failure | A node stops responding | Replicas restored on other nodes, or shards reported under-replicated when no node can take them; failed node shown `down` | REQ-012 AC2; REQ-011 AC3, AC4, AC5, AC8 |
-| O14 Remove a dead node | A `down` node will not return | Node gone from status and its shards accepting writes again; or the shards that could lose writes listed, and the removal forced or dropped | REQ-012 AC9, AC10, AC11, AC12; REQ-011 AC8 |
-| O15 Recover a lost cluster admin | No one holds a working cluster-admin secret | Operator holds a new cluster-admin credential; the recovery is in the audit log | REQ-016 AC7; REQ-020 AC1 |
+| O14 Remove a dead node | A `down` node will not return | Node gone from status and its shards accepting writes again; or the shards that could lose writes listed, and the removal forced or dropped | REQ-012 AC9, AC10, AC11, AC12, AC14, AC15; REQ-011 AC8 |
+| O15 Recover a lost cluster admin | No one holds a working cluster-admin secret | Operator holds a new cluster-admin credential; the recovery is in the audit log | REQ-016 AC7, AC9; REQ-012 AC12; REQ-020 AC1 |
 | O7 Restart after a crash | A node process or host restarts | Node ready after recovery; damage reported and repaired from replicas | REQ-009 AC1, AC2, AC3, AC4, AC6, AC8, AC9; REQ-015 AC4 |
 | O8 Set durability | Operator chooses a sync policy | Node runs with the chosen policy, named in its start-up log | REQ-009 AC5, AC7, AC9 |
 | O9 Manage access | Operator creates, lists or revokes a credential, or changes permissions | Change in force on every node, or refused because it would remove the last cluster admin | REQ-016 AC2, AC3, AC4; REQ-017 AC1, AC2, AC6, AC8, AC9, AC10, AC12; REQ-014 AC6 |
@@ -62,31 +62,30 @@ A node that went down while leaving comes back through `joining` to `up`, and it
 
 **O0 in steps.**
 
-1. Put a secret of at least 32 bytes (proposed) in `artemis.security.initial-admin-secret`, with the same value on every node that forms the cluster. A shorter one stops start-up with the invalid-value message.
+1. Put a secret of at least 32 bytes (proposed) in `artemis.security.initial-admin-secret`, with the same value on every node that forms the cluster. A shorter one stops start-up with the invalid-secret message, which never shows the value (REQ-016 AC3).
 2. Start the nodes. While the cluster has no credential, it creates `initial-admin`, holding cluster admin, from that secret.
 3. Create your own cluster-admin credential (O9), then revoke `initial-admin`. Revoking it first is refused with `LAST_CLUSTER_ADMIN`.
 4. Remove the setting. Once a credential exists the setting has no effect, and leaving it out is normal.
 
 A cluster with no credential and no such setting refuses every request with `UNAUTHENTICATED` and logs why; setting it and restarting a node fixes that.
 
-**O14 in steps.** Removal is safe when every shard with a replica on the dead node has fewer replicas down or damaged than the majority a write needs. The replicas still up then hold every acknowledged write (REQ-012 AC9).
+**O14 in steps.**
 
-| Replicas of the shard | Removal is safe with up to | Otherwise |
-|---|---|---|
-| 1 | 0 down: the dead node held the only copy | Forced; the shard starts empty |
-| 2 | 1 down | Forced |
-| 3 | 1 down | Forced |
-| 4 or 5 | 2 down | Forced |
-| 6 or 7 | 3 down | Forced |
+1. Make sure the node is really off and will not come back. A network fault can make a running node look `down`, and removing nodes on both sides of a split network leaves two separate clusters.
+2. Call `RemoveNode` with the node's id. When no acknowledged write can be lost, the node leaves the cluster and the shards it held accept writes again (REQ-012 AC9, AC15). That is the usual case when one node died, also in a cluster of two.
+3. Otherwise the call is refused with `REMOVAL_WOULD_LOSE_DATA` and nothing has changed. The error lists the shards at risk with their collections, the other `down` nodes that hold copies of them, and a `confirmation` value (REQ-012 AC10). Bringing any of those nodes back is better than going on.
+4. To go on, call `RemoveNode` again with that `confirmation`. Each listed shard continues from its most complete healthy replica that is up, or starts empty when there is none, and its copies on every `down` node are given up, also on nodes not removed yet (REQ-012 AC14). If the list has changed since, the call is refused again with the new list.
+5. Repeat for each other dead node. Shards already settled in step 4 lose nothing more; a dead node may still hold other shards at risk, which are then listed.
 
-1. Call `RemoveNode` with the node's id. When it is safe, the node leaves the cluster and the affected shards accept writes again.
-2. When it is not, the call is refused with `REMOVAL_WOULD_LOSE_DATA`, the shards that could lose writes, and a `confirmation` value. Nothing has changed. Bringing the node back is always the better way if it is possible.
-3. To go on, make sure the node is really off and cannot come back, then call `RemoveNode` again with that `confirmation`. If the list of shards has changed since, the call is refused again with the new list.
-4. With several dead nodes, repeat for each.
+A node that cannot reach a majority of the cluster's records answers `UNAVAILABLE` to everything else, but `GetClusterStatus` and `RemoveNode` still work there, also just after a restart. They accept a cluster admin, or the recovery secret of O15 in place of a credential (REQ-012 AC12).
 
-While too few nodes are up to change the cluster's records, every other operation answers `UNAVAILABLE`, but `GetClusterStatus` and `RemoveNode` still work for a cluster admin on any node that is up (REQ-012 AC12).
+**O15 in steps.**
 
-**O15 in steps.** Put a new secret of at least 32 bytes (proposed) in `artemis.security.recovery-admin-secret` on one node and restart it. Once the cluster's records can be changed, it creates a credential named `recovered-admin-{n}`, holding cluster admin, from that secret. Use it to create your own credential (O9), revoke it and remove the setting. The same value never works twice, so a forgotten setting does not bring a revoked credential back. Anyone who can edit a node's configuration and restart it can do this: protect the node's files as you would a cluster-admin secret.
+1. Put a new secret of at least 32 bytes (proposed) in `artemis.security.recovery-admin-secret` on one node and restart it.
+2. The cluster creates a credential named `recovered-admin-{n}`, holding cluster admin, from that secret. If too few nodes are up to create it, the node logs that recovery is waiting; send the secret itself as the credential to that node to read the status and remove dead nodes (O14). The credential is created as soon as the records can be changed (REQ-016 AC9).
+3. Use it to create your own credential (O9), revoke it and remove the setting.
+
+The same value never works twice, so a forgotten setting does not bring a revoked credential back. Anyone who can edit a node's configuration and restart it can do this: protect the node's files as you would a cluster-admin secret.
 
 ## Surfaces
 
@@ -101,7 +100,7 @@ Settings come from the node's `application.yml` and environment variables, where
 | `artemis.storage.sync-interval-ms` | `10` | Interval between syncs under `interval`, 1 to 1000 (REQ-009 AC5, AC7) |
 | `artemis.cluster.seeds` | empty | Addresses of existing nodes; a node with no seeds and no earlier membership forms its own one-node cluster |
 | `artemis.cluster.failure-domain` | empty | Label such as a zone; replicas are spread as evenly as possible over the labels (REQ-011 AC10) |
-| `artemis.cluster.replication-factor` | `3` | Configured replicas per shard, an odd number from 1 to 7. Read once, when the cluster forms; afterwards a node with a different value logs a warning and uses the cluster's. With fewer members than this, shards have one replica per member (REQ-011 AC8) |
+| `artemis.cluster.replication-factor` | `3` | Configured replicas per shard, an odd number from 1 to 7. Read once, when the cluster forms, and fixed from then on (proposed); afterwards a node with a different value logs a warning and uses the cluster's. With fewer members than this, shards have one replica per member (REQ-011 AC8) |
 | `artemis.rebalance.max-rate-mib-per-s` | `50` | Data movement limit per node (REQ-012 AC4) |
 | `artemis.rebalance.settle-minutes` | `5` | How long an imbalance must last before moves start (REQ-012 AC6) |
 | `artemis.security.initial-admin-secret` | none | Secret for the first credential, at least 32 bytes (O0, REQ-016 AC5) |
@@ -116,15 +115,15 @@ The settings for the client and node-to-node addresses and ports are set with th
 
 ### Administration operations
 
-All need cluster admin, except that `admin` on a collection also allows `GrantPermission` and `RevokePermission` with that `collection` (REQ-014 AC6, proposed). Such a call follows the collection check of UX-001; all others answer `PERMISSION_DENIED` to a caller without cluster admin before looking up any name (REQ-017 AC10). Collection create, describe, list and drop are in UX-001, and so are the rules for what a caller with partial, full or no access to a collection sees.
+All need cluster admin, except that `admin` on a collection also allows `GrantPermission` and `RevokePermission` with that `collection` (REQ-014 AC6, proposed). Those calls and `SetStorageQuota` act on one collection and follow the collection check of UX-001: no permission on it gives `COLLECTION_NOT_FOUND`, and some but not enough gives `PERMISSION_DENIED` (REQ-017 AC1, AC5). All others answer `PERMISSION_DENIED` to a caller without cluster admin before looking up any name (REQ-017 AC10). Collection create, describe, list and drop are in UX-001, and so are the rules for what a caller with partial, full or no access to a collection sees.
 
 | Operation | Request fields | Success response fields |
 |---|---|---|
-| `GetClusterStatus` | — | `nodes[]`: `id`, `address`, `state` (`joining`, `up`, `down`, `leaving`), `failure_domain`, `replica_count`, `data_bytes`; `shard_count`, `configured_replicas`, `effective_replicas`, `under_replicated_shards` (fewer replicas than configured), `unavailable_shards` (no majority up, so no writes), `damaged_shards` (a replica offline because it is damaged), `shards_sharing_domain`, `cluster_records` (`ok`, or `no_majority`), `rebalance`: `moves_in_progress`, `bytes_remaining` |
-| `DecommissionNode` | `node_id` | `node_id`, `replicas_remaining`, `safe_to_remove` |
+| `GetClusterStatus` | — | `nodes[]`: `id`, `address`, `state` (`joining`, `up`, `down`, `leaving`), `failure_domain`, `replica_count`, `data_bytes`; `shard_count`, `configured_replicas`, `effective_replicas`, `under_replicated_shards` (fewer replicas than configured), `unavailable_shards` (no majority up, so no writes), `damaged_shards` (a replica offline because it is damaged), `shards_sharing_domain`, `problem_shards[]` (each under-replicated, unavailable or damaged shard: `shard`, `collection`, `nodes[]`, `problems[]`; the first 1000), `cluster_records` (`ok`, or `no_majority`), `rebalance`: `moves_in_progress`, `bytes_remaining` |
+| `DecommissionNode` | `node_id` | `node_id`, `replicas_remaining`, `safe_to_remove`, `waiting_reason` (empty while it makes progress) |
 | `CancelDecommission` | `node_id` of a `leaving` node | — |
-| `RemoveNode` | `node_id` of a `down` node, `confirmation` (optional, from a refused call) | `shards_with_possible_loss[]`: `shard`, `starts_empty`; empty for a safe removal |
-| `CreateCredential` | `name`, `cluster_admin` (default false), `permissions[]` of `{collection, permission}` (optional) | `credential_id`, `secret` (shown once) |
+| `RemoveNode` | `node_id` of a `down` node, `confirmation` (optional, from a refused call) | `shards_at_risk[]` and `cluster_records_at_risk` as confirmed; empty and false when nothing could be lost |
+| `CreateCredential` | `name` (unique; same rule as a collection name), `cluster_admin` (default false), `permissions[]` of `{collection, permission}` (optional) | `credential_id`, `secret` (shown once) |
 | `ListCredentials` | — | `credentials[]`: `credential_id`, `name`, `created`, `cluster_admin`, `permissions[]` of `{collection, permission}`, `requests_per_second`, `requests_per_day` (0 when not set); never secrets |
 | `RevokeCredential` | `credential_id` | — |
 | `GrantPermission`, `RevokePermission` | `credential_id`, and either `collection` with `permission` (`read`, `write`, `admin`), or `cluster_admin: true` | — |
@@ -134,7 +133,7 @@ All need cluster admin, except that `admin` on a collection also allows `GrantPe
 | `ListStorageQuotas` | — | `quotas[]`: `collection`, `max_records` or `max_bytes`, `used` |
 | `ReadAuditLog` | `since`, `until`, `identity` (optional), `operation` (optional), `limit` (optional, 1 to 1000, default 100), `cursor` (optional) | `events[]`: `time`, `identity`, `client_address`, `operation`, `target`, `outcome`; `next_cursor` when there are more |
 
-Audit `operation` values: `collection.create`, `collection.drop`, `node.join`, `node.decommission`, `node.decommission_cancel`, `node.remove`, `node.remove_forced`, `credential.create`, `credential.recover`, `credential.revoke`, `permission.grant`, `permission.revoke`, `limit.set`, `quota.set`, `auth.failed`, `permission.denied`. For `auth.failed`, `identity` is the credential id the request presented, or `unknown` when none could be read. `outcome` is `success`, `refused` (permission, validation or a rule such as the last cluster admin) or `failed`. A request answered `COLLECTION_NOT_FOUND` because the caller has no access is recorded as `permission.denied`, so operators can tell it from a wrong name (REQ-017 AC4). Reading status, lists or the audit log changes nothing and is not audited (REQ-020 AC1).
+Audit `operation` values: `collection.create`, `collection.drop`, `node.join`, `node.decommission`, `node.decommission_cancel`, `node.remove`, `node.remove_forced`, `credential.create`, `credential.recover`, `credential.revoke`, `permission.grant`, `permission.revoke`, `limit.set`, `quota.set`, `auth.failed`, `permission.denied`. For events with no caller (`node.join`, and creating the first or a recovered credential) `identity` is the node id; for a removal made with the recovery secret it is `recovery:{node id}`. For `auth.failed`, `identity` is the credential id the request presented, or `unknown` when none could be read. `outcome` is `success`, `refused` (permission, validation or a rule such as the last cluster admin) or `failed`. A request answered `COLLECTION_NOT_FOUND` because the caller has no access is recorded as `permission.denied`, so operators can tell it from a wrong name (REQ-017 AC4). Reading status, lists or the audit log changes nothing and is not audited (REQ-020 AC1).
 
 ### Endpoints for monitoring
 
@@ -153,10 +152,10 @@ Administration operations are synchronous: the response arrives once the change 
 | Surface | Empty | In progress | Error | Success |
 |---|---|---|---|---|
 | `GetClusterStatus` | One node, no collections: `shard_count: 0` | `rebalance.moves_in_progress` above 0 while data moves | Common errors | Full member list |
-| `DecommissionNode` | Not applicable: acts on one node | `safe_to_remove: false` with `replicas_remaining`; call again to follow progress | `DECOMMISSION_WOULD_UNDER_REPLICATE`, `NODE_NOT_FOUND`, `NODE_NOT_UP` | `safe_to_remove: true`, also when repeated after the node has left status |
+| `DecommissionNode` | Not applicable: acts on one node | `safe_to_remove: false` with `replicas_remaining`; call again to follow progress. `waiting_reason` is set when no node can take the rest: bring up or add a node, or cancel | `DECOMMISSION_WOULD_UNDER_REPLICATE`, `NODE_NOT_FOUND`, `NODE_NOT_UP` | `safe_to_remove: true`, also when repeated after the node has left status |
 | `CancelDecommission` | Cancelling for a node that is `up` succeeds and changes nothing | Waits until recorded | `NODE_NOT_FOUND` (also once the node has left), `NODE_NOT_UP` | Empty body; the node is `up` again |
 | `RemoveNode` | Not applicable: acts on one node | Waits until recorded; status then shows replicas being rebuilt, or shards under-replicated when no node can take them | `NODE_NOT_FOUND`, `NODE_NOT_DOWN`, `REMOVAL_WOULD_LOSE_DATA` | The node is gone from status, and the shards it held accept writes |
-| `CreateCredential` | Not applicable: creates something | Waits until every node that serves requests knows the credential | `COLLECTION_NOT_FOUND` when a collection in `permissions` does not exist, `INVALID_PERMISSION`, `INVALID_ARGUMENT`; no credential is created | Secret returned once |
+| `CreateCredential` | Not applicable: creates something | Waits until every node that serves requests knows the credential | `CREDENTIAL_EXISTS`, `COLLECTION_NOT_FOUND` when a collection in `permissions` does not exist, `INVALID_PERMISSION`, `INVALID_ARGUMENT`; no credential is created | Secret returned once |
 | `ListCredentials` | Never empty: calling it takes a cluster-admin credential, and the last one cannot be revoked (REQ-017 AC8) | Waits for the read only | Common errors | Every credential, no secrets |
 | `RevokeCredential` | Not applicable: acts on one credential | Waits until recorded; every node rejects it within 10 s (REQ-016 AC2) | `CREDENTIAL_NOT_FOUND`, `LAST_CLUSTER_ADMIN` | Empty body |
 | `GrantPermission`, `RevokePermission` | Revoking a permission that was not granted succeeds and changes nothing. Access that comes with collection `admin` or cluster admin stays until that is revoked | Waits until recorded; in force on every node within 10 s (REQ-017 AC2) | `CREDENTIAL_NOT_FOUND`, `COLLECTION_NOT_FOUND`, `INVALID_PERMISSION`, and for a revoke `LAST_CLUSTER_ADMIN` | Empty body |
@@ -165,13 +164,13 @@ Administration operations are synchronous: the response arrives once the change 
 | `ListStorageQuotas` | `quotas: []` when none is set | Waits for the read only | Common errors | Every quota in force with its use |
 | `ReadAuditLog` | `events: []` for a window with no events | Waits for the read only | `INVALID_ARGUMENT` (`since` after `until`, or a bad `limit` or `cursor`) | Events in time order, one page at a time |
 | `/health/live` | Not applicable: always has an answer | Not applicable: answers at once | No response means the process is not running | 200 |
-| `/health/ready` | 200 on a node that holds no shards | 503 `recovering shards: {n} of {total} done` | 503 `not joined: {reason}` | 200; the body lists, by shard id, shards that are offline because they are damaged with no healthy replica |
+| `/health/ready` | 200 on a node that holds no shards | 503 `recovering shards: {n} of {total} done` | 503 `not joined: {reason}`, the reason being `seeds unreachable`, `certificate refused`, `no longer a member` or `cluster records have no majority` | 200; the body lists, by shard id, shards that are offline because they are damaged with no healthy replica |
 | `/metrics` | Families with no samples yet appear with no values | Not applicable: answers at once | No response means the process is not running | Metrics text |
 | Node start-up | A new data directory starts with no shards | Log line per shard recovered | Start-up stops with the setting or file named (messages below) | `Node {id} ready` log line |
 | Node down (O6) | A node that held no replicas leaves nothing to rebuild | `under_replicated_shards` falls as replicas are rebuilt | No node can take the replicas: shards stay under-replicated and the log says so | `under_replicated_shards: 0` |
 | Certificate rotation (O13) | Not applicable: unchanged files cause nothing | The node re-reads changed files at once | Load failure logged; the node keeps its current certificate | New certificate logged with its expiry |
 
-Every administration operation can also return the common errors of UX-001. Operations that need cluster admin never return `RATE_LIMITED` or `REQUEST_QUOTA_EXCEEDED` (REQ-019 AC5). `UNAVAILABLE` means too few nodes are up to confirm or record the change; nothing was changed.
+Every administration operation can also return the common errors of UX-001. A caller who holds cluster admin never gets `RATE_LIMITED` or `REQUEST_QUOTA_EXCEEDED` here (REQ-019 AC5). `UNAVAILABLE` means too few nodes are up to confirm or record the change; nothing was changed.
 
 **Timeouts.** An administration operation that changes something carries `outcome_unknown: true` on `TIMEOUT`. Repeating it is safe, except `CreateCredential`, whose `TIMEOUT` has `retryable: false` and its own message below: a first attempt may have made a credential whose secret nobody saw. List the credentials, revoke any you did not receive, and create a new one.
 
@@ -183,6 +182,7 @@ Every administration operation can also return the common errors of UX-001. Oper
 |---|---|
 | Unknown setting | `Unknown setting '{name}' in {source}. Remove it or check its spelling, then restart.` |
 | Invalid setting value | `Setting '{name}' has invalid value '{value}': {rule}. Fix it, then restart.` |
+| Invalid secret | `Setting '{name}' is invalid: it must be at least 32 bytes. Fix it, then restart.` Used for both `*-secret` settings; their values are never logged |
 | No first credential | `No credential exists and artemis.security.initial-admin-secret is not set. Set it and restart; every request is refused until then.` |
 | Unknown environment variable | `Environment variable {name} matches no Artemis setting and is ignored. Check its spelling if you meant to set one.` |
 | Replication factor differs | `artemis.cluster.replication-factor is {value} on this node, but the cluster uses {cluster_value}; using {cluster_value}. Make the setting match.` |
@@ -191,13 +191,16 @@ Every administration operation can also return the common errors of UX-001. Oper
 | Damage found, repairing | `Shard {shard} is damaged at {file} offset {offset}; recovering it from node {node}.` |
 | Damage found, no replica | `Shard {shard} is damaged at {file} offset {offset} and no healthy replica exists; the shard stays offline. Bring back a node that held a replica of it, or drop the collection and load it again.` |
 | Peer refused | `Refused connection from {address}: its certificate is not signed by the cluster authority. Check the peer's certificate against artemis.tls.ca.` |
-| Certificate setting missing | `{setting} is not set. A node needs its certificate, private key and certificate authority. Set it, or for a one-node development cluster set artemis.tls.allow-plaintext-clients to true, then restart.` |
+| Certificate setting missing | `{setting} is not set. A node needs its certificate, private key and certificate authority. Set it and restart. Only a one-node development cluster can run without: set artemis.tls.allow-plaintext-clients to true and remove artemis.cluster.seeds.` |
+| Join failed | `Could not join the cluster through {address}: {reason}. Retrying. Check the address and that this node's certificate is signed by the cluster authority.` |
 | Certificate unreadable at start | `Cannot read {setting} at {file}: {reason}. Fix the path or file permissions, then restart.` |
 | Certificate reloaded | `Loaded new certificate from {file}; valid until {date}.` |
 | Certificate reload failed | `Could not load the new certificate from {file}: {reason}. The node keeps its current certificate; fix the file and it is read again.` |
 | Node down | `Node {id} unreachable for {seconds} s; marked down. Re-replicating {n} shards. Restart the node, or remove it if it will not return.` |
 | No re-replication target | `No node can take replicas of {n} shards; they stay under-replicated. Add a node.` |
 | Node removed (logged by the cluster) | `Node {id} was removed from the cluster; {n} shards may have lost acknowledged writes.` (the second part only when forced) |
+| Decommission cancelled by an outage | `Node {id} went down while leaving and has returned; its decommission is cancelled. Request it again if you still want it.` |
+| Recovery waiting | `artemis.security.recovery-admin-secret is set, but too few nodes are up to create the credential. Until then the secret itself works on this node for the cluster status and for removing dead nodes.` |
 | Former member returns (logged on that node, which stops) | `This node is no longer a member of the cluster. To join again as a new node, clear {data_dir} and restart.` |
 | Cluster admin recovered | `Created cluster-admin credential {name} from artemis.security.recovery-admin-secret. Remove the setting.` |
 | Recovery secret already used | `artemis.security.recovery-admin-secret has been used before and is ignored. Remove it, or set a new value.` |
@@ -209,11 +212,12 @@ Every administration operation can also return the common errors of UX-001. Oper
 |---|---|---|---|
 | `NODE_NOT_FOUND` | no | Node '{id}' is not a member of this cluster. Check the id in the cluster status. | |
 | `DECOMMISSION_WOULD_UNDER_REPLICATE` | no | Node {id} cannot be decommissioned: {n} other nodes are up, and {rf} are needed for {rf} replicas. Bring up or add {missing} more first. | `nodes_up`, `nodes_needed` |
-| `NODE_NOT_UP` | no | Node {id} is {state}; only a node that is up can be decommissioned. If it is down and will not return, remove it; if it is joining, wait until it is up. | `state` |
-| `NODE_NOT_DOWN` | no | Node {id} is {state}; only a node that is down can be removed. To take it out of the cluster, decommission it once it is up. If it has just stopped, wait 30 s and try again. | `state` |
-| `REMOVAL_WOULD_LOSE_DATA` | no | Removing node {id} could lose acknowledged writes in {n} shards. Bring the node back if you can. To remove it anyway, make sure it is off for good and repeat the request with this confirmation. | `shards_with_possible_loss[]` of `{shard, starts_empty}`, `cluster_records` (true when the cluster's own records could lose changes), `confirmation` |
+| `NODE_NOT_UP` | no | Node {id} is {state}; this needs a node that is running and has joined. If it is down and will not return, remove it; if it is joining, wait until it is up. | `state` |
+| `NODE_NOT_DOWN` | no | Node {id} is {state}; only a node that is down can be removed. If it has just stopped, wait 30 s and try again. If it is running and you want it out of the cluster, decommission it. | `state` |
+| `REMOVAL_WOULD_LOSE_DATA` | no | Removing node {id} could lose acknowledged writes in {n} shards. Bring back node {id} or one of the other down nodes listed, if you can. To go on anyway, repeat the request with this confirmation; the listed shards then give up their copies on every down node. | `shards_at_risk[]` of `{shard, collection, starts_empty}`, `other_down_nodes[]`, `cluster_records_at_risk` (true when the cluster's own records could lose changes), `confirmation` |
 | `LAST_CLUSTER_ADMIN` | no | This would leave the cluster with no cluster admin. Give another credential cluster admin first. | |
-| `CREDENTIAL_NOT_FOUND` | no | Credential '{id}' does not exist or is already revoked. List credentials to find the right id. | |
+| `CREDENTIAL_NOT_FOUND` | no | Credential '{id}' does not exist or is already revoked. Check the id: a cluster admin can list credentials, and its holder sees it in GetMyPermissions. | |
+| `CREDENTIAL_EXISTS` | no | A credential named '{name}' already exists. Use another name, or revoke it first. | |
 | `TIMEOUT` on `CreateCredential` | no | The request passed its deadline of {deadline_ms} ms, and the credential may exist. List the credentials, revoke the one named '{name}' if it is there, then create it again. | `outcome_unknown` |
 | `INVALID_PERMISSION` | no | Permission '{permission}' is invalid. Give a collection with read, write or admin, or cluster_admin, but not both. | |
 
@@ -232,4 +236,5 @@ Every administration operation can also return the common errors of UX-001. Oper
 - (smari) Confirm the setting names, defaults and allowed ranges, endpoint paths and port 9090, operation names, audit operation and outcome values, and the 32-byte minimum for the initial and recovery secrets (all proposed).
 - (smari) Credentials and permissions are managed through this API (proposed), not configuration files, except the first credential (O0) and recovery (O15).
 - (smari) Unknown settings stop start-up only in the configuration file; unknown `ARTEMIS_` environment variables are logged (proposed). Confirm.
+- (smari) The configured number of replicas cannot change after the cluster forms (proposed). Should v1 allow changing it?
 - (smari) A node that goes down while leaving has its decommission cancelled when it returns (proposed). Confirm.
