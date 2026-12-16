@@ -9,7 +9,7 @@ decided:
 links:
   ux: [UX-002]
   requirements: [REQ-011, REQ-012, REQ-014]
-  decisions: [ADR-006, ADR-007, ADR-011, ADR-019]
+  decisions: [ADR-006, ADR-007, ADR-011, ADR-017, ADR-019]
   designs: [ARCH-001]
   standards: []
   plans: []
@@ -26,7 +26,7 @@ Every node sends a heartbeat each second (proposed) to every voter of the cluste
 
 - Every voter notes when it last heard from each node, and reports that in its answers to the leader. The leader marks a node down only when a majority of the voters have not heard from it for 30 s. A change of leader therefore neither restarts the 30 s nor acts on the notes of one cut-off voter.
 - A heartbeat from a node marked down brings it back as `joining` (UX-002).
-- A heartbeat carries the node's shard sizes and replica progress, which the rebalancer uses.
+- A heartbeat carries the node's shard sizes, replica progress and number of records without a graph. The rebalancer uses them, and each node receives them with its lease, so that searches can prefer ready replicas (ADR-017).
 - Marking a node down never changes who may vote in a shard. Shard leaders fail over by their own Raft timeouts (ADR-006), well before 30 s.
 
 ## Options considered

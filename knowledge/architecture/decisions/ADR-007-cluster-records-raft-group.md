@@ -8,7 +8,7 @@ created: 2026-12-16
 decided:
 links:
   requirements: [REQ-001, REQ-011, REQ-012, REQ-014, REQ-016, REQ-017]
-  decisions: [ADR-002, ADR-005, ADR-008, ADR-011, ADR-012, ADR-013, ADR-018, ADR-019]
+  decisions: [ADR-002, ADR-005, ADR-008, ADR-011, ADR-012, ADR-013, ADR-016, ADR-018, ADR-019]
   designs: [ARCH-001]
   standards: []
   plans: []
@@ -24,6 +24,7 @@ Members, collections, the shard map, credentials, permissions and limits need on
 One Raft group, separate from all shards, holds the cluster records, and every member keeps a full copy.
 
 - **Voters:** as many members as a shard aims for replicas (REQ-011 AC8), spread over failure domains. All other members are learners, so no member is ever without a copy.
+- **Log and recovery** follow ADR-016, as for a shard.
 - **Lookups** read the node's own copy. A node that routes with an old shard map is refused by the shard's epoch (ADR-005), refreshes and tries again.
 - **Serving lease:** a node serves client requests only while its copy was confirmed as current less than 10 s ago (REQ-016 AC8). Confirmed means: the leader proved to a majority that it still leads, named the latest entry, and the node has applied it. The node counts from when it sent the question, and the leader itself needs the same proof. Cluster status and node removal are the exceptions (REQ-012 AC12).
 - **Changes known everywhere:** creating or dropping a collection succeeds once each member has applied the change or its lease has run out. The leader counts 10 s from the last answer it gave that member. A new leader treats every lease as given at its own election. All of these times are measured with clocks that never jump.
@@ -33,7 +34,9 @@ One Raft group, separate from all shards, holds the cluster records, and every m
 **Records epoch.** The cluster records have an epoch that rises with every node removal made without a majority (REQ-012 AC9, AC10, AC12).
 
 - Every message between nodes carries it. A node that meets a newer epoch which does not list it as a member stops serving at once.
-- A node that starts asks every member it last knew. It does not serve, vote or confirm a lease until a majority of the members, counting itself, has answered and none has named a newer epoch. It also waits until each of the others has answered or has been silent for 5 s (proposed). Status and node removal work meanwhile (REQ-012 AC12).
+- A node that learns of its removal writes that down and syncs it. It then refuses to serve until its data is cleared, also after further restarts.
+- A node that meets a newer epoch which does list it takes over those records and goes on.
+- A node that starts asks every member it last knew, and its configured seeds. Every node answers this question, also one whose own copy is not confirmed. It does not serve, vote or confirm a lease until a majority of the members, counting itself, has answered and none has named a newer epoch. It also waits until each of the others has answered or has been silent for 5 s (proposed). Status and node removal work meanwhile (REQ-012 AC12).
 - One gap remains, which smari accepted on 2026-12-16. Nodes removed this way can return together, be a majority of the old members, and reach no current member. They cannot know of the removal and serve their old data until they reach one (REQ-012 AC11).
 
 **Forming a cluster (REQ-014 AC2).** A new node first asks its seeds for an existing cluster and joins it if there is one. Otherwise a cluster forms only when every seed answers that it has none, and that its seeds and itself are the same set of nodes.

@@ -8,7 +8,7 @@ created: 2026-12-16
 decided:
 links:
   requirements: [REQ-009, REQ-011, REQ-012]
-  decisions: [ADR-002, ADR-003, ADR-005, ADR-006]
+  decisions: [ADR-002, ADR-003, ADR-005, ADR-006, ADR-007]
   designs: [ARCH-001]
   standards: []
   plans: []
@@ -36,21 +36,16 @@ Each shard replica has one log on disk, which is both its Raft log and its write
 - **Terms, votes and membership** are always synced at once, whatever the policy.
 - **Keeping the log:** a log file is deleted once segments contain all its entries and every replica has them. Once the kept files pass 1 GiB (proposed), the oldest are deleted as soon as segments contain their entries. A replica that still needs them gets a snapshot.
 
-**Incomplete replicas.** A replica is incomplete when it may have lost, dropped or replaced part of its own log. These rules hold under every sync policy. Two normal events do not count: a leader replacing entries that were never committed, and deleting log files whose entries are in segments.
+**Replicas that may have lost data.** A replica is incomplete when it may have lost part of its own log. Causes are damage, a missing directory, a failed sync, or a restart that does not prove its log is whole. DES-007 gives the steps, and these statements must always hold:
 
-1. **When:** after damage, when its directory is missing, while it is rebuilt, or after a restart without proof of a complete log.
-2. **Mark:** the replica writes an "incomplete" mark to disk and syncs it before it drops or replaces anything. The mark overrides every proof and survives any number of restarts.
-3. **Limits:** an incomplete replica does not vote, cannot be elected and does not count for a majority. It says so in every message, and the leader forgets what that replica confirmed before.
-4. **Rebuild:** it copies only from the shard's leader.
-5. **Counting again:** the leader commits a new entry of its own term after the replica has returned, without counting it. Once the replica holds that entry and all before it, it counts again and removes the mark.
-6. **When the others cannot elect a leader without it:** it may vote once every other current replica has answered and none of them is incomplete. It votes only for the most complete of them, in a term higher than any of them has seen. It counts again once it holds that leader's whole log as it was at the election.
-7. **When all are incomplete after a power loss:** once every current replica has answered, and each is incomplete only because of an unproven restart, the most complete one becomes leader. This can lose writes of the last sync interval, which REQ-009 AC7 allows. A shard with a single replica continues in the same way.
+1. **No loss:** an acknowledged write is never lost in the failures that REQ-009 and REQ-011 cover. The only exception is the last sync interval under the interval policy (REQ-009 AC7).
+2. **No false count:** an incomplete replica does not vote, cannot be elected and does not count for a majority. That ends only when it holds every write that may have been acknowledged.
+3. **It is remembered:** being incomplete is written to disk and synced before anything is dropped or replaced. It survives any number of restarts and outweighs every other evidence.
+4. **Trust needs proof:** a restart under the interval policy counts as whole only after a clean shutdown, or when the operating system has not restarted since.
+5. **Recovery ends:** the shard accepts writes again without an operator, once all its current replicas reach each other and fewer than a majority of them are damaged. A power loss is not damage. This includes shards with one or two replicas, and a replica that returns while another already leads.
+6. **Everywhere the same:** the statements hold during membership changes, for both halves of a split, and for the cluster records group (ADR-007).
 
-Rule 5 is safe because the leader then holds every acknowledged write, and the replica copies all of them. Rule 6 is safe because every acknowledged write is on at least one of the other replicas. Without rule 6, a shard with two replicas could never recover from damage to one.
-
-**Proof of a complete log.** A restart is proven by a clean shutdown. It is also proven when the operating system has not restarted since, because a killed process loses nothing that the system had already accepted. After a run with per-write sync, any restart is proven.
-
-The replica stores the sync policy of each run, the identity of the operating system start, and a clean-shutdown mark. It removes the clean-shutdown mark and syncs that before it appends anything. Without proof, it writes the incomplete mark before it replaces the stored identity.
+**Check.** A small program tries every order of crashes, restarts, power losses, damage and lost messages for one to three replicas, within stated limits. DES-007 goes to review only after its steps pass. smari chose this on 2026-12-16.
 
 ## Options considered
 
@@ -61,12 +56,11 @@ The replica stores the sync policy of each run, the identity of the operating sy
 ## Consequences
 
 - The storage engine no longer takes single puts. It takes log entries with their position, so applying one twice changes nothing.
-- In every other case an incomplete replica waits for the missing ones, or for a forced removal. A single replica whose files are damaged stays offline (REQ-009 AC4).
-- DES-007 applies these rules during membership changes, when "current replicas" means those of the old and the new set.
-- Damage to the very last group of entries, in the moment before the closing record is written, looks like a torn write. Another replica still has those entries.
+- When statement 5 does not apply, the shard waits for the missing replicas or for a forced removal. A single replica whose files are damaged stays offline (REQ-009 AC4).
+- Damage to the very last group of entries, before the closing record is written, looks like a torn write. DES-007 must treat such a cut so that statement 2 still holds.
 - With one replica down and one being rebuilt, a shard of three waits for the one that is down, or for a forced removal (REQ-012 AC10). That is the price of never losing an acknowledged write.
 - That same proof decides whether removing a node can lose a write (REQ-012 AC9, AC10).
 
 ## Open questions
 
-- (smari) Confirm the 1 GiB limit for keeping the log (proposed). It matches the recovery budget of REQ-009 AC6.
+- (smari) Confirm the 1 GiB limit for keeping the log (proposed).

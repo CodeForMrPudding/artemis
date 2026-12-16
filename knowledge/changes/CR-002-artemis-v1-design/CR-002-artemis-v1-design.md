@@ -10,7 +10,7 @@ pipeline: PIPE-001
 entry_stage: product
 entry_step:
 stage: pre-development
-handoff: smari
+handoff:
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027]
   decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019]
@@ -18,7 +18,7 @@ links:
   ux: [UX-001, UX-002]
   test_specs: []
   guides: []
-  standards: []
+  standards: [STD-003]
   plans: []
   pipelines: []
   changes: [CR-001]
@@ -101,6 +101,9 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 **Points the designs must settle**, found in product review and too detailed for requirements:
 
 - How Artemis knows that a removal can lose no acknowledged write (REQ-012 AC9). Counting the replicas that are down is not enough: a healthy replica may have lost its last writes to a power loss under interval sync, may have been rebuilt from a replica that was behind, or may not have caught up after an earlier removal (REQ-011 AC2; ADR-006, ADR-016).
+- The steps for replicas that may have lost data, so that every statement of ADR-016 holds. Rules 1 to 7 of ADR-016 at commit `6055065` are the starting point. They fail in the cases B3-B1 and B3-B2, and B3-A1, A2, A7 and A8 name four more to cover (DES-007).
+- The program that checks those steps: what it explores, its limits, and how to run it. It lives under `tools/` and traces to this CR (DES-007).
+- Which caches exist, so that the hit rates of REQ-015 AC1 measure something (DES-005, DES-011).
 - Two nodes given up by a forced removal may return together and look like a majority of the old cluster; they must still serve nothing (REQ-012 AC11; ADR-005, ADR-007).
 - A down node that was not removed itself, but whose copies of some shards were given up by a forced removal, may return; it must not serve those copies (REQ-012 AC14; ADR-005, ADR-007).
 - Every member keeps a copy of the cluster's own records, so they never start empty while a member is left; and what happens when they are damaged with no healthy copy (REQ-012 AC12, AC14; ADR-007).
@@ -164,9 +167,9 @@ Made by smari on 2026-12-16, in conversation, on the questions round 1 of the ar
 | Question | Decision | Recorded in |
 |---|---|---|
 | How is a flood of failed logins recorded? | The first ones each minute one by one, then combined with a count | ADR-018; REQ-020 AC4 |
-| Is a running node ready while it cannot confirm the cluster's records? | No | ADR-015; REQ-015 AC4; UX-002 |
+| Is a running node ready while it cannot confirm the cluster's records? | No | ADR-015; REQ-015 AC6; UX-002 |
 | Does each node's certificate name that node? | Yes | ADR-011; REQ-018 AC6; UX-002 `artemis.cluster.node-id` |
-| May a node that never returns take its last failed logins and denials with it? | Yes; administration changes are never lost | ADR-018; REQ-020 AC7 |
+| May a node that never returns take its last failed logins and denials with it? | Yes; administration changes are never lost | ADR-018; REQ-020 AC8 |
 
 Made by smari on 2026-12-16, in conversation, on the hand-off after round 2 of the architecture step.
 
@@ -175,6 +178,16 @@ Made by smari on 2026-12-16, in conversation, on the hand-off after round 2 of t
 | Removed nodes that return together and reach no current member (B2-B4) | Accept that they may serve old data | REQ-012 AC11; ADR-007; UX-002 flow O14 |
 | Proposed fixes for B2-B1, B2-B2, B2-B3 and A2-B1 | Approved | ADR-016; ADR-003, ADR-009, ADR-017 |
 | Review after the two-round limit | One more full round, round 3 | Reviews |
+
+Made by smari on 2026-12-16, in conversation, on the hand-off after round 3 of the architecture step.
+
+| Question | Decision | Recorded in |
+|---|---|---|
+| Where do the recovery rules for replicas that lost data live? | ADR-016 states what must hold; DES-007 gives the steps, after a program has checked them | ADR-016; points the designs must settle |
+| Proposed fixes for B3-B1, B3-B2 and A3-B1, and the advisories | Approved | Reviews |
+| Review of these fixes | One reviewer on the changes only, round 4, then the designs | Reviews |
+
+**Questions these decisions close in approved items.** Their text is unchanged, so they stay `approved`: REQ-008 (HTTP and JSON beside gRPC: no, ADR-010), REQ-016 (credentials that carry a secret: yes, ADR-013), REQ-001 and UX-001 (index settings: ADR-009).
 
 ## Dependencies
 
@@ -273,11 +286,11 @@ Written at pre-development.
 | 2 | pre-development, architecture | requirement-fit, architecture-standards | A2-A1 to A2-A14: interfaces for lease, membership and allowance; removal without a majority that needs no confirmation; diagram edges; owner of each setting prefix; first leader after a split; audit path of refused changes; proposed mark on 1 s and REQ-019 AC5; audit growth over all nodes; credential id format; flows for the changed criteria; splitting them; long sentences; development mode; order of the size check | review report, round 2 | advisory | Fixed in ARCH-001, the ADRs, REQ-015, REQ-018, REQ-020, UX-002 and STD-003 |
 | 2 | pre-development, architecture | security, reliability | B2-A1 to B2-A9: sync policy of the previous run; telling a torn entry from damage; a leader without a lease; allowances across splits, merges and moves; audit growth; what an unconfirmed node accepts; id and message limits; how voters report; certificate reload | review report, round 2 | advisory | Fixed in ARCH-001, the ADRs, REQ-015, REQ-018, REQ-020, UX-002 and STD-003 |
 | 3 | pre-development, architecture | all | Round-2 fixes verified by two fresh reviewers: B2-B1, B2-B4 and A2-B1 resolved; B2-B2 and B2-B3 resolved except for the case in B3-B1; some advisories partly resolved | review.md step 4 | — | Recorded |
-| 3 | pre-development, architecture | reliability | B3-B1: with two replicas, when the other one already leads, no election starts, so a repaired replica never counts again and writes stay blocked | REQ-009 AC4; REQ-011 AC8; ADR-016, ADR-006 | blocking | Open, fix proposed under Hand-off |
-| 3 | pre-development, architecture | reliability | B3-B2: after a power loss on every replica, rule 7 chooses a leader but leaves all replicas marked incomplete, so nothing can be written; a one-node cluster too | REQ-009 AC2, AC7; REQ-014 AC1; ADR-016 | blocking | Open, fix proposed under Hand-off |
-| 3 | pre-development, architecture | architecture-standards | A3-B1: CR-002 changes STD-003, but the two do not link each other | STD-002 | blocking | Open, fix proposed under Hand-off |
-| 3 | pre-development, architecture | security, reliability | B3-A1 to B3-A10: when the sync policy record is synced; a cut tail that was confirmed; remembering a removal; whom a starting node asks; a failed handover; day end, repeated notices and call-backs of allowances; rules for the cluster records and for new groups; a failed sync; waiting events after a removal; largest API key | review report, round 3 | advisory | Open |
-| 3 | pre-development, architecture | requirement-fit, architecture-standards | A3-A1 to A3-A19: order of checks in ARCH-001; settings used by lower modules; readiness interface; ports in development mode; what a full audit queue refuses; wording against REQ-020 AC7; how searches know which replicas are ready; fields of the event for the rest; ids of operator-chosen credentials; criteria with several outcomes; an unsupported claim in ADR-016; key reads; long sentences; cache metric without a cache; calls before membership; answered questions still open in approved items; a wrong criterion number in this CR; ranges of the index settings | review report, round 3 | advisory | Open |
+| 3 | pre-development, architecture | reliability | B3-B1: with two replicas, when the other one already leads, no election starts, so a repaired replica never counts again and writes stay blocked | REQ-009 AC4; REQ-011 AC8; ADR-016, ADR-006 | blocking | Fixed: ADR-006 makes such a leader step down; ADR-016 statement 5 requires recovery to end in this case |
+| 3 | pre-development, architecture | reliability | B3-B2: after a power loss on every replica, rule 7 chooses a leader but leaves all replicas marked incomplete, so nothing can be written; a one-node cluster too | REQ-009 AC2, AC7; REQ-014 AC1; ADR-016 | blocking | Fixed: ADR-016 statement 5 covers it; DES-007 gives the step, checked by the program |
+| 3 | pre-development, architecture | architecture-standards | A3-B1: CR-002 changes STD-003, but the two do not link each other | STD-002 | blocking | Fixed |
+| 3 | pre-development, architecture | security, reliability | B3-A1 to B3-A10: when the sync policy record is synced; a cut tail that was confirmed; remembering a removal; whom a starting node asks; a failed handover; day end, repeated notices and call-backs of allowances; rules for the cluster records and for new groups; a failed sync; waiting events after a removal; largest API key | review report, round 3 | advisory | Fixed, or listed under the points the designs must settle |
+| 3 | pre-development, architecture | requirement-fit, architecture-standards | A3-A1 to A3-A19: order of checks in ARCH-001; settings used by lower modules; readiness interface; ports in development mode; what a full audit queue refuses; wording against REQ-020 AC7; how searches know which replicas are ready; fields of the event for the rest; ids of operator-chosen credentials; criteria with several outcomes; an unsupported claim in ADR-016; key reads; long sentences; cache metric without a cache; calls before membership; answered questions still open in approved items; a wrong criterion number in this CR; ranges of the index settings | review report, round 3 | advisory | Fixed, or listed under the points the designs must settle |
 
 ## Approvals
 
@@ -287,7 +300,9 @@ Written at pre-development.
 
 ## Hand-off
 
-**2026-12-16, to smari, after round 3 of the architecture step.** The extra round raised three blocking findings. Branch `cr-002-artemis-v1-design-pre-development`. No fix is applied yet.
+None open. History:
+
+**2026-12-16, to smari, after round 3 of the architecture step.** The extra round raised three blocking findings. smari approved the fixes and both recommendations the same day.
 
 | Finding | Proposed fix |
 |---|---|
@@ -300,7 +315,7 @@ Each round found a fault in the recovery rules of ADR-016, which describe a deta
 1. **Where the rules live.** Let ADR-016 state only the decision and what must hold, and move the steps to DES-007 (recommended)? A small program then tries every order of crashes, restarts and lost messages for one to three replicas before DES-007 goes to review.
 2. **Review.** After the fixes, one reviewer on the changes only, and then the designs (recommended)?
 
-History:
+Before that:
 
 **2026-12-16, to smari.** Round 2 of the architecture step raised five blocking findings, so the two-round limit applied (AGENTS.md "Limits"). smari answered the same day: the gap in B2-B4 is accepted, the proposed fixes are approved, and one more full round follows.
 

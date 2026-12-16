@@ -17,11 +17,11 @@ links:
 
 ## Context
 
-A shard leader must sustain 5,000 puts per second of 768-dimension vectors (REQ-021 AC3), about 15 MiB per second. It must survive a crash at any point (REQ-009), reclaim space from deleted records (REQ-002 AC11) and hand a snapshot to a new replica while it serves requests (REQ-012 AC7).
+A shard leader must sustain 5,000 puts per second of 768-dimension vectors (REQ-021 AC3), about 15 MiB per second. It must survive a crash at any point (REQ-009) and reclaim space from deleted records (REQ-002 AC11). It must also hand a snapshot to a new replica while it serves requests (REQ-012 AC7).
 
 ## Decision
 
-Each shard replica stores its data in its own log-structured engine: writes go to the log and a memtable, and the memtable is flushed to immutable segments that background compaction merges.
+Each shard replica stores its data in its own log-structured engine. Writes go to the log and a memtable. The memtable is flushed to immutable segments, which background compaction merges.
 
 - **Log:** the shard's Raft log is the write-ahead log (ADR-016).
 - **Memtable:** an ordered in-memory table of recent writes, flushed at 64 MiB (proposed).

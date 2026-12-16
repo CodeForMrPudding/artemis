@@ -57,7 +57,7 @@ This document turns `spec.md` sections 1 to 4 into the product definition. The a
 1. **Small, predictable query surface** rather than a general query language (`spec.md` section 2).
 2. **Acknowledged means durable.** A write is acknowledged only once it will survive the failures REQ-009 and REQ-011 name.
 3. **No silent wrong answers.** Damaged data, unavailable shards and approximate results are always reported as such (REQ-009 AC3, REQ-011 AC6, REQ-004 AC11).
-4. **Built from the ground up.** Similarity search, storage and consensus are written here (`spec.md` section 1, ADR-002), so their behavior is known and testable end to end.
+4. **Built from the ground up.** Similarity search (`spec.md` section 1), storage and consensus (ADR-002) are written here, so their behavior is known and testable end to end.
 
 ## Non-goals
 

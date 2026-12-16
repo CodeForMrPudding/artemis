@@ -31,7 +31,7 @@ acceptance:
   - AC8: Decommissioning a node is refused when fewer other members are up than the configured number of replicas; the error says how many are up and how many are needed
   - AC9: The operator can remove a member that is down; removal goes ahead without confirmation only when no acknowledged write can be lost by it, and it does go ahead when the replicas that remain are up, undamaged and hold every acknowledged write, as in a cluster of two that lost one node
   - AC10: When an acknowledged write could be lost, or Artemis cannot rule it out, removal is refused, changes nothing, and lists the shards at risk, their collections and the other down nodes that hold copies of them; the operator can force it by confirming that list
-  - AC11: A node that was decommissioned or removed serves no request if it comes back, and cannot rejoin until its old data is cleared (proposed); the one exception is a group of nodes removed while the cluster's records had no majority, which may serve their old data if they return together as a majority of the old members and can reach no current member
+  - AC11: A node that was decommissioned or removed serves no request if it comes back and can reach a current member, and cannot rejoin until its old data is cleared (proposed)
   - AC12: The cluster's own records (members, collections, credentials, permissions, limits) are replicated and follow AC9 and AC10 like a shard; a node that cannot reach a majority of them, also one that has just restarted, still answers cluster status and node removal, for a credential that holds cluster admin in the latest records it has (proposed) or for the unused recovery secret in its configuration (REQ-016 AC7)
   - AC13: The operator can cancel a decommission until the node is safe to remove (proposed); the node then takes replicas again
   - AC14: 'A forced removal settles the listed shards completely: each continues from its most complete healthy replica that is up, or starts empty when there is none, and its copies on all down nodes are given up, so removing those nodes later loses nothing more of these shards'
@@ -45,6 +45,10 @@ Operators should not place shards by hand. When the cluster grows, shrinks or lo
 ## What
 
 Artemis watches membership and shard sizes and moves, adds or removes replicas to keep data balanced and every shard at its replication factor.
+
+## Known limit
+
+Nodes removed while the cluster's records had no majority can return together, be a majority of the old members and reach no current member. They cannot know of the removal and may serve their old data until they reach one (AC11). smari accepted this on 2026-12-16. Operators avoid it by keeping removed nodes switched off or clearing their data.
 
 ## Out of scope
 

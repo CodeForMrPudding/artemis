@@ -30,7 +30,7 @@ Each segment gets its own immutable HNSW graph for the collection's default metr
 - **Copies:** a new replica receives the finished graphs with the snapshot (ADR-003) and builds only the missing ones. A graph file means the same on every node (ADR-004).
 - **Exact mode, and metrics other than the default:** scan all vectors (REQ-005 AC6).
 - **Filters:** each segment lists its records by metadata field and value, so the number of matches is known first. Few matches are scanned exactly. Otherwise the graph is walked, and the walk continues until it has enough matching candidates. DES-004 sets the switch-over point from measurements, so that REQ-006 AC6 holds on both sides of it.
-- **Collection settings (`index` in UX-001):** `m`, links per vector, 16 by default (proposed); `ef_construction`, candidates while building, 200 by default (proposed).
+- **Collection settings (`index` in UX-001):** `m`, links per vector, 4 to 64, 16 by default; `ef_construction`, candidates while building, 16 to 1,000, 200 by default (all proposed). Another value gives `INVALID_ARGUMENT` with the range.
 - **Effort 1 to 10** sets how many candidates a search keeps. DES-004 sets the numbers from measurements.
 
 Vectors stay uncompressed in v1.
@@ -50,4 +50,4 @@ Vectors stay uncompressed in v1.
 
 ## Open questions
 
-- (smari) Confirm `m` 16 and `ef_construction` 200 as defaults (proposed).
+- (smari) Confirm the ranges and defaults of `m` and `ef_construction` (proposed).

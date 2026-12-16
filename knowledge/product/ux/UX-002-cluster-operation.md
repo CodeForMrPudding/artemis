@@ -37,7 +37,7 @@ Administration operations travel over the same client API as data operations (RE
 | O8 Set durability | Operator chooses a sync policy | Node runs with the chosen policy, named in its start-up log | REQ-009 AC5, AC7, AC9 |
 | O9 Manage access | Operator creates, lists or revokes a credential, or changes permissions | Change in force on every node, or refused because it would remove the last cluster admin | REQ-016 AC2, AC3, AC4; REQ-017 AC1, AC2, AC6, AC8, AC9, AC10, AC12; REQ-014 AC6 |
 | O10 Set limits | Operator sets or checks a rate limit, a request quota or a storage quota | Limit enforced and shown when read back | REQ-019 AC1, AC2, AC3, AC4, AC5 |
-| O11 Review the audit log | Operator investigates who did what | Matching audit events listed | REQ-020 AC1 to AC7; REQ-016 AC3; REQ-017 AC4, AC5 |
+| O11 Review the audit log | Operator investigates who did what | Matching audit events listed | REQ-020 AC1 to AC9; REQ-016 AC3; REQ-017 AC4, AC5 |
 | O12 Monitor and trace | Monitoring scrapes metrics or an operator follows a slow request | Metrics, logs and trace for the request found by its request id | REQ-015 AC1, AC2, AC3, AC5, AC6; REQ-008 AC2 |
 | O13 Rotate certificates | A certificate nears expiry | Every node uses the new certificate; no restart of the cluster | REQ-018 AC3, AC4 |
 
@@ -63,7 +63,7 @@ A node that went down while leaving comes back through `joining` to `up`, and it
 
 **O0 in steps.**
 
-1. Put a secret of at least 32 bytes (proposed) in `artemis.security.initial-admin-secret`, with the same value on every node that forms the cluster. A shorter one stops start-up with the invalid-secret message, which never shows the value (REQ-016 AC3).
+1. Put a secret of 32 to 256 bytes (proposed) in `artemis.security.initial-admin-secret`, with the same value on every node that forms the cluster. Another length stops start-up with the invalid-secret message, which never shows the value (REQ-016 AC3).
 2. Start the nodes. While the cluster has no credential, it creates `initial-admin`, holding cluster admin, from that secret.
 3. Create your own cluster-admin credential (O9), then revoke `initial-admin`. Revoking it first is refused with `LAST_CLUSTER_ADMIN`.
 4. Remove the setting. Once a credential exists the setting has no effect, and leaving it out is normal.
@@ -83,7 +83,7 @@ A node that cannot reach a majority of the cluster's records answers `UNAVAILABL
 
 **O15 in steps.**
 
-1. Put a new secret of at least 32 bytes (proposed) in `artemis.security.recovery-admin-secret` on one node and restart it.
+1. Put a new secret of 32 to 256 bytes (proposed) in `artemis.security.recovery-admin-secret` on one node and restart it.
 2. The cluster creates a credential named `recovered-admin-{n}`, holding cluster admin, from that secret. If too few nodes are up to create it, the node logs that recovery is waiting; send the secret itself as the credential to that node to read the status and remove dead nodes (O14). The credential is created as soon as the records can be changed (REQ-016 AC9).
 3. Use it to create your own credential (O9), revoke it and remove the setting.
 
@@ -109,8 +109,8 @@ Settings come from the node's `application.yml` and environment variables, where
 | `artemis.cluster.replication-factor` | `3` | Configured replicas per shard, an odd number from 1 to 7. Read once, when the cluster forms, and fixed from then on (proposed); afterwards a node with a different value logs a warning and uses the cluster's. With fewer members than this, shards have one replica per member (REQ-011 AC8) |
 | `artemis.rebalance.max-rate-mib-per-s` | `50` | Data movement limit per node (REQ-012 AC4) |
 | `artemis.rebalance.settle-minutes` | `5` | How long an imbalance must last before moves start (REQ-012 AC6) |
-| `artemis.security.initial-admin-secret` | none | Secret for the first credential, at least 32 bytes (O0, REQ-016 AC5) |
-| `artemis.security.recovery-admin-secret` | none | Secret for a new cluster-admin credential when all others are lost, at least 32 bytes (O15, REQ-016 AC7) |
+| `artemis.security.initial-admin-secret` | none | Secret for the first credential, 32 to 256 bytes (O0, REQ-016 AC5) |
+| `artemis.security.recovery-admin-secret` | none | Secret for a new cluster-admin credential when all others are lost, 32 to 256 bytes (O15, REQ-016 AC7) |
 | `artemis.tls.certificate`, `artemis.tls.private-key`, `artemis.tls.ca` | none | Node certificate, key and cluster authority. Required, except for a one-node cluster in development mode (REQ-018 AC5); re-read when the files change (REQ-018 AC4) |
 | `artemis.audit.retention-days` | `90` | How long audit events are kept, 1 or more (REQ-020 AC3) |
 | `artemis.monitoring.port` | `9090` | Port for the health and metrics endpoints (REQ-015 AC5) |
@@ -140,7 +140,7 @@ All need cluster admin, except that `admin` on a collection also allows `GrantPe
 | `ListStorageQuotas` | — | `quotas[]`: `collection`, `max_records` or `max_bytes`, `used` |
 | `ReadAuditLog` | `since`, `until`, `identity` (optional), `operation` (optional), `limit` (optional, 1 to 1000, default 100), `cursor` (optional) | `events[]`: `time`, `identity`, `client_address`, `operation`, `target`, `outcome`, `count` (1, or the number of events combined into one, REQ-020 AC4); `next_cursor` when there are more |
 
-Audit `operation` values: `collection.create`, `collection.drop`, `node.join`, `node.decommission`, `node.decommission_cancel`, `node.remove`, `node.remove_forced`, `credential.create`, `credential.recover`, `credential.revoke`, `permission.grant`, `permission.revoke`, `limit.set`, `quota.set`, `auth.failed`, `permission.denied`. For events with no caller (`node.join`, and creating the first or a recovered credential) `identity` is the node id; for a removal made with the recovery secret it is `recovery:{node id}`. For `auth.failed`, `identity` is the credential id the request presented, or `unknown` when none could be read. `outcome` is `success`, `refused` (permission, validation or a rule such as the last cluster admin) or `failed`. A request answered `COLLECTION_NOT_FOUND` because the caller has no access is recorded as `permission.denied`, so operators can tell it from a wrong name (REQ-017 AC4). Reading status, lists or the audit log changes nothing and is not audited (REQ-020 AC1). A combined event (REQ-020 AC4, AC6) has `count` above 1 and the time of its first failure. Its `identity` and `target` are `multiple` when they differ, and so is `client_address` in the event for the rest.
+Audit `operation` values: `collection.create`, `collection.drop`, `node.join`, `node.decommission`, `node.decommission_cancel`, `node.remove`, `node.remove_forced`, `credential.create`, `credential.recover`, `credential.revoke`, `permission.grant`, `permission.revoke`, `limit.set`, `quota.set`, `auth.failed`, `permission.denied`. For events with no caller (`node.join`, and creating the first or a recovered credential) `identity` is the node id; for a removal made with the recovery secret it is `recovery:{node id}`. For `auth.failed`, `identity` is the credential id the request presented, or `unknown` when none could be read. `outcome` is `success`, `refused` (permission, validation or a rule such as the last cluster admin) or `failed`. A request answered `COLLECTION_NOT_FOUND` because the caller has no access is recorded as `permission.denied`, so operators can tell it from a wrong name (REQ-017 AC4). Reading status, lists or the audit log changes nothing and is not audited (REQ-020 AC1). A combined event (REQ-020 AC4, AC6) has `count` above 1 and the time of its first failure. Its `identity` and `target` are `multiple` when they differ, and so are `client_address` and `operation` in the event for the rest.
 
 ### Endpoints for monitoring
 
@@ -169,7 +169,7 @@ Administration operations are synchronous: the response arrives once the change 
 | `SetRateLimit`, `SetRequestQuota` | 0 removes the limit | Waits until recorded | `CREDENTIAL_NOT_FOUND`, `INVALID_ARGUMENT` (negative value) | Empty body |
 | `SetStorageQuota` | 0 removes the quota | Waits until recorded | `COLLECTION_NOT_FOUND`, `INVALID_ARGUMENT` (negative, or both or neither of `max_records` and `max_bytes`) | Empty body |
 | `ListStorageQuotas` | `quotas: []` when none is set | Waits for the read only | Common errors | Every quota in force with its use |
-| `ReadAuditLog` | `events: []` for a window with no events | Waits for the read only | `INVALID_ARGUMENT` (`since` after `until`, or a bad `limit` or `cursor`) | Events in time order, one page at a time |
+| `ReadAuditLog` | `events: []` for a window with no events | Waits for the read only | `INVALID_ARGUMENT` (`since` after `until`, or a bad `limit` or `cursor`); `UNAVAILABLE` while audit storage has no majority | Events in time order, one page at a time |
 | `/health/live` | Not applicable: always has an answer | Not applicable: answers at once | No response means the process is not running | 200 |
 | `/health/ready` | 200 on a node that holds no shards | 503 `recovering shards: {n} of {total} done` | 503 `not joined: {reason}`, the reason being `seeds unreachable`, `certificate refused`, `no longer a member` or `cluster records have no majority`; 503 `not serving: cluster records cannot be confirmed` on a node that had joined. `GetClusterStatus` and `RemoveNode` still work there (O14) | 200; the body lists, by shard id, shards that are offline because they are damaged with no healthy replica |
 | `/metrics` | Families with no samples yet appear with no values | Not applicable: answers at once | No response means the process is not running | Metrics text |
@@ -177,7 +177,7 @@ Administration operations are synchronous: the response arrives once the change 
 | Node down (O6) | A node that held no replicas leaves nothing to rebuild | `under_replicated_shards` falls as replicas are rebuilt | No node can take the replicas: shards stay under-replicated and the log says so | `under_replicated_shards: 0` |
 | Certificate rotation (O13) | Not applicable: unchanged files cause nothing | The node re-reads changed files at once | Load failure logged; the node keeps its current certificate | New certificate logged with its expiry |
 
-Every administration operation can also return the common errors of UX-001. A caller who holds cluster admin never gets `RATE_LIMITED` or `REQUEST_QUOTA_EXCEEDED` here (REQ-019 AC5). `UNAVAILABLE` means too few nodes are up to confirm or record the change; nothing was changed.
+Every administration operation can also return the common errors of UX-001. A caller who holds cluster admin never gets `RATE_LIMITED` or `REQUEST_QUOTA_EXCEEDED` here (REQ-019 AC5). `UNAVAILABLE` means that too few nodes are up to confirm or record the change, or that 10,000 audit events wait to be stored (REQ-020 AC9). Nothing was changed.
 
 **Timeouts.** An administration operation that changes something carries `outcome_unknown: true` on `TIMEOUT`. Repeating it is safe, except `CreateCredential`, whose `TIMEOUT` has `retryable: false` and its own message below: a first attempt may have made a credential whose secret nobody saw. List the credentials, revoke any you did not receive, and create a new one.
 
@@ -189,7 +189,7 @@ Every administration operation can also return the common errors of UX-001. A ca
 |---|---|
 | Unknown setting | `Unknown setting '{name}' in {source}. Remove it or check its spelling, then restart.` |
 | Invalid setting value | `Setting '{name}' has invalid value '{value}': {rule}. Fix it, then restart.` |
-| Invalid secret | `Setting '{name}' is invalid: it must be at least 32 bytes. Fix it, then restart.` Used for both `*-secret` settings; their values are never logged |
+| Invalid secret | `Setting '{name}' is invalid: it must be 32 to 256 bytes. Fix it, then restart.` Used for both `*-secret` settings; their values are never logged |
 | No first credential | `No credential exists and artemis.security.initial-admin-secret is not set. Set it and restart; every request is refused until then.` |
 | Unknown environment variable | `Environment variable {name} matches no Artemis setting and is ignored. Check its spelling if you meant to set one.` |
 | Replication factor differs | `artemis.cluster.replication-factor is {value} on this node, but the cluster uses {cluster_value}; using {cluster_value}. Make the setting match.` |
@@ -243,7 +243,7 @@ Every administration operation can also return the common errors of UX-001. A ca
 
 - (smari) Confirm ports 7700 and 7701 (proposed).
 - (smari) Is a command-line tool for operators wanted in v1, wrapping these operations? This specification assumes the API alone.
-- (smari) Confirm the setting names, defaults and allowed ranges, endpoint paths and port 9090, operation names, audit operation and outcome values, and the 32-byte minimum for the initial and recovery secrets (all proposed).
+- (smari) Confirm the setting names, defaults and allowed ranges, endpoint paths and port 9090, operation names, audit operation and outcome values, and the length of 32 to 256 bytes for the initial and recovery secrets (all proposed).
 - (smari) Credentials and permissions are managed through this API (proposed), not configuration files, except the first credential (O0) and recovery (O15).
 - (smari) Unknown settings stop start-up only in the configuration file; unknown `ARTEMIS_` environment variables are logged (proposed). Confirm.
 - (smari) The configured number of replicas cannot change after the cluster forms (proposed). Should v1 allow changing it?

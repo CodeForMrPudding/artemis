@@ -81,8 +81,9 @@ Every module may also use `observability`. A module uses only the modules in its
 | Right to serve: lease and shard epoch | `replication` | `metadata` |
 | Storage allowance of a shard | `replication` | `metadata` |
 | Build a graph for a new segment | `storage` | `index` |
+| Is this node ready, and why not? | `observability` | `node`, from `metadata` and `replication` |
 
-Each group of settings belongs to one module, which reads it through a configuration record (STD-003 rule 7). `node` checks that no unknown setting exists under `artemis.` (REQ-014 AC7).
+Each group of settings belongs to one module, which reads it through a configuration record (STD-003 rule 7). `node` checks that no unknown setting exists under `artemis.` (REQ-014 AC7). It passes single values, such as the node id, to lower modules that need them.
 
 | Settings under `artemis.` | Module |
 |---|---|
@@ -113,7 +114,7 @@ The records, cluster records and audit events are protected areas (AGENTS.md), a
 
 **Put or delete.**
 
-1. `api` checks the serving lease, the credential, the limits and the permission, then the request itself, in the order UX-001 gives.
+1. `api` checks, in the order UX-001 gives: the serving lease, the credential, the limits, the size and syntax, the collection and permission, and then the rest of the request.
 2. `query` asks `cluster` which shard owns the key's hash (ADR-008) and sends the request to that shard's leader.
 3. The leader checks its right to serve (ADR-005) and the storage allowance (ADR-019), then appends the write to the log and sends it to the followers.
 4. After a majority holds it durably, the leader applies it and the client gets success (REQ-011 AC2).
@@ -145,7 +146,7 @@ Waiting work, such as requests and disk syncs, runs on virtual threads. Distance
 
 ### Deployment
 
-One node is one process on one machine, with one data directory that no other process uses. It listens on three ports.
+One node is one process on one machine, with one data directory that no other process uses. It listens on three ports. A one-node cluster in development mode without certificates opens no node port (REQ-018 AC5).
 
 | Port | Setting (UX-002) | Who connects |
 |---|---|---|
