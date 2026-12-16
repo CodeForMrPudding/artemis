@@ -1,0 +1,242 @@
+---
+id: CR-002
+type: change
+title: Design Artemis in the knowledge base, for v1 and later features
+status: draft
+owner: smari
+created: 2026-12-15
+requested_by: smari
+pipeline: PIPE-001
+entry_stage: product
+entry_step:
+stage: pre-development
+handoff:
+links:
+  requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027]
+  decisions: []
+  designs: [PRD-001]
+  ux: [UX-001, UX-002]
+  test_specs: []
+  guides: []
+  standards: []
+  plans: []
+  pipelines: []
+  changes: [CR-001]
+  code: []
+  tests: []
+---
+
+## Request
+
+smari, 2026-12-15: "Apply it [the knowledge loop] to build Artemis. We will fully design it first for future features as well as the code we have now."
+
+Learning mode is retired (CR-001), so the design covers every component at full depth, including the storage internals that were learner-owned.
+
+Source material, all at commit `deee400`:
+
+- `spec.md`: goals, non-goals, data model, query model, the 12 modules and their interactions, open questions.
+- `spec/01` to `spec/12`: per-module purpose, responsibilities, dependencies, open questions.
+- `.learning/journal.md`: codec requirements smari added on 2026-10-28 (CPU-efficient, fully off-heap, native endianness); the pending recommendation of explicit little-endian and encoding into caller-owned off-heap memory, which smari has not decided (CR-001 Impact assessment); the proposed log-structured storage substrate (components C1 to C7); the planned test harness and crash simulator (kill mid-write, truncated and corrupted files); collection configuration and payload deferred in code; native image needing Visual Studio Build Tools on Windows.
+- Existing code in `storage/` and `node/`.
+
+## Impact assessment
+
+Everything is new; the knowledge base holds only CR-001's policy and standards.
+
+**Product stage (this CR, now):**
+
+| Item | What changes |
+|---|---|
+| PRD-001 | New. Product concept from `spec.md` sections 1 to 4: users, data model, capability map with milestones, principles, non-goals, what exists today |
+| REQ-001 to REQ-021 | New. v1 behavior from `spec.md` goals and module responsibilities |
+| REQ-022 | New. Record payload, v1 (`spec.md` section 3); deferred in code today |
+| REQ-023 to REQ-027 | New. Later features: encryption at rest, multi-tenancy, cross-region replication, custom metrics, embedding provider hook |
+| UX-001 | New. Query language and client API: grammar, structured requests, states, error catalogue |
+| UX-002 | New. Cluster operation: node configuration, administration operations, monitoring endpoints, states, operator messages |
+| Existing code | Traced, not changed: `Key`, `Vector`, `VectorRecord`, `StorageEngine` (REQ-002); `StorageEngine`, `CloseableIterator` (REQ-003); `RecordCodec`, `CorruptRecordException`, `StorageConfiguration` (REQ-009); `node` application, `application.yml`, `StorageConfiguration` (REQ-014); `logback.xml` (REQ-015). `RecordCodecTest` is linked to REQ-009 but is `@Disabled` until the codec is built |
+| `spec.md`, `spec/` | Not changed here. Superseded by PRD-001 and the REQs once smari approves them, and by ARCH-001, the ADRs and the DES items at pre-development; a later CR removes them |
+
+**Entry stage:** product, PIPE-001, because the change defines product behavior (requirements and interfaces) where none is recorded yet.
+
+**Interface specifications and guides for later features.** REQ-023 to REQ-027 (milestone `later`) are client- or operator-facing but get no UX specification or guide now. Their interfaces depend on v1 decisions not yet made (index, authentication, wire protocol), so they are written by the CR that schedules each feature; until then their acceptance criteria are the record.
+
+**Proposed values.** Many acceptance criteria carry numbers marked "(proposed)": limits, timeouts and performance targets `spec.md` does not give. Each is listed under its item's Open questions for smari to confirm or change at approval.
+
+**Pre-development stage (planned, written after product approval):**
+
+| Planned item | Content | Recommendation to decide at pre-development |
+|---|---|---|
+| ARCH-001 | Architecture from `spec.md` sections 5 to 7: modules, boundaries, interactions, request paths, deployment | — |
+| ADR-001 | Runtime: Java 25, Micronaut 5, GraalVM native image | Record as built |
+| ADR-002 | What is built in this repository | No embedded vector-search engine is fixed by `spec.md` section 1; storage engine built here versus embedded is open (spec/05). Recommendation: build it here |
+| ADR-003 | Storage substrate | Log-structured: write-ahead log, memtable, immutable segments, manifest, compaction (journal proposal) |
+| ADR-004 | Persisted byte order and memory | smari decides: smari asked for native endianness; the journal recommends explicit little-endian (the same bytes on x86 and ARM, safe to ship between nodes). Off-heap through the Foreign Function and Memory API either way |
+| ADR-005 | Replication: one Raft group per shard (Multi-Raft) | Record from `spec.md` section 6.7 |
+| ADR-006 | Raft implementation | Open (spec/07: from scratch or an adapted library). Recommendation: written here |
+| ADR-007 | Metadata service on its own Raft group | Record from `spec.md` section 6.9 |
+| ADR-008 | v1 partitioning | Hash of key; similarity-aware partitioning later (spec/06) |
+| ADR-009 | v1 approximate index | HNSW with exact search as the fallback and correctness baseline (spec/04) |
+| ADR-010 | Client wire protocol | Open: gRPC, HTTP+JSON or both (REQ-008 open question) |
+| ADR-011 | Inter-node transport and serialization | Open (spec/10) |
+| ADR-012 | Membership and failure detection | Open: SWIM-style gossip or heartbeats through the metadata service (spec/08) |
+| ADR-013 | Client authentication mechanism | Open: API keys, mutual TLS or tokens (REQ-016) |
+| ADR-014 | Vector kernels | Open: Java Vector API (incubator) or scalar code the compiler vectorizes; native image support decides |
+| ADR-015 | Observability libraries | Open: Micrometer and OpenTelemetry, or others (REQ-015) |
+| ADR-016 | Write-ahead log and Raft log | Open (spec.md section 6.5, spec/05): one log serving both, or Raft log applied into a separate storage log; and how long each is kept. Protected area |
+| ADR-017 | Index build timing | Open (spec/04): synchronous on write, or background with exact search over records not yet indexed. Drives the cost of strong search (REQ-013 AC2) |
+| DES-001 to DES-012 | One design per module of `spec.md` section 6, each with interfaces, data model, failure handling, performance budgets | — |
+| DES-013 | Record binary format and codec (`RecordCodec`), from the journal's codec requirements | — |
+| TST-001 onward | One test specification per feature and per module with logic. The storage one specifies the journal's crash simulator (kill mid-write, truncated and corrupted files) to verify REQ-009 AC1 to AC4 | — |
+| GUIDE-001 | Client developer guide, from UX-001 | — |
+| GUIDE-002 | Operator guide and runbooks, from UX-002, including the data-loss window of interval sync (REQ-009 AC7) | — |
+| PLAN-001 | Delivery order inside v1 (PRD-001 open question) | — |
+| Implementation plan | In this CR, ordered by PLAN-001 | — |
+
+**Points the designs must settle**, found in product review and too detailed for requirements:
+
+- How Artemis knows that a removal can lose no acknowledged write (REQ-012 AC9). Counting the replicas that are down is not enough: a healthy replica may have lost its last writes to a power loss under interval sync, may have been rebuilt from a replica that was behind, or may not have caught up after an earlier removal (REQ-011 AC2; ADR-006, ADR-016).
+- Two nodes given up by a forced removal may return together and look like a majority of the old cluster; they must still serve nothing (REQ-012 AC11; ADR-005, ADR-007).
+- A down node that was not removed itself, but whose copies of some shards were given up by a forced removal, may return; it must not serve those copies (REQ-012 AC14; ADR-005, ADR-007).
+- Every member keeps a copy of the cluster's own records, so they never start empty while a member is left; and what happens when they are damaged with no healthy copy (REQ-012 AC12, AC14; ADR-007).
+- Whether a node that cannot confirm credentials still reports ready, since load balancers send traffic to ready nodes (REQ-015 AC4, REQ-016 AC8; ADR-015).
+- How a shard, or the cluster's own records, changes its replicas when the old set has no majority (REQ-012 AC9, AC10; ADR-005, ADR-006, ADR-007).
+- How nodes started together with each other's addresses form one cluster and not several (REQ-014 AC2; ADR-007, ADR-012).
+- How every node learns of a dropped and recreated collection before it can apply an old permission (REQ-017 AC7; ADR-007).
+
+**Development:** each module is built through its own CR after this design is approved, entering at development and following PLAN-001.
+
+## Decisions
+
+Made by smari on 2026-12-15, in conversation, on the questions rounds 2 to 4 raised.
+
+| Question | Decision | Recorded in |
+|---|---|---|
+| What does a caller with no permission on a collection see? (UX-B2) | Not-found, the same as for a missing collection. Callers with partial or complete access must have an interface to see what they can access | REQ-017 AC3, AC5; REQ-001 AC5, AC9, AC10; UX-001 flow F9 |
+| Do permissions survive a dropped collection? (UX-B2) | No, dropping removes them | REQ-017 AC7 |
+| Replicas when there are fewer nodes than configured (R-B4) | The smaller of configured and members, counting members that are down | REQ-011 AC8, AC9; REQ-014 AC1 |
+| Does cluster admin include collection permissions? (UX-B1) | Yes, all of them | REQ-017 AC6 |
+| Can the last cluster admin be revoked? (UX-B3) | No, it is refused | REQ-017 AC8; UX-002 `LAST_CLUSTER_ADMIN` |
+| A search on a metric with no index (R-B3) | Runs in exact mode and says so | REQ-005 AC6; REQ-004 AC8 |
+| A search while shards are down (R-B2) | Fails by default; partial results when the request asks | REQ-011 AC6, AC7 |
+| When is a node ready? (R-B2) | Once each of its shards is recovered or reported offline | REQ-015 AC4 |
+| Can a dead node be removed? (follows from counting members while down) | Yes. Normal removal when the remaining replicas are certain to hold every acknowledged write, which covers a two-node cluster; otherwise a separate forced removal that lists the shards that may lose writes and needs confirmation (R3-B2) | REQ-012 AC9, AC10, AC14, AC15; UX-002 flow O14 |
+| Can a cluster shrink below the configured number of replicas? | No, decommissioning is refused | REQ-012 AC8 |
+| How are health and metrics served? | On their own port, with no credential and no collection names or data. The port number 9090 is still proposed | REQ-015 AC5 |
+| Fewer failure domains than replicas (R3-B4) | The number of replicas wins; spread evenly and report shards whose replicas share a domain | REQ-011 AC10 |
+| The only cluster-admin secret is lost | Recovery through a node's configuration, always audited | REQ-016 AC7; UX-002 flow O15 |
+| An admin secret is lost while too few nodes are up to recover it (R4-B2) | The recovery secret itself authorises status and node removal on its node during the outage | REQ-016 AC9; REQ-012 AC12; UX-002 flows O14, O15 |
+| Failure domains with different numbers of nodes (R4-B3) | The spread over domains wins over even data; the smallest domain limits capacity | REQ-011 AC10; REQ-012 AC1; REQ-010 AC2 |
+| What does a node do that cannot confirm credentials? | It stops serving after 10 s, also when the whole cluster's records have no majority | REQ-016 AC2, AC8 |
+| Review after the two-round limit | One more full round (round 4), then one reviewer on the changes only (round 5) | Reviews |
+
+Made by smari on 2026-12-16, in conversation, with the approval of the product stage.
+
+| Question | Decision | Recorded in |
+|---|---|---|
+| Metadata types and filters in v1 | Text values, filtered by equality joined with AND; number and range filters can come later | REQ-002; REQ-006 AC3 |
+| Default search consistency | Strong; a request can ask for bounded, up to 1 s stale | REQ-013 AC2, AC3 |
+| Interval sync in v1 | Yes, with sync on every write as the default | REQ-009 AC5, AC7 |
+| Recall, latency and write targets | Accepted as starting targets; nothing is measured yet | REQ-021 AC1 to AC3 |
+| Can the configured number of replicas change after the cluster forms? | No, not in v1 | UX-002 `artemis.cluster.replication-factor` |
+| A node without a majority of the cluster's records | Accepts a cluster admin from its latest records, for status and node removal only | REQ-012 AC12 |
+| Storage quota per collection | Kept | REQ-019 AC2 |
+| Every other value marked "(proposed)" in the approved items | Accepted as written. The mark in their text now records where a value came from, not that it is open | PRD-001, REQ-001 to REQ-027, UX-001, UX-002 |
+| Not in v1 | Result paging, rebalancing by query load, changing a collection's metric after creation, TLS on the metrics port, auditing successful reads, an operator command-line tool | Open questions of REQ-004, REQ-012, REQ-001, REQ-018, REQ-020, UX-002 |
+| Left to pre-development | Client wire protocol (ADR-010), credential type (ADR-013), index settings (ADR-009), building storage and Raft here (ADR-002, ADR-006) | Planned items above |
+| Open questions of REQ-023 to REQ-027 | Wait for the CR that schedules each feature | REQ-023 to REQ-027 |
+
+## Dependencies
+
+None open. CR-001 (adopt the knowledge loop) merged into `master` on 2026-12-15, and this branch is rebased on it.
+
+## Implementation plan
+
+Written at pre-development.
+
+## Reviews
+
+| Round | Stage | Lens | Finding | Cites | Severity | Decision |
+|---|---|---|---|---|---|---|
+| 1 | intake | requirement-fit | REQ-023 to REQ-027 are user-facing but have no UX specification, and the CR does not say why | AGENTS.md Stages | blocking | Fixed: CR says their UX specifications and guides are written by the CR that schedules each feature |
+| 1 | product | requirement-fit | PRD-001 states storage and consensus are built in-house; spec/05 and spec/07 leave that open; ADR-002 cited the wrong source | spec.md section 1; spec/05; spec/07; STD-001 rule 6 | blocking | Fixed: PRD-001 limits the fact to vector search, marks the rest proposed with an Open question; ADR-002 and ADR-006 rows re-cited |
+| 1 | product | requirement-fit | REQ-004 AC10 (deleted records never appear) contradicts bounded search (REQ-013 AC3) | REQ-004; REQ-013 | blocking | Fixed: moved into REQ-013 AC2, which owns strong search; REQ-004 AC10 is now the sharded exact-search criterion and AC11 states the mode |
+| 1 | product | requirement-fit | Create and drop collection placed in both client and administration interfaces, with no permission for creating a collection that does not exist | REQ-001, REQ-007, REQ-008, REQ-014, REQ-017, REQ-020 | blocking | Fixed: structured client-API requests needing cluster admin (REQ-001 AC9, proposed); REQ-007, REQ-014 AC6, REQ-017 AC1 aligned; both UX operation tables name the permission per operation |
+| 1 | product | requirement-fit | About 15 values and behaviors with no source and no "(proposed)" mark | lenses.md (invented facts); STD-001 rule 6 | blocking | Fixed: each marked "(proposed)" in its criterion and listed under Open questions; REQ-006 AC4 names the spec/02 conflict |
+| 1 | product | requirement-fit | Storage quota per collection has no source; spec/01's per-client request quotas are missing | spec/01 | blocking | Fixed: REQ-019 AC3 adds request quotas per credential (proposed period); the storage quota is marked proposed with an Open question |
+| 1 | product | requirement-fit | Compound criteria in several requirements | STD-001 rule 5 | advisory | Partly fixed: REQ-004 AC7, REQ-010 AC3, REQ-011 AC6, REQ-012 AC4, REQ-018 AC1 split. Dismissed for REQ-001 AC1, AC6, REQ-002 AC3, REQ-016 AC3: each pairs an outcome with its own failure branch and stays one test |
+| 1 | product | requirement-fit | Missing numbers or definitions (node capacity, split disruption, convergence times, sync interval, recall monotonicity, later-item lags) | STD-001 rules 3, 5 | advisory | Fixed: each given a definition or a proposed number |
+| 1 | product | requirement-fit | Tension between failover and "keeps serving", and between moves and splits | REQ-010, REQ-011, REQ-012 | advisory | Fixed: REQ-011 AC3 serves again after failover; splits and merges cause no failures, only up to 1 s of delay |
+| 1 | product | requirement-fit | Missing scope: space reclaim, overload, writes to absent collections, response size, cache metric, audit retention, GPU | spec/03, 04, 05, 10, 11 | advisory | Fixed: REQ-002 AC10, AC11; REQ-008 AC7, AC8; REQ-015 AC1; REQ-020 AC3; GPU under Out of scope in REQ-005 and REQ-021 |
+| 1 | product | requirement-fit | "Development mode" undefined | STD-001 rule 2 | advisory | Fixed: defined once in REQ-018 AC1; REQ-016 AC6 keeps authentication in it |
+| 1 | product | requirement-fit | REQ-008 and REQ-013 state placement ("any node", "any replica") | STD-001 rule 4 | advisory | Fixed: "any instance that serves the client API"; bounded search no longer names replicas |
+| 1 | product | requirement-fit | Facts stated twice (REQ-003 AC4, REQ-016 AC3, REQ-017 AC4) | STD-001 rule 7 | advisory | Fixed: they now point to REQ-013 AC1 and REQ-020 AC1. Dismissed for REQ-001 AC7, which applies AC2 to a case a reader would otherwise ask about |
+| 1 | product | requirement-fit | Principle 3 claims mode is always reported, with no criterion; "fast" | STD-001 rule 3 | advisory | Fixed: REQ-004 AC11; Users table cites REQ-021 |
+| 1 | product | requirement-fit | REQ-001 cites REQ-019 without a link | STD-002 | advisory | Fixed: linked both ways |
+| 1 | intake | requirement-fit | No planned item for the write-ahead log and Raft log relationship, or for index build timing | spec.md section 6.5; spec/04; spec/05 | advisory | Fixed: ADR-016 and ADR-017 planned |
+| 1 | intake | requirement-fit | `CloseableIterator` and `logback.xml` untraced; disabled test linked; "superseded now" | STD-002 | advisory | Fixed: traced to REQ-003 and REQ-015; disabled test noted; "once approved" |
+| 1 | product | requirement-fit | UX: developer-visible criteria in no flow (REQ-007, REQ-008, REQ-013 AC1, REQ-017 AC3, REQ-022 AC3) | lenses.md UX | blocking | Fixed: flow F7 for statements; other criteria added to F3, F6, F8, F9; float32 rounding rule stated |
+| 1 | product | requirement-fit | UX: REQ-021 AC4 recall setting has no field | REQ-021 AC4 | blocking | Fixed: `search_effort` per collection, `effort` per search, `WITH EFFORT n` (proposed) |
+| 1 | product | requirement-fit | UX: only search states its consistency level | REQ-013 AC4 | blocking | Fixed: `Get` returns `consistency`; REQ-013 AC4 says writes have none |
+| 1 | product | requirement-fit | UX: permission per operation undefined; create and drop placement contradicts REQ-007 | REQ-007; REQ-014 AC6; REQ-017 AC1 | blocking | Fixed with the matching requirement finding above |
+| 1 | product | requirement-fit | UX: no way to obtain the first credential; development mode and authentication unclear | REQ-016 AC1 | blocking | Fixed: REQ-016 AC5 and AC6; UX-002 flow O0 and `artemis.security.initial-admin-secret` (proposed) |
+| 1 | product | requirement-fit | UX: missing surfaces and unexplained empty or in-progress states | lenses.md UX | blocking | Fixed: every operation and endpoint has a row; each "not applicable" says why |
+| 1 | product | requirement-fit | UX: implied errors without codes (malformed fields, admin argument errors, start-up and certificate failures) | REQ-008 AC3 | blocking | Fixed: `INVALID_ARGUMENT` with `field`, common errors listed for admin operations, log messages for invalid values and certificate failures |
+| 1 | product | requirement-fit | UX: `METADATA_TOO_LARGE` gives no limits | REQ-002 AC7 | blocking | Fixed: three exact messages with the limits |
+| 1 | product | requirement-fit | UX: messages without an action | authoring.md | blocking | Fixed: every listed message names what to do |
+| 1 | product | requirement-fit | UX advisories: grammar gaps, request field shapes, proposed markings, admin table markings, retry semantics of create and drop, readiness per shard, no re-replication target, metric names, audit values, configuration defaults and scope, criteria with no surface, `INVALID_TOP_K` wording | UX-001; UX-002 | advisory | Fixed, except readiness per shard and removing a dead node, which are Open questions for smari |
+| 2 | all | requirement-fit | Round-1 fixes verified by two fresh reviewers: all resolved except finding 5 (proposed values not all listed under Open questions) and the dismissals for REQ-001 AC1 and REQ-016 AC3, which the reviewer rejects | review.md step 4 | — | Recorded |
+| 2 | intake | requirement-fit | Intake passes; only advisory A11: the journal's planned crash simulator (kill mid-write, truncated and corrupted files) is not in the source list or a planned item | CR-001 Impact assessment | advisory | Fixed: crash simulator added to the source list and to the storage test specification |
+| 2 | product | requirement-fit | R-B1: about 14 values marked "(proposed)" are not listed under their item's Open questions (REQ-007, 009, 010, 014, 015, 016, 017, 021, 022, 024); REQ-015 and REQ-017 have no Open questions section; the CR's claim that every value is listed is false | AGENTS.md "Ask, don't guess"; STD-001 rule 6 | blocking | Fixed: every proposed criterion is cited by number under its item's Open questions, checked by a script over all 27 requirements |
+| 2 | product | requirement-fit | R-B2: REQ-011 AC6 (search fails during an outage by default) and REQ-015 AC4 (ready = joined and shards recovered) settle questions spec/02 and spec/11 leave open, unmarked | spec/02; spec/11; STD-001 rule 6 | blocking | Fixed from smari's decisions |
+| 2 | product | requirement-fit | R-B3: REQ-004 AC8 (non-exact search is approximate) contradicts REQ-005 AC6 (metric with no index is answered exactly); UX-001 repeats the clash | REQ-004; REQ-005 | blocking | Fixed from smari's decision |
+| 2 | product | requirement-fit | R-B4: a one-node cluster (REQ-014 AC1) cannot meet 3 replicas on distinct nodes with majority writes (REQ-011 AC1, AC2); the effective replication factor is undefined | REQ-011; REQ-014 | blocking | Fixed from smari's decision |
+| 2 | product | requirement-fit | UX-B1: whether `cluster` admin includes collection permissions, and how a collection's creator gets write, is undefined | REQ-017 AC1, AC3; REQ-001 AC9 | blocking | Fixed from smari's decision |
+| 2 | product | requirement-fit | UX-B2: permission is checked before existence, so absent collections give `PERMISSION_DENIED` instead of collection-not-found; whether grants survive a drop is undefined | REQ-001 AC6; REQ-002 AC10; REQ-003 AC3 | blocking | Fixed from smari's decision; the chart in UX-001 shows the order of checks |
+| 2 | product | requirement-fit | UX-B3: nothing stops revoking the last cluster-admin credential, which locks the cluster; the `ListCredentials` empty-state claim is false | REQ-016 AC5; REQ-014 AC6 | blocking | Fixed from smari's decision |
+| 2 | product | requirement-fit | UX-B4: "a secret of at least 32 bytes" (UX-002 O0) is not marked proposed | STD-001 rule 6 | blocking | Fixed: marked proposed and listed under Open questions |
+| 2 | product | requirement-fit | 12 advisories on requirements (compound criteria, approximate-mode completeness in REQ-004 AC2, permission terms, audit list and priority, missing failure cases, secret-based credentials assumed before ADR-013, reference hardware, PRD milestone wording, change note placement, precision) and 16 on interface specs (audit retention setting, endpoint security, trace export, state reasons, message actions, grammar terminals and offset unit, optional metric vs spec, retry semantics, partial results on slow shards, runtime damage and plaintext refusal outcomes, quota reset, audit outcomes and paging, node state diagram, O0 wording, environment variable scope, REQ-008 to UX-002 link, secret notice field) | review reports, round 2 | advisory | Fixed, with these answers raised as Open questions instead of settled: response-time differences (REQ-017), TLS on the monitoring port (REQ-018), credentials that carry a secret (REQ-016). Trace export is left to ADR-015 |
+| 3 | all | requirement-fit | Round-2 fixes verified by two fresh reviewers: all resolved, except that the last clause of REQ-017 AC1 reopened UX-B2 (R3-B1) and the node state diagram was incomplete (R3-B10) | review.md step 4 | — | Recorded |
+| 3 | product | requirement-fit | R3-B1: REQ-017 AC1 gives permission-denied for dropping an absent collection and AC5 gives not-found for a hidden one, which reveals the hidden one | REQ-017 AC5; REQ-001 AC6 | blocking | Fixed: AC10 covers only operations that do not act on an existing collection |
+| 3 | product | requirement-fit | R3-B2: a two-node cluster that loses a node for good can never write again, because removal needs a majority | REQ-012 AC9; REQ-011 AC5, AC8 | blocking | Fixed from smari's decision: REQ-012 AC9, AC10, AC12 |
+| 3 | product | requirement-fit | R3-B3: the majority is counted from the target number of replicas, so adding a node stops writes until its copy finishes | REQ-011 AC2, AC8, AC9 | blocking | Fixed: the majority is of current replicas, and a new one counts once it holds all the data |
+| 3 | product | requirement-fit | R3-B4: 3 replicas on 3 nodes in 2 failure domains cannot satisfy both rules | REQ-011 AC1, AC8 | blocking | Fixed from smari's decision: REQ-011 AC10 |
+| 3 | product | requirement-fit | R3-B5: "every acknowledged write" after a restart contradicts the interval policy; "durable" is undefined | REQ-009 AC2, AC7; REQ-011 AC2 | blocking | Fixed: REQ-009 AC9 defines durable per policy; AC2, REQ-002 AC8 and REQ-011 AC2 use it |
+| 3 | product | requirement-fit | R3-B6: `cluster` is a legal collection name, so a grant on it is the same as cluster admin | REQ-001 AC3; REQ-017 AC1, AC6 | blocking | Fixed: `cluster_admin` is its own field everywhere |
+| 3 | product | requirement-fit | R3-B7: `CreateCredential` can grant on a collection that does not exist | REQ-017 AC7 | blocking | Fixed: refused with `COLLECTION_NOT_FOUND`, and no credential is created |
+| 3 | product | requirement-fit | R3-B8: common errors leave out the limit codes and `UNAVAILABLE` | REQ-019 AC1, AC3; REQ-008 AC3 | blocking | Fixed: added; operations that need cluster admin are exempt from limits (REQ-019 AC5, proposed) |
+| 3 | product | requirement-fit | R3-B9: nothing says what a node without certificates does | REQ-018 AC1, AC3; REQ-014 AC1 | blocking | Fixed: REQ-018 AC5 (proposed) and a start-up message |
+| 3 | product | requirement-fit | R3-B10: a node that dies while joining or leaving is never `down`, so it cannot be removed; a node with an offline shard stays `joining` | REQ-012 AC2, AC9; REQ-015 AC4 | blocking | Fixed: diagram, `NODE_NOT_UP` and `NODE_NOT_DOWN` |
+| 3 | product | requirement-fit | 13 advisories on requirements and 13 on interface specifications | review reports, round 3 | advisory | Fixed, except: response time that could reveal a hidden collection, and TLS on the monitoring port, stay Open questions |
+| 4 | all | requirement-fit | Round-3 fixes verified by two fresh reviewers: all ten resolved for the case raised; gaps left by R3-B2 and R3-B4 are the findings below | review.md step 4 | — | Recorded |
+| 4 | product | requirement-fit | R4-B1: removal counts only replicas that are down or damaged, so it can call a removal safe and lose an acknowledged write: after interval-sync loss, after a rebuild from a replica that was behind, or when several nodes are removed in turn | REQ-012 AC9; REQ-011 AC2; owner decision on dead nodes | blocking | Fixed: REQ-012 AC9, AC10, AC14 and AC15 state the outcome, not a count; how to determine it is a design point |
+| 4 | product | requirement-fit | R4-B2: with the admin secret lost and no majority for the cluster's records, recovery and removal wait for each other | REQ-016 AC7; REQ-012 AC12 | blocking | Fixed from smari's decision: REQ-016 AC9, REQ-012 AC12 |
+| 4 | product | requirement-fit | R4-B3: even spread over failure domains contradicts even data and the capacity target when domains have different sizes | REQ-011 AC10; REQ-012 AC1; REQ-010 AC2 | blocking | Fixed from smari's decision |
+| 4 | product | requirement-fit | R4-B4: every collection is split over several nodes, yet small neighbouring shards merge | REQ-010 AC1, AC4 | blocking | Fixed: AC1 applies above the split threshold |
+| 4 | product | requirement-fit | R4-B5: `SetStorageQuota` on a collection without access is not-found in UX-001 and permission-denied in UX-002 | REQ-017 AC5, AC10 | blocking | Fixed: UX-002 follows the collection check |
+| 4 | product | requirement-fit | R4-B6: the invalid-value message writes a too-short admin secret to the log | REQ-016 AC3 | blocking | Fixed: separate message without the value |
+| 4 | product | requirement-fit | 10 advisories on requirements and 13 on interface specifications | review reports, round 4 | advisory | Fixed or added to the design points. Dismissed: splitting REQ-012 AC12, REQ-014 AC8 and REQ-016 AC7 into one outcome each, because the parts are only meaningful together and the test specification can number them |
+| 5 | all | requirement-fit | Round-4 fixes verified by one fresh reviewer, on the changes since round 4 only: all six resolved. No blocking findings; the product stage passes | review.md step 6 | — | Recorded |
+| 5 | product | requirement-fit | R5-A1: UX-002 gives `cluster records have no majority` as a reason for not ready, while the design points leave that open for a running node | REQ-015 AC4 | advisory | Fixed: the reason applies to a node that has not joined since it started; the running node stays a design point |
+| 5 | product | requirement-fit | R5-A2: UX-001 sends every request to `UNAVAILABLE` when a node cannot confirm credentials, without the status and removal exception | REQ-012 AC12 | advisory | Fixed: exception stated under the diagram |
+| 5 | product | requirement-fit | R5-A3: when a recovery secret counts as used is not defined | REQ-016 AC7, AC9 | advisory | Fixed: from the creation of the credential |
+| 5 | product | requirement-fit | R5-A4: UX-002 caps the shards named in status at 1000; REQ-014 AC9 has no cap | REQ-014 AC9 | advisory | Fixed: cap in AC9 (proposed) and `problem_shards_truncated` |
+| 5 | product | requirement-fit | R5-A5: `unavailable_shards` leaves out damaged replicas | REQ-014 AC8 | advisory | Fixed |
+| 5 | product | requirement-fit | R5-A6: 10 s is settled in REQ-016 AC2 but proposed in REQ-017 AC2 | REQ-017 AC2 | advisory | Mark kept, because smari's decision covers confirming credentials, not permission changes; the Open question now says so |
+| 5 | product | requirement-fit | R5-A7: no design point for the return of a node whose copies were given up by a forced removal | REQ-012 AC14 | advisory | Fixed: design point added |
+
+## Approvals
+
+| Stage | Items | Approved by | Date | How |
+|---|---|---|---|---|
+| product | PRD-001, REQ-001 to REQ-027, UX-001, UX-002 | smari | 2026-12-16 | in conversation; as written at commit `dfc6c93`, with the decisions of that date |
+
+## Hand-off
+
+None open. History:
+
+- **2026-12-15, to smari.** Round 2 of the product stage raised 8 blocking findings, six of them product decisions (AGENTS.md "Limits"). smari decided them the same day (see Decisions). The answers and the round-2 advisories were applied, and round 3 reviewed them.
+- **2026-12-15, to smari again.** Round 3 raised 10 blocking findings, most of them in text added after round 2. smari decided the open points and allowed one more full round, round 4.
+- **2026-12-15, to smari a third time.** Round 4 raised 6 blocking findings. smari decided the open points and asked for one reviewer on the changes only, round 5. Findings about how a mechanism works go to the design points. Round 5 passed on 2026-12-16 with no blocking findings.
+- The criteria of REQ-004 were renumbered in round 1, while the item was a draft: the old AC7 became AC7 and AC8, the old AC8 and AC9 became AC9 and AC10, and the old AC10 moved to REQ-013 AC2.
+
+## Outcome

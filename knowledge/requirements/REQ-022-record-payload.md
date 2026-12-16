@@ -1,0 +1,44 @@
+---
+id: REQ-022
+type: requirement
+title: Record payload
+status: approved
+owner: smari
+created: 2026-12-15
+priority: should
+milestone: v1
+links:
+  decisions: []
+  requirements: [REQ-002]
+  designs: [PRD-001]
+  ux: [UX-001]
+  test_specs: []
+  guides: []
+  standards: []
+  plans: []
+  pipelines: []
+  changes: [CR-002]
+  code: []
+  tests: []
+acceptance:
+  - AC1: A put may carry opaque payload bytes of up to 1 MiB (proposed); a read by key returns them unchanged
+  - AC2: Search results include the payload only when the request asks for it (proposed)
+  - AC3: Payload bytes are never searched or filtered on
+---
+
+## Why
+
+spec.md section 3 defines a record as key, vector, metadata and optional payload, so an application can keep the source document next to its vector.
+
+## What
+
+A record may hold opaque payload bytes alongside its metadata.
+
+## Out of scope
+
+- Searching or filtering on payload content.
+
+## Open questions
+
+- (smari) Confirm payload is v1; the storage data model (`VectorRecord`) defers it today.
+- (smari) Confirm the 1 MiB limit (AC1, proposed) and payload in search results only on request (AC2, proposed).
