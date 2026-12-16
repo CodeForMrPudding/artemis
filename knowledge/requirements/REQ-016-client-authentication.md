@@ -2,7 +2,7 @@
 id: REQ-016
 type: requirement
 title: Client authentication
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-15
 priority: must

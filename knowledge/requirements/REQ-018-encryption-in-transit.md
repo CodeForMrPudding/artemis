@@ -2,7 +2,7 @@
 id: REQ-018
 type: requirement
 title: Encryption in transit
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-15
 priority: must

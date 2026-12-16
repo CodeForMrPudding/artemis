@@ -2,7 +2,7 @@
 id: UX-001
 type: ux
 title: Query language and client API — interface specification
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-15
 links:

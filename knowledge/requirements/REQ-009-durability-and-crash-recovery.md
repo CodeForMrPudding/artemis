@@ -2,7 +2,7 @@
 id: REQ-009
 type: requirement
 title: Durability and crash recovery
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-15
 priority: must

@@ -2,7 +2,7 @@
 id: REQ-007
 type: requirement
 title: Query language
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-15
 priority: must

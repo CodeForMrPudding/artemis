@@ -2,7 +2,7 @@
 id: REQ-004
 type: requirement
 title: Similarity search
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-15
 priority: must

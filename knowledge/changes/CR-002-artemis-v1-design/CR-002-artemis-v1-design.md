@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: product
 entry_step:
-stage: product
+stage: pre-development
 handoff:
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027]
@@ -129,6 +129,22 @@ Made by smari on 2026-12-15, in conversation, on the questions rounds 2 to 4 rai
 | What does a node do that cannot confirm credentials? | It stops serving after 10 s, also when the whole cluster's records have no majority | REQ-016 AC2, AC8 |
 | Review after the two-round limit | One more full round (round 4), then one reviewer on the changes only (round 5) | Reviews |
 
+Made by smari on 2026-12-16, in conversation, with the approval of the product stage.
+
+| Question | Decision | Recorded in |
+|---|---|---|
+| Metadata types and filters in v1 | Text values, filtered by equality joined with AND; number and range filters can come later | REQ-002; REQ-006 AC3 |
+| Default search consistency | Strong; a request can ask for bounded, up to 1 s stale | REQ-013 AC2, AC3 |
+| Interval sync in v1 | Yes, with sync on every write as the default | REQ-009 AC5, AC7 |
+| Recall, latency and write targets | Accepted as starting targets; nothing is measured yet | REQ-021 AC1 to AC3 |
+| Can the configured number of replicas change after the cluster forms? | No, not in v1 | UX-002 `artemis.cluster.replication-factor` |
+| A node without a majority of the cluster's records | Accepts a cluster admin from its latest records, for status and node removal only | REQ-012 AC12 |
+| Storage quota per collection | Kept | REQ-019 AC2 |
+| Every other value marked "(proposed)" in the approved items | Accepted as written. The mark in their text now records where a value came from, not that it is open | PRD-001, REQ-001 to REQ-027, UX-001, UX-002 |
+| Not in v1 | Result paging, rebalancing by query load, changing a collection's metric after creation, TLS on the metrics port, auditing successful reads, an operator command-line tool | Open questions of REQ-004, REQ-012, REQ-001, REQ-018, REQ-020, UX-002 |
+| Left to pre-development | Client wire protocol (ADR-010), credential type (ADR-013), index settings (ADR-009), building storage and Raft here (ADR-002, ADR-006) | Planned items above |
+| Open questions of REQ-023 to REQ-027 | Wait for the CR that schedules each feature | REQ-023 to REQ-027 |
+
 ## Dependencies
 
 None open. CR-001 (adopt the knowledge loop) merged into `master` on 2026-12-15, and this branch is rebased on it.
@@ -212,6 +228,7 @@ Written at pre-development.
 
 | Stage | Items | Approved by | Date | How |
 |---|---|---|---|---|
+| product | PRD-001, REQ-001 to REQ-027, UX-001, UX-002 | smari | 2026-12-16 | in conversation; as written at commit `dfc6c93`, with the decisions of that date |
 
 ## Hand-off
 

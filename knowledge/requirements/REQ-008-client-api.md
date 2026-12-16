@@ -2,7 +2,7 @@
 id: REQ-008
 type: requirement
 title: Client API
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-15
 priority: must

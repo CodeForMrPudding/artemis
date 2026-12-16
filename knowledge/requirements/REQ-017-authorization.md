@@ -2,7 +2,7 @@
 id: REQ-017
 type: requirement
 title: Authorization
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-15
 priority: must

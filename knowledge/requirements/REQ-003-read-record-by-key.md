@@ -2,7 +2,7 @@
 id: REQ-003
 type: requirement
 title: Read a record by key
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-15
 priority: must

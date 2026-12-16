@@ -2,7 +2,7 @@
 id: REQ-002
 type: requirement
 title: Write records by key
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-15
 priority: must

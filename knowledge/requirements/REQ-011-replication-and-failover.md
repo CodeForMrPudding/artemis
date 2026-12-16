@@ -2,7 +2,7 @@
 id: REQ-011
 type: requirement
 title: Replication and failover
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-15
 priority: must
