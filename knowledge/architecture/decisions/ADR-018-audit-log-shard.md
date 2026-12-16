@@ -8,7 +8,7 @@ created: 2026-12-16
 decided:
 links:
   requirements: [REQ-016, REQ-017, REQ-020]
-  decisions: [ADR-005, ADR-007]
+  decisions: [ADR-005, ADR-007, ADR-008]
   designs: [ARCH-001]
   standards: []
   plans: []
@@ -17,16 +17,18 @@ links:
 
 ## Context
 
-Administration changes, failed logins and permission denials must all be recorded and kept 90 days (REQ-020 AC1, AC3). No planned decision said where. Anyone who can reach the client port can cause failed logins, so these events must not fill the cluster records, which every node holds in memory.
+Administration changes, failed logins and permission denials must all be recorded and kept 90 days (REQ-020 AC1, AC3). No planned decision said where. Anyone who can reach the client port can cause failed logins without limit. These events must not fill the cluster records or the disks.
 
 ## Decision
 
-Audit events live in an internal shard of their own, replicated by Raft like any other, that no client operation can write to or drop.
+Audit events live in an internal shard of their own, replicated by Raft like any other. No client operation can write to it or drop it.
 
 - **Administration changes:** the event is part of the same log entry as the change in the cluster records (ADR-007). A change is therefore never made without its event. A background task then copies it to the audit shard.
-- **Denials and failed logins:** the node writes the event to a local file and syncs it, then sends it to the audit shard, normally within 1 s (proposed).
+- **Denials and failed logins:** the node appends the event to a local file before it answers. Events that arrive together share one sync. The event is then sent to the audit shard, normally within 1 s (proposed).
+- **Floods (REQ-020 AC4):** a node records the first 100 such events of each minute one by one (proposed). Further ones are combined by client address and operation into at most 100 events with a count (proposed), and one more event counts the rest. smari chose combining on 2026-12-16.
+- **Local file:** at most 256 MiB (proposed). When it is full because the audit shard is unavailable, the node counts further denials and failed logins in one event per operation.
 - **Event ids** are unique, so copying one twice stores it once.
-- **Events are ordered by time** and removed only by age.
+- **Order:** events are stored by time and removed only by age. `storage` gets a second record type for them (DES-005).
 - **Reading** needs a majority of the audit shard; without one, `ReadAuditLog` answers `UNAVAILABLE`.
 
 ## Options considered
@@ -37,10 +39,10 @@ Audit events live in an internal shard of their own, replicated by Raft like any
 
 ## Consequences
 
-- Denials in the local file of a node that never returns are lost. Administration changes are not.
-- A flood of failed logins costs disk writes. DES-012 limits attempts per client address before the credential is checked.
+- Events in the local file of a node that never returns are lost, and so are the counts of a failing node's current minute (REQ-020 AC5). smari accepted the loss of a node's last events on 2026-12-16. Administration changes are never lost.
+- A flood adds at most 201 events per minute and node. Over 90 days that is about 26 million events, or 5 GB at an estimated 200 bytes each.
 - The audit shard is ordered by time, not by hash (ADR-008), and it never splits.
 
 ## Open questions
 
-- (smari) Confirm the 1 s target for copying events (proposed), and that losing the last denials of a node that never returns is acceptable for REQ-020 AC1.
+- (smari) Confirm the 1 s target, the two limits of 100 events, and the 256 MiB file (all proposed).

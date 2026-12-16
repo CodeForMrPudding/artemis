@@ -13,7 +13,7 @@ stage: pre-development
 handoff:
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027]
-  decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018]
+  decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019]
   designs: [ARCH-001, PRD-001]
   ux: [UX-001, UX-002]
   test_specs: []
@@ -85,6 +85,8 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 | ADR-016 | Write-ahead log and Raft log | Open (spec.md section 6.5, spec/05): one log serving both, or Raft log applied into a separate storage log; and how long each is kept. Protected area |
 | ADR-017 | Index build timing | Open (spec/04): synchronous on write, or background with exact search over records not yet indexed. Drives the cost of strong search (REQ-013 AC2) |
 | ADR-018 | Where audit events are stored | Added on 2026-12-16; no other planned item covered it. Recommendation: an internal replicated shard |
+| ADR-019 | How limits hold across nodes and shards | Added on 2026-12-16 from review round 1. Recommendation: allowances handed out by the cluster records' leader |
+| REQ-015, REQ-018, REQ-020, UX-002 | Changed: readiness, node identity, audit floods, and the settings ADR-010, ADR-011 and ADR-015 need | Return to `draft`; approved again with this stage |
 | PRD-001 | Changed: storage and Raft are built here, no longer open | Returns to `draft`; approved again with this stage |
 | DES-001 to DES-012 | One design per module of `spec.md` section 6, each with interfaces, data model, failure handling, performance budgets | — |
 | DES-013 | Record binary format and codec (`RecordCodec`), from the journal's codec requirements | — |
@@ -94,7 +96,7 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 | PLAN-001 | Delivery order inside v1 (PRD-001 open question) | — |
 | Implementation plan | In this CR, ordered by PLAN-001 | — |
 
-**Links added to approved items.** REQ-001 to REQ-022, UX-001 and UX-002 got back-links to ARCH-001 and the decisions on 2026-12-16; their content is unchanged and they stay `approved` (STD-002).
+**Links added to approved items.** REQ-001 to REQ-027, UX-001 and STD-003 got back-links to ARCH-001 and the decisions on 2026-12-16. Except for the items listed as changed above, their content is the same and they stay `approved` (STD-002).
 
 **Points the designs must settle**, found in product review and too detailed for requirements:
 
@@ -102,7 +104,6 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 - Two nodes given up by a forced removal may return together and look like a majority of the old cluster; they must still serve nothing (REQ-012 AC11; ADR-005, ADR-007).
 - A down node that was not removed itself, but whose copies of some shards were given up by a forced removal, may return; it must not serve those copies (REQ-012 AC14; ADR-005, ADR-007).
 - Every member keeps a copy of the cluster's own records, so they never start empty while a member is left; and what happens when they are damaged with no healthy copy (REQ-012 AC12, AC14; ADR-007).
-- Whether a node that cannot confirm credentials still reports ready, since load balancers send traffic to ready nodes (REQ-015 AC4, REQ-016 AC8; ADR-015).
 - How a shard, or the cluster's own records, changes its replicas when the old set has no majority (REQ-012 AC9, AC10; ADR-005, ADR-006, ADR-007).
 - How nodes started together with each other's addresses form one cluster and not several (REQ-014 AC2; ADR-007, ADR-012).
 - How every node learns of a dropped and recreated collection before it can apply an old permission (REQ-017 AC7; ADR-007).
@@ -157,6 +158,15 @@ Made by smari on 2026-12-16, in conversation, at the start of pre-development.
 | Storage engine and Raft: built here or libraries? | Both built here | ADR-002, ADR-006; PRD-001 |
 | Client protocol in v1 | gRPC only | ADR-010 |
 | Client credentials in v1 | API keys | ADR-013 |
+
+Made by smari on 2026-12-16, in conversation, on the questions round 1 of the architecture step raised.
+
+| Question | Decision | Recorded in |
+|---|---|---|
+| How is a flood of failed logins recorded? | The first ones each minute one by one, then combined with a count | ADR-018; REQ-020 AC4 |
+| Is a running node ready while it cannot confirm the cluster's records? | No | ADR-015; REQ-015 AC4; UX-002 |
+| Does each node's certificate name that node? | Yes | ADR-011; REQ-018 AC6; UX-002 `artemis.cluster.node-id` |
+| May a node that never returns take its last failed logins and denials with it? | Yes; administration changes are never lost | ADR-018; REQ-020 AC5 |
 
 ## Dependencies
 
@@ -236,6 +246,16 @@ Written at pre-development.
 | 5 | product | requirement-fit | R5-A5: `unavailable_shards` leaves out damaged replicas | REQ-014 AC8 | advisory | Fixed |
 | 5 | product | requirement-fit | R5-A6: 10 s is settled in REQ-016 AC2 but proposed in REQ-017 AC2 | REQ-017 AC2 | advisory | Mark kept, because smari's decision covers confirming credentials, not permission changes; the Open question now says so |
 | 5 | product | requirement-fit | R5-A7: no design point for the return of a node whose copies were given up by a forced removal | REQ-012 AC14 | advisory | Fixed: design point added |
+| 1 | pre-development, architecture | reliability | B-B1: A replica rebuilt from one that was behind could still vote and help elect a leader without an acknowledged write | REQ-011 AC2; ADR-016 | blocking | Fixed: ADR-016 covers every replica that lost, discarded or replaced its log, under any sync policy; a rebuild copies only from the leader |
+| 1 | pre-development, architecture | reliability | B-B2: Recovery could apply log entries that were never committed, so replicas would differ | ADR-005; REQ-009 AC2 | blocking | Fixed: ADR-016 applies only up to the recorded commit position; ADR-003 says the same of segments |
+| 1 | pre-development, architecture | security | B-B3: A removed node keeps a valid certificate and could read data from other nodes | REQ-012 AC11; REQ-018 AC3 | blocking | Fixed: ADR-011 checks membership on every call and gives members a number that is never reused; REQ-018 AC6; ARCH-001 |
+| 1 | pre-development, architecture | security | B-B4: Failed logins could fill the disk | REQ-020 AC1 | blocking | Fixed from smari's decision: ADR-018, REQ-020 AC4, AC5; `count` in UX-002 |
+| 1 | pre-development, architecture | requirement-fit | A-B1: With the gRPC deadline alone, the client never gets `TIMEOUT` with its fields; oversized requests get a bare status | REQ-008 AC4, AC5; UX-001 | blocking | Fixed: ADR-010 uses `deadline_ms` with a later gRPC deadline, and the server checks the length itself |
+| 1 | pre-development, architecture | architecture-standards | A-B2: ADR-001 limits configuration to `node` and `api`, against STD-003 rule 7 and the existing code | STD-003 rule 7 | blocking | Fixed: ADR-001 allows configuration records in every module |
+| 1 | pre-development, architecture | architecture-standards | A-B3: SipHash is not in the JDK, so ADR-008 would break the rule against own cryptography | ADR-002 | blocking | Fixed: ADR-008 uses HMAC-SHA-256 from the JDK |
+| 1 | pre-development, architecture | requirement-fit | A-B4: Nothing decides how limits hold across nodes and shards | REQ-019 | blocking | Fixed: new ADR-019 and rows in ARCH-001 |
+| 1 | pre-development, architecture | security, reliability | B-A1 to B-A8: lease confirmation, returning replicas, proof of a complete log, stale heartbeat notes, secret hashing, mapped reads and memory, comparing seeds, port settings | review report, round 1 | advisory | Fixed in ADR-003, 004, 005, 007, 012, 013, 015, 016, UX-002. Partly dismissed: a slow hash for operator secrets, because every request checks its key; connection and stream limits go to DES-001 |
+| 1 | pre-development, architecture | requirement-fit, architecture-standards | A-A1 to A-A13: routing module, compaction hook, node id, client TLS, filter switch-over, measurement gate, merge steps, deployment and later features, missing links, long sentences, native-image checks, audit record type, memory bound | review report, round 1 | advisory | Fixed in ARCH-001 and the ADRs named |
 
 ## Approvals
 

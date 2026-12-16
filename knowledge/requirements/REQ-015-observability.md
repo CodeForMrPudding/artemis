@@ -2,13 +2,13 @@
 id: REQ-015
 type: requirement
 title: Observability
-status: approved
+status: draft
 owner: smari
 created: 2026-12-15
 priority: must
 milestone: v1
 links:
-  decisions: [ADR-011, ADR-015]
+  decisions: [ADR-010, ADR-011, ADR-015, ADR-017]
   requirements: [REQ-008, REQ-009, REQ-014, REQ-018, REQ-020]
   designs: [ARCH-001, PRD-001]
   ux: [UX-002]
@@ -24,7 +24,7 @@ acceptance:
   - AC1: Each node exposes metrics in Prometheus text format (proposed) covering request count and latency by operation, errors by code, shard count and size, Raft leaders and replication lag, rebalancing moves in progress, index build queue depth and cache hit rates
   - AC2: Logs are structured, one JSON event per line (proposed), with time, level, node, module and the request id when there is one
   - AC3: A sampled request's trace covers the receiving node, query planning and each shard contacted, across nodes; the sampling rate is configurable
-  - AC4: A liveness endpoint reports whether the process runs; a readiness endpoint reports ready once the node has joined and each of its shards is either recovered or reported offline (REQ-009 AC4), and not ready before that
+  - AC4: A liveness endpoint reports whether the process runs; a readiness endpoint reports ready once the node has joined and each of its shards is either recovered or reported offline (REQ-009 AC4), and not ready before that; it also reports not ready while the node refuses client requests because it cannot confirm the cluster's records (REQ-016 AC8)
   - AC5: The health and metrics endpoints listen on their own port, need no credential, and expose no collection names, keys, vectors, metadata or payloads
 ---
 

@@ -2,10 +2,11 @@
 id: UX-002
 type: ux
 title: Cluster operation — interface specification
-status: approved
+status: draft
 owner: smari
 created: 2026-12-15
 links:
+  decisions: [ADR-010, ADR-011, ADR-012, ADR-013]
   requirements: [REQ-002, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021]
   designs: [ARCH-001, PRD-001]
   test_specs: []
@@ -98,6 +99,10 @@ Settings come from the node's `application.yml` and environment variables, where
 | `artemis.storage.data-dir` | `data` in `StorageConfiguration`; the node's `application.yml` sets `./data` | Directory for this node's data |
 | `artemis.storage.sync-policy` | `per-write` | `per-write` or `interval` (REQ-009 AC5) |
 | `artemis.storage.sync-interval-ms` | `10` | Interval between syncs under `interval`, 1 to 1000 (REQ-009 AC5, AC7) |
+| `artemis.client.address` | `0.0.0.0:7700` | Address and port for clients (ADR-010) |
+| `artemis.cluster.node-id` | none; `node-1` for a one-node cluster in development mode | Name of this node, unique in the cluster: 1 to 64 ASCII letters, digits, '_' or '-', starting with a letter (REQ-018 AC6) |
+| `artemis.cluster.address` | `0.0.0.0:7701` | Address and port for other nodes (ADR-011) |
+| `artemis.cluster.advertised-address` | the host name with the port of `artemis.cluster.address` | Address that other nodes use to reach this node |
 | `artemis.cluster.seeds` | empty | Addresses of existing nodes; a node with no seeds and no earlier membership forms its own one-node cluster |
 | `artemis.cluster.failure-domain` | empty | Label such as a zone; replicas are spread as evenly as possible over the labels (REQ-011 AC10) |
 | `artemis.cluster.replication-factor` | `3` | Configured replicas per shard, an odd number from 1 to 7. Read once, when the cluster forms, and fixed from then on (proposed); afterwards a node with a different value logs a warning and uses the cluster's. With fewer members than this, shards have one replica per member (REQ-011 AC8) |
@@ -109,9 +114,10 @@ Settings come from the node's `application.yml` and environment variables, where
 | `artemis.audit.retention-days` | `90` | How long audit events are kept, 1 or more (REQ-020 AC3) |
 | `artemis.monitoring.port` | `9090` | Port for the health and metrics endpoints (REQ-015 AC5) |
 | `artemis.tls.allow-plaintext-clients` | `false` | Development mode: plaintext client connections allowed (REQ-018 AC1). Node-to-node traffic is always encrypted (REQ-018 AC3) |
-| `artemis.observability.trace-sample-rate` | `0.01` | Fraction of requests traced, 0 to 1 (REQ-015 AC3). Where traces are sent is set with the observability decision (ADR-015) |
+| `artemis.observability.trace-sample-rate` | `0.01` | Fraction of requests traced, 0 to 1 (REQ-015 AC3). |
+| `artemis.observability.trace-endpoint` | empty | Address that receives traces by OTLP; empty sends none (ADR-015) |
 
-The settings for the client and node-to-node addresses and ports are set with the wire protocol decisions (ADR-010, ADR-011).
+`artemis.cluster.node-id` must match the node id in the node's certificate (REQ-018 AC6) and cannot change once the node has data.
 
 ### Administration operations
 
@@ -131,7 +137,7 @@ All need cluster admin, except that `admin` on a collection also allows `GrantPe
 | `SetRequestQuota` | `credential_id`, `requests_per_day` (0 removes it) | — |
 | `SetStorageQuota` | `collection`, exactly one of `max_records` or `max_bytes` (0 removes it) | — |
 | `ListStorageQuotas` | — | `quotas[]`: `collection`, `max_records` or `max_bytes`, `used` |
-| `ReadAuditLog` | `since`, `until`, `identity` (optional), `operation` (optional), `limit` (optional, 1 to 1000, default 100), `cursor` (optional) | `events[]`: `time`, `identity`, `client_address`, `operation`, `target`, `outcome`; `next_cursor` when there are more |
+| `ReadAuditLog` | `since`, `until`, `identity` (optional), `operation` (optional), `limit` (optional, 1 to 1000, default 100), `cursor` (optional) | `events[]`: `time`, `identity`, `client_address`, `operation`, `target`, `outcome`, `count` (1, or the number of events combined into one, REQ-020 AC4); `next_cursor` when there are more |
 
 Audit `operation` values: `collection.create`, `collection.drop`, `node.join`, `node.decommission`, `node.decommission_cancel`, `node.remove`, `node.remove_forced`, `credential.create`, `credential.recover`, `credential.revoke`, `permission.grant`, `permission.revoke`, `limit.set`, `quota.set`, `auth.failed`, `permission.denied`. For events with no caller (`node.join`, and creating the first or a recovered credential) `identity` is the node id; for a removal made with the recovery secret it is `recovery:{node id}`. For `auth.failed`, `identity` is the credential id the request presented, or `unknown` when none could be read. `outcome` is `success`, `refused` (permission, validation or a rule such as the last cluster admin) or `failed`. A request answered `COLLECTION_NOT_FOUND` because the caller has no access is recorded as `permission.denied`, so operators can tell it from a wrong name (REQ-017 AC4). Reading status, lists or the audit log changes nothing and is not audited (REQ-020 AC1).
 
@@ -140,7 +146,7 @@ Audit `operation` values: `collection.create`, `collection.drop`, `node.join`, `
 | Endpoint | Returns |
 |---|---|
 | `/health/live` | 200 while the process runs (REQ-015 AC4) |
-| `/health/ready` | 200 once the node has joined and each of its shards is recovered or reported offline; 503 with the reason before that (REQ-015 AC4) |
+| `/health/ready` | 200 once the node has joined and each of its shards is recovered or reported offline; 503 with the reason before that, and while the node cannot confirm the cluster's records (REQ-015 AC4) |
 | `/metrics` | Metrics in Prometheus text format, with the families REQ-015 AC1 lists; metric names and log field names are set in the observability design (planned in CR-002) |
 
 The endpoints listen on `artemis.monitoring.port`, need no credential and use no TLS. They show shard ids but never collection names, keys or data (REQ-015 AC5).
@@ -164,7 +170,7 @@ Administration operations are synchronous: the response arrives once the change 
 | `ListStorageQuotas` | `quotas: []` when none is set | Waits for the read only | Common errors | Every quota in force with its use |
 | `ReadAuditLog` | `events: []` for a window with no events | Waits for the read only | `INVALID_ARGUMENT` (`since` after `until`, or a bad `limit` or `cursor`) | Events in time order, one page at a time |
 | `/health/live` | Not applicable: always has an answer | Not applicable: answers at once | No response means the process is not running | 200 |
-| `/health/ready` | 200 on a node that holds no shards | 503 `recovering shards: {n} of {total} done` | 503 `not joined: {reason}`, the reason being `seeds unreachable`, `certificate refused`, `no longer a member` or `cluster records have no majority`. These are reasons for a node that has not joined since it started; whether a node that was ready turns not ready when it loses that majority is an open design point (CR-002, ADR-015) | 200; the body lists, by shard id, shards that are offline because they are damaged with no healthy replica |
+| `/health/ready` | 200 on a node that holds no shards | 503 `recovering shards: {n} of {total} done` | 503 `not joined: {reason}`, the reason being `seeds unreachable`, `certificate refused`, `no longer a member` or `cluster records have no majority`; 503 `not serving: cluster records cannot be confirmed` on a node that had joined. `GetClusterStatus` and `RemoveNode` still work there (O14) | 200; the body lists, by shard id, shards that are offline because they are damaged with no healthy replica |
 | `/metrics` | Families with no samples yet appear with no values | Not applicable: answers at once | No response means the process is not running | Metrics text |
 | Node start-up | A new data directory starts with no shards | Log line per shard recovered | Start-up stops with the setting or file named (messages below) | `Node {id} ready` log line |
 | Node down (O6) | A node that held no replicas leaves nothing to rebuild | `under_replicated_shards` falls as replicas are rebuilt | No node can take the replicas: shards stay under-replicated and the log says so | `under_replicated_shards: 0` |
@@ -191,6 +197,8 @@ Every administration operation can also return the common errors of UX-001. A ca
 | Damage found, repairing | `Shard {shard} is damaged at {file} offset {offset}; recovering it from node {node}.` |
 | Damage found, no replica | `Shard {shard} is damaged at {file} offset {offset} and no healthy replica exists; the shard stays offline. Bring back a node that held a replica of it, or drop the collection and load it again.` |
 | Peer refused | `Refused connection from {address}: its certificate is not signed by the cluster authority. Check the peer's certificate against artemis.tls.ca.` |
+| Node id missing | `artemis.cluster.node-id is not set. Set it to the node id in this node's certificate, then restart.` |
+| Node id does not match | `artemis.cluster.node-id is '{id}', but {source} names node '{other_id}'. Make them match, then restart.` where the source is the certificate or the data directory |
 | Certificate setting missing | `{setting} is not set. A node needs its certificate, private key and certificate authority. Set it and restart. Only a one-node development cluster can run without: set artemis.tls.allow-plaintext-clients to true and remove artemis.cluster.seeds.` |
 | Join failed | `Could not join the cluster through {address}: {reason}. Retrying. Check the address and that this node's certificate is signed by the cluster authority.` |
 | Certificate unreadable at start | `Cannot read {setting} at {file}: {reason}. Fix the path or file permissions, then restart.` |
@@ -232,6 +240,7 @@ Every administration operation can also return the common errors of UX-001. A ca
 
 ## Open questions
 
+- (smari) Confirm ports 7700 and 7701 (proposed).
 - (smari) Is a command-line tool for operators wanted in v1, wrapping these operations? This specification assumes the API alone.
 - (smari) Confirm the setting names, defaults and allowed ranges, endpoint paths and port 9090, operation names, audit operation and outcome values, and the 32-byte minimum for the initial and recovery secrets (all proposed).
 - (smari) Credentials and permissions are managed through this API (proposed), not configuration files, except the first credential (O0) and recovery (O15).

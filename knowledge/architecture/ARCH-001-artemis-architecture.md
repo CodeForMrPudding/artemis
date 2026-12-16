@@ -6,11 +6,11 @@ status: draft
 owner: smari
 created: 2026-12-16
 links:
-  requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022]
-  decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018]
+  requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027]
+  decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019]
   designs: [PRD-001]
   ux: [UX-001, UX-002]
-  standards: []
+  standards: [STD-003]
   plans: []
   test_specs: []
   changes: [CR-002]
@@ -33,10 +33,12 @@ flowchart TB
     C[Client] -- "gRPC, TLS (ADR-010)" --> API
     M[Monitoring] -- "HTTP, own port" --> OBS
     subgraph N1[Node]
-        API["api: requests, limits, errors"] --> Q["query: parse, plan, merge"]
+        API["api: requests, limits, errors"] --> Q["query: parse, plan, route, merge"]
         API --> CL["cluster: shard map, placement, rebalancing"]
+        API --> MD["metadata: cluster records"]
         Q --> CL
-        CL --> MD["metadata: cluster records"]
+        CL --> MD
+        CL --> R
         Q --> R
         MD --> R["replication: Raft groups, shard replicas"]
         R --> IX["index: graphs, exact scan"]
@@ -62,11 +64,11 @@ Each module is a Gradle project and a package `io.artemis.<module>` (STD-003). `
 | `security` | Credential and permission rules, certificates, interfaces for looking up credentials | — | DES-012 |
 | `observability` | Metrics, traces, log format, health and metrics endpoints | — | DES-011 |
 | `transport` | Connections, deadlines and retries between nodes | `security` | DES-010 |
-| `index` | Graphs, filter lists, search inside one shard | `storage`, `math` | DES-004 |
+| `index` | Graphs, filter lists, search inside one shard; implements the compaction hook of `storage` (ADR-003) | `storage`, `math` | DES-004 |
 | `replication` | Raft, the replica of a shard, snapshots between nodes | `storage`, `index`, `transport` | DES-007 |
-| `metadata` | Cluster records, serving lease, forming a cluster, audit events | `replication`, `security` | DES-009 |
+| `metadata` | Cluster records, serving lease, forming a cluster, allowances, audit events | `replication`, `security` | DES-009 |
 | `cluster` | Shard map, split and merge decisions, membership, placement, rebalancing, node removal | `metadata`, `replication` | DES-006, DES-008 |
-| `query` | Statement parser, plans, fan-out, merging | `cluster`, `replication`, `index`, `transport` | DES-002 |
+| `query` | Statement parser, plans, routing of key operations and searches, fan-out, merging | `cluster`, `replication`, `index`, `transport` | DES-002 |
 | `api` | Client protocol, authentication, limits, error catalogue | `query`, `cluster`, `metadata`, `security` | DES-001 |
 | `node` | Start-up, configuration, shutdown | all | DES-001 |
 
@@ -79,19 +81,22 @@ Every module may also use `observability`. A module uses only the modules in its
 | Records of a shard | The shard's log, memtable and segments | Configured replicas, 3 by default | ADR-003, ADR-016 |
 | Search graphs and filter lists | Files beside each segment | Built by each replica, never replicated | ADR-009, ADR-017 |
 | Cluster records: members, collections, shard map, credentials, permissions, limits | Their own Raft group | Every member | ADR-007 |
-| Audit events | Internal audit shard | As a shard | ADR-018 |
+| Audit events | Internal audit shard, with a local file on the way | As a shard | ADR-018 |
+| Rate allowances | Memory of the cluster records' leader | One | ADR-019 |
+| Daily request allowances | Cluster records | As those | ADR-019 |
+| Storage allowances and use | Cluster records and the shard's own data | As those | ADR-019 |
 | Node identity | A file in the data directory | None | DES-009 |
 | Certificates and settings | Files the operator supplies | None | DES-012 |
 
-The first four are protected areas (AGENTS.md), and so are all formats on disk and on the network.
+The records, cluster records and audit events are protected areas (AGENTS.md), and so are all formats on disk and on the network.
 
 ### Request paths
 
 **Put or delete.**
 
 1. `api` checks the serving lease, the credential, the limits and the permission, then the request itself, in the order UX-001 gives.
-2. `cluster` finds the shard that owns the key's hash (ADR-008), and the request goes to its leader.
-3. The leader checks the shard's epoch and the storage quota, then appends the write to the log and sends it to the followers.
+2. `query` asks `cluster` which shard owns the key's hash (ADR-008) and sends the request to that shard's leader.
+3. The leader checks its right to serve (ADR-005) and the storage allowance (ADR-019), then appends the write to the log and sends it to the followers.
 4. After a majority holds it durably, the leader applies it and the client gets success (REQ-011 AC2).
 
 **Key read.** The path is the same up to the leader. The leader confirms that it still leads, waits until it has applied every committed entry, and reads (REQ-013 AC1).
@@ -119,9 +124,31 @@ Each step is written to the cluster records before it starts, so a new leader co
 
 Waiting work, such as requests and disk syncs, runs on virtual threads. Distance calculations, graph building and compaction run on fixed pools sized to the processor cores, so background work cannot take every core from requests.
 
+### Deployment
+
+One node is one process on one machine, with one data directory that no other process uses. It listens on three ports.
+
+| Port | Setting (UX-002) | Who connects |
+|---|---|---|
+| Client | `artemis.client.address` | Applications and operators |
+| Node | `artemis.cluster.address` | Other nodes only |
+| Monitoring | `artemis.monitoring.port` | Monitoring tools and load balancers; it has no credential, so operators keep it off public networks |
+
+Any node serves any client, so a load balancer may spread connections over all nodes that report ready.
+
+### Later features
+
+| Requirement | Builds on | What it may reopen |
+|---|---|---|
+| Encryption at rest (REQ-023) | File formats with versions (ADR-003) | Reading vectors straight from mapped files (ADR-004), because encrypted vectors must be decrypted into memory first |
+| Multi-tenancy (REQ-024) | Permissions and allowances (ADR-007, ADR-019) | Sharing of threads between collections |
+| Cross-region replication (REQ-025) | The shard's log as a stream of changes (ADR-016) | How long the log is kept |
+| Custom metrics (REQ-026) | Exact search for metrics without an index (ADR-009) | The rule against runtime code loading (ADR-001) |
+| Embedding provider (REQ-027) | A step in `api` before the put or search | Nothing known |
+
 ## Constraints
 
-- All decisions ADR-001 to ADR-018.
+- All decisions ADR-001 to ADR-019.
 - STD-003 for code.
 - Every file and message format has a version number. A node refuses a version it does not know and names it.
 - Rolling upgrades are out of scope (REQ-014), so all nodes run the same version.
@@ -133,12 +160,12 @@ Waiting work, such as requests and disk syncs, runs on virtual threads. Distance
 | Boundary | Check |
 |---|---|
 | Client to node | TLS 1.3, API key on every request, permission on the collection, size limits before parsing (ADR-010, ADR-013, REQ-017) |
-| Node to node | Mutual TLS with the cluster authority; the certificate names the node; the epoch on every shard message (ADR-005, ADR-011) |
+| Node to node | Mutual TLS with the cluster authority; the certificate names the node, which must be a current member; the epoch on every shard message (ADR-005, ADR-011) |
 | Monitoring to node | No credential, so only counts and shard ids (REQ-015 AC5) |
 | Disk to process | Length, checksum and version checked before use (ADR-003, ADR-016) |
 | Operator files to process | Every setting checked at start-up; secrets never logged (REQ-014 AC7, REQ-016 AC3) |
 
-The receiving node checks credentials and permissions once. Other nodes trust its requests because only members hold a certificate of the cluster authority. A stolen node certificate therefore gives access to all data, and that node must be removed and the authority replaced.
+The receiving node checks credentials and permissions once. Other nodes trust its requests because they accept them only from current members (ADR-011). A stolen node certificate therefore gives access to all data. The remedy is to remove that node and replace the cluster authority.
 
 Every length read from the network or disk is compared with its limit before memory is allocated.
 
@@ -149,7 +176,7 @@ Every length read from the network or disk is compared with its limit before mem
 | Node process or host stops | Its shards elect new leaders; after 30 s it is marked down and replicas are rebuilt | Retryable errors on affected shards for up to 10 s (REQ-011 AC4) |
 | A shard loses its majority | The shard stops; others continue | `UNAVAILABLE` naming the shard |
 | Cluster records lose their majority | Nodes stop serving after 10 s; status and node removal still work | `UNAVAILABLE` |
-| Damaged block or log | The replica rebuilds from a healthy one | Nothing, or `UNAVAILABLE` with no healthy replica (REQ-009 AC8) |
+| Damaged block or log | The replica stops counting for the majority and rebuilds from the shard's leader (ADR-016) | Nothing, or `UNAVAILABLE` with no healthy replica (REQ-009 AC8) |
 | Disk full | The replica stops taking writes before the disk is full, and keeps space to compact | `UNAVAILABLE` for writes when a majority is affected |
 | Node overloaded | New requests are refused at once | `OVERLOADED` (REQ-008 AC8) |
 | Process error in one request | Only that request fails | `INTERNAL` with the request id |

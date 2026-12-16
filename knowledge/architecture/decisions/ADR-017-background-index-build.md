@@ -7,7 +7,7 @@ owner: smari
 created: 2026-12-16
 decided:
 links:
-  requirements: [REQ-004, REQ-013, REQ-021]
+  requirements: [REQ-004, REQ-013, REQ-015, REQ-021]
   decisions: [ADR-003, ADR-009]
   designs: [ARCH-001]
   standards: []
@@ -17,14 +17,14 @@ links:
 
 ## Context
 
-A strong search must see every acknowledged write (REQ-013 AC2), while a shard takes 5,000 puts per second (REQ-021 AC3). Adding a vector to an HNSW graph costs hundreds of distance calculations. spec/04 leaves open whether that happens during the write.
+A strong search must see every acknowledged write (REQ-013 AC2), while a shard takes 5,000 puts per second (REQ-021 AC3). Adding a vector to an HNSW graph compares it with many others, at least the 200 candidates of `ef_construction` (ADR-009). spec/04 leaves open whether that happens during the write.
 
 ## Decision
 
 A write never waits for an index. Graphs are built in the background for each segment, and records not yet in a graph are searched exactly.
 
 - A segment is searchable as soon as it is published, and its graph is added when it is ready.
-- Graphs are built on a limited number of threads, half the processor cores by default (proposed), at lower priority than requests.
+- Graphs are built on their own threads, half as many as the processor cores by default (proposed). Requests keep the other cores.
 - **Limit on unindexed records:** above 200,000 records without a graph in one shard (proposed), compaction waits, so that building catches up. Above 400,000 (proposed) the shard slows its writes.
 - The length of the build queue is a metric (REQ-015 AC1).
 
@@ -38,8 +38,9 @@ A write never waits for an index. Graphs are built in the background for each se
 
 - Searches get slower while much data is loaded, because more records are scanned. The limits bound this.
 - REQ-021 AC2 is measured with all graphs built. Search speed under heavy writes has no target yet.
-- Whether building keeps up with 5,000 puts per second on 16 cores is not known until it is measured. If it does not, writes slow down and REQ-021 AC3 fails for long loads.
+- Whether building keeps up with 5,000 puts per second on 16 cores is not known yet. Compaction builds graphs again, which multiplies the work.
+- **Gate:** the first change to the index module measures a load of 30 minutes (proposed) at that rate. If building falls behind, this decision and ADR-009 reopen before any other module depends on them.
 
 ## Open questions
 
-- (smari) Confirm the thread share and the two limits (proposed).
+- (smari) Confirm the thread share, the two limits and the 30-minute measurement (proposed).

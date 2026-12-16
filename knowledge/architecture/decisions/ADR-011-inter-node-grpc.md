@@ -7,8 +7,9 @@ owner: smari
 created: 2026-12-16
 decided:
 links:
+  ux: [UX-002]
   requirements: [REQ-011, REQ-012, REQ-015, REQ-018]
-  decisions: [ADR-004, ADR-010, ADR-012]
+  decisions: [ADR-004, ADR-007, ADR-010, ADR-012]
   designs: [ARCH-001]
   standards: []
   plans: []
@@ -23,11 +24,13 @@ Nodes exchange Raft messages, search requests, cluster records and whole snapsho
 
 Nodes talk over gRPC with Protocol Buffers, on their own port with mutual TLS 1.3.
 
-- **Own port:** node-to-node services never listen on the client port.
+- **Own port:** `artemis.cluster.address` (UX-002). Node-to-node services never listen on the client port.
 - **Separate connections** between each pair of nodes: one for Raft and cluster messages, one for requests, and one for snapshots and moves.
 - **Bulk data** travels as streams of chunks of at most 1 MiB (proposed), each with a CRC32C checksum. The sender limits its rate (REQ-012 AC4).
 - **Every call** has a deadline and states whether it may be repeated. Only repeatable calls are retried.
-- **Identity:** the certificate must be signed by the cluster authority and name the node id; a message that claims another node id is refused.
+- **Identity:** the certificate must be signed by the cluster authority and name the node id, which must equal `artemis.cluster.node-id`. smari chose this on 2026-12-16. A message that claims another node id is refused.
+- **Membership:** every service checks that the caller is a current member in the receiver's copy of the cluster records. A caller that is not a member may only ask to join. A node whose copy is not confirmed (ADR-007) accepts only Raft messages, cluster records, status and node removal, from the members it last knew.
+- **Member number:** joining gives a node a number that is never used again, and stored data carries it. A removed node that returns with its old data is therefore recognised and refused (REQ-012 AC11).
 
 ## Options considered
 
@@ -39,8 +42,9 @@ Nodes talk over gRPC with Protocol Buffers, on their own port with mutual TLS 1.
 
 - Protocol Buffers copy vector bytes once on receipt. If measurement shows this matters, a later decision can change the bulk stream alone.
 - Operators must issue one certificate per node, with the node id in it. GUIDE-002 says how.
+- A removed node may join again once its data is cleared, so a stolen certificate can still join as a new member. Joining is audited. The remedy is to replace the cluster authority, and GUIDE-002 says so.
+- gRPC with mutual TLS in a native image is proved together with ADR-010.
 
 ## Open questions
 
 - (smari) Confirm the 1 MiB chunk size (proposed).
-- (smari) The certificate names the node id, so the operator chooses a node's id before its first start, through a setting that UX-002 does not list yet. Accept this, or let any certificate of the cluster authority act for any node?

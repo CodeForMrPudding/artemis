@@ -7,7 +7,8 @@ owner: smari
 created: 2026-12-16
 decided:
 links:
-  requirements: [REQ-004, REQ-005, REQ-006, REQ-021]
+  ux: [UX-001]
+  requirements: [REQ-004, REQ-005, REQ-006, REQ-013, REQ-021]
   decisions: [ADR-002, ADR-003, ADR-014, ADR-017]
   designs: [ARCH-001]
   standards: []
@@ -27,8 +28,8 @@ Each segment gets its own immutable HNSW graph for the collection's default metr
 
 - **Search in a shard:** search every segment's graph, scan the memtable and any segment without a graph, then merge. A record counts only if it is the newest version of its key.
 - **Exact mode, and metrics other than the default:** scan all vectors (REQ-005 AC6).
-- **Filters:** each segment lists its records by metadata field and value. A filter that leaves few records is answered by scanning those records; otherwise the graph is walked and the filter applied to each result.
-- **Collection settings (`index` in UX-001):** `m`, links per vector, 16 by default; `ef_construction`, candidates while building, 200 by default (proposed).
+- **Filters:** each segment lists its records by metadata field and value, so the number of matches is known first. Few matches are scanned exactly. Otherwise the graph is walked, and the walk continues until it has enough matching candidates. DES-004 sets the switch-over point from measurements, so that REQ-006 AC6 holds on both sides of it.
+- **Collection settings (`index` in UX-001):** `m`, links per vector, 16 by default (proposed); `ef_construction`, candidates while building, 200 by default (proposed).
 - **Effort 1 to 10** sets how many candidates a search keeps. DES-004 sets the numbers from measurements.
 
 Vectors stay uncompressed in v1.

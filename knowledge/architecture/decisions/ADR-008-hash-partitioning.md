@@ -7,8 +7,8 @@ owner: smari
 created: 2026-12-16
 decided:
 links:
-  requirements: [REQ-004, REQ-010, REQ-012]
-  decisions: [ADR-003, ADR-005, ADR-007]
+  requirements: [REQ-004, REQ-010, REQ-012, REQ-021]
+  decisions: [ADR-002, ADR-003, ADR-005, ADR-007, ADR-018]
   designs: [ARCH-001]
   standards: []
   plans: []
@@ -23,7 +23,7 @@ A collection must spread over nodes (REQ-010 AC1), split and merge without faili
 
 A record belongs to the shard that owns the range containing the 64-bit hash of its key.
 
-- **Hash:** SipHash-2-4 with a random 128-bit secret per collection, stored in the cluster records (ADR-007). It never changes during the life of the collection.
+- **Hash:** the first 64 bits of HMAC-SHA-256 from the JDK, with a random 256-bit secret per collection. The secret is stored in the cluster records (ADR-007) and never changes during the life of the collection.
 - **Ranges:** each shard owns one continuous range of hash values. "Neighbouring" in REQ-010 AC4 means neighbouring ranges.
 - **Start:** a new collection has one shard that owns everything.
 - **Split:** the range is cut where half the data lies on each side.
@@ -34,6 +34,7 @@ A record belongs to the shard that owns the range containing the 64-bit hash of 
 
 - **Ranges of a keyed hash** — chosen. Data spreads evenly, and splitting is cheap.
 - **Ranges of the key itself** — allows ordered scans. Rejected because keys written in order all reach one shard, and no requirement needs ordered scans.
+- **A faster keyed hash such as SipHash** — less work per key. Rejected because the JDK has none, and ADR-002 rules out writing our own cryptography.
 - **Fixed number of hash buckets** — simplest map. Rejected because the number must be guessed when the collection is created.
 - **Grouping similar vectors** — a search would contact fewer shards. Left for later, as spec/06 suggests: groups drift as data changes, and a key no longer tells its shard.
 
@@ -41,4 +42,5 @@ A record belongs to the shard that owns the range containing the 64-bit hash of 
 
 - `StorageEngine.scan` promises ascending key order today. DES-005 changes that contract to hash order, then key.
 - The cost of a search grows with the number of shards; the split threshold keeps that number low.
+- Each request computes one hash of its key. DES-006 measures that cost against the 5,000 puts per second of REQ-021 AC3.
 - The random secret stops a client from choosing keys that all land in one shard.

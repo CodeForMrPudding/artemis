@@ -17,7 +17,7 @@ links:
 
 ## Context
 
-Distance calculation dominates search and index building. Java may not reorder float additions, so a plain loop that sums floats does not use vector instructions. Exact searches must also return the same records in the same order on every node (REQ-004 AC6, AC10), although nodes may have processors of different widths.
+Distance calculation dominates search and index building. Java may not reorder float additions, so a plain loop that sums floats does not use vector instructions. Exact searches must also return the same records in the same order on every node (REQ-004 AC6, AC10). Nodes may have processors of different widths.
 
 Support was checked on 2026-12-16. The release notes of GraalVM for JDK 24 and 25 describe Vector API support in native images. The option is `-H:+VectorAPISupport`, which is off by default in 25.0, and it cannot be combined with shared arenas (ADR-004).
 
@@ -39,5 +39,5 @@ Distance functions use the Java Vector API (`jdk.incubator.vector`), and every i
 ## Consequences
 
 - The module is still incubating, so its interface may change with a Java release. Only the math module may use it.
-- With 32 lanes and 4,096 components each lane adds 128 numbers, which keeps the rounding error under the 1e-5 of REQ-005 AC5. DES-003 shows the calculation, and tests check it.
-- The speed in a native image is not measured yet. The first change to the math module measures it on the virtual machine and in a native image; a poor result reopens this decision and ADR-004.
+- With 32 lanes and 4,096 components, each lane adds 128 numbers. DES-003 must show that the rounding error stays under the 1e-5 of REQ-005 AC5, and tests check it.
+- The speed in a native image is not measured yet. The first change to the math module measures it on the virtual machine and in a native image. A poor result reopens this decision and ADR-004.

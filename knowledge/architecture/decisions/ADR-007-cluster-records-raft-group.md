@@ -7,8 +7,8 @@ owner: smari
 created: 2026-12-16
 decided:
 links:
-  requirements: [REQ-001, REQ-012, REQ-014, REQ-016, REQ-017]
-  decisions: [ADR-005, ADR-008, ADR-012, ADR-013, ADR-018]
+  requirements: [REQ-001, REQ-011, REQ-012, REQ-014, REQ-016, REQ-017]
+  decisions: [ADR-002, ADR-005, ADR-008, ADR-011, ADR-012, ADR-013, ADR-018, ADR-019]
   designs: [ARCH-001]
   standards: []
   plans: []
@@ -25,12 +25,12 @@ One Raft group, separate from all shards, holds the cluster records, and every m
 
 - **Voters:** as many members as a shard aims for replicas (REQ-011 AC8), spread over failure domains. All other members are learners, so no member is ever without a copy.
 - **Lookups** read the node's own copy. A node that routes with an old shard map is refused by the shard's epoch (ADR-005), refreshes and tries again.
-- **Serving lease:** a node serves client requests only while its copy was confirmed as current less than 10 s ago (REQ-016 AC8). It counts from when it sent the question. Cluster status and node removal are the exceptions (REQ-012 AC12).
-- **Changes known everywhere:** creating or dropping a collection succeeds once each member has applied the change or its lease has run out.
+- **Serving lease:** a node serves client requests only while its copy was confirmed as current less than 10 s ago (REQ-016 AC8). Confirmed means: the leader proved to a majority that it still leads, named the latest entry, and the node has applied it. The node counts from when it sent the question, and the leader itself needs the same proof. Cluster status and node removal are the exceptions (REQ-012 AC12).
+- **Changes known everywhere:** creating or dropping a collection succeeds once each member has applied the change or its lease has run out. The leader counts 10 s from the last answer it gave that member. A new leader treats every lease as given at its own election.
 - **Conditional changes:** every change names the version it was based on, and is refused if that has moved on. The last-cluster-admin rule (REQ-017 AC8) is checked when the change is applied, so simultaneous requests cannot pass it together.
 - **Permissions** name a collection by an internal id that is never reused, so a new collection with an old name starts with none (REQ-017 AC7).
 
-**Forming a cluster (REQ-014 AC2).** A new node first asks its seeds for an existing cluster and joins it if there is one. Otherwise a cluster forms only when every seed answers that it has none and that its own list names the same nodes. The node with the smallest address among them then forms it, and the others join.
+**Forming a cluster (REQ-014 AC2).** A new node first asks its seeds for an existing cluster and joins it if there is one. Otherwise a cluster forms only when every seed answers that it has none, and that its seeds and itself are the same set of nodes. Nodes are compared by the node id in their certificates (ADR-011), not by address. The node with the smallest id then forms the cluster, and the others join.
 
 ## Options considered
 

@@ -8,7 +8,7 @@ created: 2026-12-16
 decided:
 links:
   requirements: [REQ-011, REQ-012, REQ-013]
-  decisions: [ADR-002, ADR-005, ADR-016]
+  decisions: [ADR-002, ADR-005, ADR-012, ADR-016]
   designs: [ARCH-001]
   standards: []
   plans: []
@@ -23,8 +23,8 @@ smari chose on 2026-12-16 to write Raft in this repository (ADR-002). Its failur
 
 Raft is a state machine with no threads, clock, disk or network. It takes one input at a time and returns what to persist, send and apply.
 
-- **Features in v1:** leader election with a pre-vote, log replication, snapshots, replicas without a vote (learners), leader transfer, read index, and membership changes through joint consensus.
-- **Moving a replica:** the new replica joins as a learner, catches up, then replaces the old one in a single joint change. The number of voting replicas never drops (REQ-012 AC3), and a copying replica never delays a write (REQ-011 AC9).
+- **Features in v1:** leader election with a pre-vote, log replication, snapshots, leader transfer and read index. Replicas may be learners, which have no vote. Membership changes use joint consensus.
+- **Moving a replica:** the new replica joins as a learner, catches up, then replaces the old one in a single joint change. The number of voting replicas never drops (REQ-012 AC3). A copying replica never delays a write (REQ-011 AC9).
 - **Timing:** heartbeats every 200 ms and an election after 1 to 2 s without one (proposed). This leaves room inside the 10 s of REQ-011 AC4.
 - **Simulation:** a test harness runs whole groups on one thread with a seeded random source. It drops, delays and reorders messages, crashes replicas and loses unsynced writes, then checks Raft's safety rules. A failure repeats from its seed.
 
