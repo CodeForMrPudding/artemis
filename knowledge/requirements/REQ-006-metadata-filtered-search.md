@@ -2,7 +2,7 @@
 id: REQ-006
 type: requirement
 title: Metadata-filtered search
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-15
 priority: must

@@ -2,7 +2,7 @@
 id: REQ-024
 type: requirement
 title: Multi-tenancy
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-15
 priority: could

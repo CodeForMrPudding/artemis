@@ -2,7 +2,7 @@
 id: UX-001
 type: ux
 title: Query language and client API — interface specification
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-15
 links:
@@ -60,7 +60,7 @@ flowchart LR
     D -- yes --> S[Success]
 ```
 
-Rate limits and request quotas do not apply to administration operations from a caller who holds cluster admin (REQ-019 AC5). The collection check applies to operations that act on one existing collection. `ListCollections` and `GetMyPermissions` skip it. `CreateCollection`, and every administration operation in UX-002 that needs cluster admin and acts on no single collection, answer `PERMISSION_DENIED` to every caller without cluster admin before looking up any name (REQ-017 AC10). Errors for an unreadable request or statement come before the collection check, so they say nothing about the collection.
+A node that cannot confirm credentials still answers two administration operations, `GetClusterStatus` and `RemoveNode`, for a cluster admin or the recovery secret (REQ-012 AC12; UX-002 flows O14, O15). Rate limits and request quotas do not apply to administration operations from a caller who holds cluster admin (REQ-019 AC5). The collection check applies to operations that act on one existing collection. `ListCollections` and `GetMyPermissions` skip it. `CreateCollection`, and every administration operation in UX-002 that needs cluster admin and acts on no single collection, answer `PERMISSION_DENIED` to every caller without cluster admin before looking up any name (REQ-017 AC10). Errors for an unreadable request or statement come before the collection check, so they say nothing about the collection.
 
 ## Query language
 

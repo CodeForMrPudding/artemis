@@ -2,7 +2,7 @@
 id: REQ-001
 type: requirement
 title: Collections
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-15
 priority: must

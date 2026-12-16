@@ -2,7 +2,7 @@
 id: UX-002
 type: ux
 title: Cluster operation — interface specification
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-15
 links:
@@ -119,7 +119,7 @@ All need cluster admin, except that `admin` on a collection also allows `GrantPe
 
 | Operation | Request fields | Success response fields |
 |---|---|---|
-| `GetClusterStatus` | — | `nodes[]`: `id`, `address`, `state` (`joining`, `up`, `down`, `leaving`), `failure_domain`, `replica_count`, `data_bytes`; `shard_count`, `configured_replicas`, `effective_replicas`, `under_replicated_shards` (fewer replicas than configured), `unavailable_shards` (no majority up, so no writes), `damaged_shards` (a replica offline because it is damaged), `shards_sharing_domain`, `problem_shards[]` (each under-replicated, unavailable or damaged shard: `shard`, `collection`, `nodes[]`, `problems[]`; the first 1000), `cluster_records` (`ok`, or `no_majority`), `rebalance`: `moves_in_progress`, `bytes_remaining` |
+| `GetClusterStatus` | — | `nodes[]`: `id`, `address`, `state` (`joining`, `up`, `down`, `leaving`), `failure_domain`, `replica_count`, `data_bytes`; `shard_count`, `configured_replicas`, `effective_replicas`, `under_replicated_shards` (fewer replicas than configured), `unavailable_shards` (no majority of replicas up and undamaged, so no writes), `damaged_shards` (a replica offline because it is damaged), `shards_sharing_domain`, `problem_shards[]` (each under-replicated, unavailable or damaged shard: `shard`, `collection`, `nodes[]`, `problems[]`; at most 1000), `problem_shards_truncated` (true when there are more), `cluster_records` (`ok`, or `no_majority`), `rebalance`: `moves_in_progress`, `bytes_remaining` |
 | `DecommissionNode` | `node_id` | `node_id`, `replicas_remaining`, `safe_to_remove`, `waiting_reason` (empty while it makes progress) |
 | `CancelDecommission` | `node_id` of a `leaving` node | — |
 | `RemoveNode` | `node_id` of a `down` node, `confirmation` (optional, from a refused call) | `shards_at_risk[]` and `cluster_records_at_risk` as confirmed; empty and false when nothing could be lost |
@@ -164,7 +164,7 @@ Administration operations are synchronous: the response arrives once the change 
 | `ListStorageQuotas` | `quotas: []` when none is set | Waits for the read only | Common errors | Every quota in force with its use |
 | `ReadAuditLog` | `events: []` for a window with no events | Waits for the read only | `INVALID_ARGUMENT` (`since` after `until`, or a bad `limit` or `cursor`) | Events in time order, one page at a time |
 | `/health/live` | Not applicable: always has an answer | Not applicable: answers at once | No response means the process is not running | 200 |
-| `/health/ready` | 200 on a node that holds no shards | 503 `recovering shards: {n} of {total} done` | 503 `not joined: {reason}`, the reason being `seeds unreachable`, `certificate refused`, `no longer a member` or `cluster records have no majority` | 200; the body lists, by shard id, shards that are offline because they are damaged with no healthy replica |
+| `/health/ready` | 200 on a node that holds no shards | 503 `recovering shards: {n} of {total} done` | 503 `not joined: {reason}`, the reason being `seeds unreachable`, `certificate refused`, `no longer a member` or `cluster records have no majority`. These are reasons for a node that has not joined since it started; whether a node that was ready turns not ready when it loses that majority is an open design point (CR-002, ADR-015) | 200; the body lists, by shard id, shards that are offline because they are damaged with no healthy replica |
 | `/metrics` | Families with no samples yet appear with no values | Not applicable: answers at once | No response means the process is not running | Metrics text |
 | Node start-up | A new data directory starts with no shards | Log line per shard recovered | Start-up stops with the setting or file named (messages below) | `Node {id} ready` log line |
 | Node down (O6) | A node that held no replicas leaves nothing to rebuild | `under_replicated_shards` falls as replicas are rebuilt | No node can take the replicas: shards stay under-replicated and the log says so | `under_replicated_shards: 0` |

@@ -2,7 +2,7 @@
 id: REQ-010
 type: requirement
 title: Horizontal scaling through sharding
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-15
 priority: must

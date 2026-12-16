@@ -2,7 +2,7 @@
 id: REQ-012
 type: requirement
 title: Automatic rebalancing
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-15
 priority: must

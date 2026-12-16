@@ -2,7 +2,7 @@
 id: REQ-026
 type: requirement
 title: Custom similarity metrics
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-15
 priority: could

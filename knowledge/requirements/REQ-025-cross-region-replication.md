@@ -2,7 +2,7 @@
 id: REQ-025
 type: requirement
 title: Cross-region replication
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-15
 priority: could

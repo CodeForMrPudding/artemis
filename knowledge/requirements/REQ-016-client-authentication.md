@@ -2,7 +2,7 @@
 id: REQ-016
 type: requirement
 title: Client authentication
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-15
 priority: must
@@ -27,7 +27,7 @@ acceptance:
   - AC4: Stored credentials cannot be turned back into the secret (stored as a one-way hash, proposed)
   - AC5: While a cluster has no credential, it creates the first one, holding cluster admin, from a secret the operator supplies in configuration (proposed); until then it refuses every request
   - AC6: Authentication applies in every mode, including development mode (REQ-018 AC1) and a one-node cluster (proposed)
-  - AC7: An operator who can change a node's configuration and restart it can supply a recovery secret, from which the cluster creates a new credential holding cluster admin; each secret value works once, existing credentials are unchanged, and the recovery is audited
+  - AC7: An operator who can change a node's configuration and restart it can supply a recovery secret, from which the cluster creates a new credential holding cluster admin; each secret value creates one credential and counts as used from then on, existing credentials are unchanged, and the recovery is audited
   - AC8: A node that has been unable to confirm the current credentials and permissions for 10 s refuses requests as unavailable until it can, except as REQ-012 AC12 allows
   - AC9: While the cluster cannot create that credential because its own records have no majority, the recovery secret itself authorises cluster status and node removal on the node that has it configured, and the credential is created once the records have a majority again
 ---

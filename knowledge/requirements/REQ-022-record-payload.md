@@ -2,7 +2,7 @@
 id: REQ-022
 type: requirement
 title: Record payload
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-15
 priority: should

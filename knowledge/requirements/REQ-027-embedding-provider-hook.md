@@ -2,7 +2,7 @@
 id: REQ-027
 type: requirement
 title: Embedding provider hook
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-15
 priority: could

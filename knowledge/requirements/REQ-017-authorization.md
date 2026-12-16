@@ -2,7 +2,7 @@
 id: REQ-017
 type: requirement
 title: Authorization
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-15
 priority: must
@@ -51,5 +51,5 @@ Each authenticated identity holds permissions per collection, or cluster admin, 
 
 ## Open questions
 
-- (smari) Confirm the 10 s limit for permission changes (AC2, proposed), that admin on a collection includes read and write (AC9, proposed) and that collection admins can list who holds permissions on it (AC12, proposed).
+- (smari) Confirm the 10 s limit for permission changes (AC2, proposed; the same as the limit already decided for revoked credentials, REQ-016 AC2), that admin on a collection includes read and write (AC9, proposed) and that collection admins can list who holds permissions on it (AC12, proposed).
 - (smari) Not-found responses are identical in content (AC5), but a careful caller might still tell the two cases apart by response time. Is that acceptable in v1 (proposed)?

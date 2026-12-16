@@ -96,6 +96,7 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 
 - How Artemis knows that a removal can lose no acknowledged write (REQ-012 AC9). Counting the replicas that are down is not enough: a healthy replica may have lost its last writes to a power loss under interval sync, may have been rebuilt from a replica that was behind, or may not have caught up after an earlier removal (REQ-011 AC2; ADR-006, ADR-016).
 - Two nodes given up by a forced removal may return together and look like a majority of the old cluster; they must still serve nothing (REQ-012 AC11; ADR-005, ADR-007).
+- A down node that was not removed itself, but whose copies of some shards were given up by a forced removal, may return; it must not serve those copies (REQ-012 AC14; ADR-005, ADR-007).
 - Every member keeps a copy of the cluster's own records, so they never start empty while a member is left; and what happens when they are damaged with no healthy copy (REQ-012 AC12, AC14; ADR-007).
 - Whether a node that cannot confirm credentials still reports ready, since load balancers send traffic to ready nodes (REQ-015 AC4, REQ-016 AC8; ADR-015).
 - How a shard, or the cluster's own records, changes its replicas when the old set has no majority (REQ-012 AC9, AC10; ADR-005, ADR-006, ADR-007).
@@ -198,6 +199,14 @@ Written at pre-development.
 | 4 | product | requirement-fit | R4-B5: `SetStorageQuota` on a collection without access is not-found in UX-001 and permission-denied in UX-002 | REQ-017 AC5, AC10 | blocking | Fixed: UX-002 follows the collection check |
 | 4 | product | requirement-fit | R4-B6: the invalid-value message writes a too-short admin secret to the log | REQ-016 AC3 | blocking | Fixed: separate message without the value |
 | 4 | product | requirement-fit | 10 advisories on requirements and 13 on interface specifications | review reports, round 4 | advisory | Fixed or added to the design points. Dismissed: splitting REQ-012 AC12, REQ-014 AC8 and REQ-016 AC7 into one outcome each, because the parts are only meaningful together and the test specification can number them |
+| 5 | all | requirement-fit | Round-4 fixes verified by one fresh reviewer, on the changes since round 4 only: all six resolved. No blocking findings; the product stage passes | review.md step 6 | — | Recorded |
+| 5 | product | requirement-fit | R5-A1: UX-002 gives `cluster records have no majority` as a reason for not ready, while the design points leave that open for a running node | REQ-015 AC4 | advisory | Fixed: the reason applies to a node that has not joined since it started; the running node stays a design point |
+| 5 | product | requirement-fit | R5-A2: UX-001 sends every request to `UNAVAILABLE` when a node cannot confirm credentials, without the status and removal exception | REQ-012 AC12 | advisory | Fixed: exception stated under the diagram |
+| 5 | product | requirement-fit | R5-A3: when a recovery secret counts as used is not defined | REQ-016 AC7, AC9 | advisory | Fixed: from the creation of the credential |
+| 5 | product | requirement-fit | R5-A4: UX-002 caps the shards named in status at 1000; REQ-014 AC9 has no cap | REQ-014 AC9 | advisory | Fixed: cap in AC9 (proposed) and `problem_shards_truncated` |
+| 5 | product | requirement-fit | R5-A5: `unavailable_shards` leaves out damaged replicas | REQ-014 AC8 | advisory | Fixed |
+| 5 | product | requirement-fit | R5-A6: 10 s is settled in REQ-016 AC2 but proposed in REQ-017 AC2 | REQ-017 AC2 | advisory | Mark kept, because smari's decision covers confirming credentials, not permission changes; the Open question now says so |
+| 5 | product | requirement-fit | R5-A7: no design point for the return of a node whose copies were given up by a forced removal | REQ-012 AC14 | advisory | Fixed: design point added |
 
 ## Approvals
 
@@ -210,7 +219,7 @@ None open. History:
 
 - **2026-12-15, to smari.** Round 2 of the product stage raised 8 blocking findings, six of them product decisions (AGENTS.md "Limits"). smari decided them the same day (see Decisions). The answers and the round-2 advisories were applied, and round 3 reviewed them.
 - **2026-12-15, to smari again.** Round 3 raised 10 blocking findings, most of them in text added after round 2. smari decided the open points and allowed one more full round, round 4.
-- **2026-12-15, to smari a third time.** Round 4 raised 6 blocking findings. smari decided the open points and asked for one reviewer on the changes only, round 5. Findings about how a mechanism works go to the design points.
+- **2026-12-15, to smari a third time.** Round 4 raised 6 blocking findings. smari decided the open points and asked for one reviewer on the changes only, round 5. Findings about how a mechanism works go to the design points. Round 5 passed on 2026-12-16 with no blocking findings.
 - The criteria of REQ-004 were renumbered in round 1, while the item was a draft: the old AC7 became AC7 and AC8, the old AC8 and AC9 became AC9 and AC10, and the old AC10 moved to REQ-013 AC2.
 
 ## Outcome
