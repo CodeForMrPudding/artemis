@@ -25,7 +25,7 @@ Raft is a state machine with no threads, clock, disk or network. It takes one in
 
 - **Features in v1:** leader election with a pre-vote, log replication, snapshots, leader transfer and read index. Replicas may be learners, which have no vote. Membership changes use joint consensus.
 - **Moving a replica:** the new replica joins as a learner, catches up, then replaces the old one in a single joint change. The number of voting replicas never drops (REQ-012 AC3). A copying replica never delays a write (REQ-011 AC9).
-- **Stepping down:** a leader that cannot reach a majority of the counting replicas for one election timeout stops leading. A new election can then start.
+- **Stepping down:** a leader needs a majority of all current replicas, and incomplete ones do not count towards it (ADR-016). A leader without that majority for one election timeout stops leading. With two replicas of which one is incomplete, the leader therefore stops, and DES-007 says how the next election succeeds.
 - **Timing:** heartbeats every 200 ms and an election after 1 to 2 s without one (proposed). This leaves room inside the 10 s of REQ-011 AC4.
 - **Simulation:** a test harness runs whole groups on one thread with a seeded random source. It drops, delays and reorders messages, crashes replicas and loses unsynced writes, then checks Raft's safety rules. A failure repeats from its seed.
 

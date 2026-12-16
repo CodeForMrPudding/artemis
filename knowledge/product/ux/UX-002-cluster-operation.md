@@ -177,7 +177,7 @@ Administration operations are synchronous: the response arrives once the change 
 | Node down (O6) | A node that held no replicas leaves nothing to rebuild | `under_replicated_shards` falls as replicas are rebuilt | No node can take the replicas: shards stay under-replicated and the log says so | `under_replicated_shards: 0` |
 | Certificate rotation (O13) | Not applicable: unchanged files cause nothing | The node re-reads changed files at once | Load failure logged; the node keeps its current certificate | New certificate logged with its expiry |
 
-Every administration operation can also return the common errors of UX-001. A caller who holds cluster admin never gets `RATE_LIMITED` or `REQUEST_QUOTA_EXCEEDED` here (REQ-019 AC5). `UNAVAILABLE` means that too few nodes are up to confirm or record the change, or that 10,000 audit events wait to be stored (REQ-020 AC9). Nothing was changed.
+Every administration operation can also return the common errors of UX-001. A caller who holds cluster admin never gets `RATE_LIMITED` or `REQUEST_QUOTA_EXCEEDED` here (REQ-019 AC5). `UNAVAILABLE` means that too few nodes are up to confirm or record the change, or that 10,000 audit events wait to be stored. The second case never stops `RevokeCredential`, `RemoveNode` or the recovery of O15 (REQ-020 AC9). Nothing was changed.
 
 **Timeouts.** An administration operation that changes something carries `outcome_unknown: true` on `TIMEOUT`. Repeating it is safe, except `CreateCredential`, whose `TIMEOUT` has `retryable: false` and its own message below: a first attempt may have made a credential whose secret nobody saw. List the credentials, revoke any you did not receive, and create a new one.
 

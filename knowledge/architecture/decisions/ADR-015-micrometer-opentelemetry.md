@@ -25,7 +25,7 @@ Metrics use Micrometer with its Prometheus registry, traces use OpenTelemetry, a
 
 - **Traces** are sent by OTLP, the OpenTelemetry protocol, to the address in a new setting, `artemis.observability.trace-endpoint` (proposed). When it is empty, no trace leaves the node.
 - **Trace context** travels in the metadata of gRPC calls between nodes. The request id travels with it and is in every log line for the request.
-- **Readiness:** a node that cannot confirm the cluster records for 10 s reports not ready, because it refuses client requests then (REQ-016 AC8). smari chose this on 2026-12-16; REQ-015 AC4 states it.
+- **Readiness:** a node that cannot confirm the cluster records for 10 s reports not ready, because it refuses client requests then (REQ-016 AC8). smari chose this on 2026-12-16; REQ-015 AC6 states it.
 - **Names in metrics:** shard ids only, never collection names (REQ-015 AC5). Traces and logs name the collection id, not its name.
 
 ## Options considered

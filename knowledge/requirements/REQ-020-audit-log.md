@@ -27,7 +27,7 @@ acceptance:
   - AC4: On each node, the first 100 failed authentications, permission denials and refused administration requests of a minute are recorded one by one (proposed); further ones are combined into at most 100 events by client address and operation (proposed) and one event for the rest, each with the number of failures it stands for
   - AC5: No administration change takes effect without its audit event
   - AC6: While audit storage is unavailable, a node keeps up to 256 MiB of events (proposed); beyond that it counts failed authentications and denials in one event per operation
-  - AC7: While audit storage is available, an event is stored there within 1 s (proposed), counted for a combined event from the end of its minute
+  - AC7: While audit storage is available, an event is stored there within 1 s (proposed), and a combined event within 1 s after its minute ends
   - AC8: A node that fails loses at most the counts of its current minute, and if it never returns also its events not yet stored; events of administration changes are never lost
   - AC9: While 10,000 administration events wait for audit storage (proposed), further administration changes are refused as unavailable, except revoking a credential, recovery and node removal
 ---

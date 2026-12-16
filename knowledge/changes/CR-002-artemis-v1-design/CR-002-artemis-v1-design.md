@@ -10,7 +10,7 @@ pipeline: PIPE-001
 entry_stage: product
 entry_step:
 stage: pre-development
-handoff:
+handoff: smari
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027]
   decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019]
@@ -104,7 +104,7 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 - The steps for replicas that may have lost data, so that every statement of ADR-016 holds. Rules 1 to 7 of ADR-016 at commit `6055065` are the starting point. They fail in the cases B3-B1 and B3-B2, and B3-A1, A2, A7 and A8 name four more to cover (DES-007).
 - The program that checks those steps: what it explores, its limits, and how to run it. It lives under `tools/` and traces to this CR (DES-007).
 - Which caches exist, so that the hit rates of REQ-015 AC1 measure something (DES-005, DES-011).
-- Two nodes given up by a forced removal may return together and look like a majority of the old cluster; they must still serve nothing (REQ-012 AC11; ADR-005, ADR-007).
+- How two nodes given up by a forced removal, which look like a majority of the old cluster when they return together, learn of the removal and stop. Only the gap smari accepted may remain (REQ-012 AC11 and its known limit; ADR-005, ADR-007).
 - A down node that was not removed itself, but whose copies of some shards were given up by a forced removal, may return; it must not serve those copies (REQ-012 AC14; ADR-005, ADR-007).
 - Every member keeps a copy of the cluster's own records, so they never start empty while a member is left; and what happens when they are damaged with no healthy copy (REQ-012 AC12, AC14; ADR-007).
 - How a shard, or the cluster's own records, changes its replicas when the old set has no majority (REQ-012 AC9, AC10; ADR-005, ADR-006, ADR-007).
@@ -291,6 +291,9 @@ Written at pre-development.
 | 3 | pre-development, architecture | architecture-standards | A3-B1: CR-002 changes STD-003, but the two do not link each other | STD-002 | blocking | Fixed |
 | 3 | pre-development, architecture | security, reliability | B3-A1 to B3-A10: when the sync policy record is synced; a cut tail that was confirmed; remembering a removal; whom a starting node asks; a failed handover; day end, repeated notices and call-backs of allowances; rules for the cluster records and for new groups; a failed sync; waiting events after a removal; largest API key | review report, round 3 | advisory | Fixed, or listed under the points the designs must settle |
 | 3 | pre-development, architecture | requirement-fit, architecture-standards | A3-A1 to A3-A19: order of checks in ARCH-001; settings used by lower modules; readiness interface; ports in development mode; what a full audit queue refuses; wording against REQ-020 AC7; how searches know which replicas are ready; fields of the event for the rest; ids of operator-chosen credentials; criteria with several outcomes; an unsupported claim in ADR-016; key reads; long sentences; cache metric without a cache; calls before membership; answered questions still open in approved items; a wrong criterion number in this CR; ranges of the index settings | review report, round 3 | advisory | Fixed, or listed under the points the designs must settle |
+| 4 | pre-development, architecture | all | Round-3 fixes verified by one fresh reviewer, on the changes only: B3-B2 and A3-B1 resolved, B3-B1 partly (R4-A2), advisories resolved or deferred to a named design point, except those below | review.md step 4 | — | Recorded |
+| 4 | pre-development, architecture | reliability | R4-B1: ADR-016 statement 4 can be read as the sync policy set after a restart, so a switch from interval to per-write sync would hide lost writes | REQ-011 AC2; REQ-009 AC7, AC9; ADR-016 | blocking | Fixed, not yet reviewed: the policy used before the restart decides |
+| 4 | pre-development, architecture | all | R4-A1 to R4-A8: exception missing in statement 2; which replicas a leader needs; two wrong or outdated references; unclear wording of REQ-020 AC7; how a removed node is told; exceptions missing in UX-002; path of the graph counts | review report, round 4 | advisory | Fixed, not yet reviewed |
 
 ## Approvals
 
@@ -300,7 +303,9 @@ Written at pre-development.
 
 ## Hand-off
 
-None open. History:
+**2026-12-16, to smari, after round 4 of the architecture step.** One blocking finding, R4-B1, in a sentence of ADR-016 rewritten after round 3. It and the eight advisories are fixed on branch `cr-002-artemis-v1-design-pre-development`, and no reviewer has seen these fixes. Asked of smari: go on to the designs, with these fixes checked in the review of DES-007 (recommended), or run another review first?
+
+History:
 
 **2026-12-16, to smari, after round 3 of the architecture step.** The extra round raised three blocking findings. smari approved the fixes and both recommendations the same day.
 
