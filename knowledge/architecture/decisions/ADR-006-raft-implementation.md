@@ -9,7 +9,7 @@ decided:
 links:
   requirements: [REQ-011, REQ-012, REQ-013]
   decisions: [ADR-002, ADR-005, ADR-012, ADR-016]
-  designs: [ARCH-001]
+  designs: [ARCH-001, DES-007]
   standards: []
   plans: []
   changes: [CR-002]

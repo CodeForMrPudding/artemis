@@ -8,7 +8,7 @@ created: 2026-12-15
 lens: architecture-standards
 links:
   decisions: [ADR-001]
-  designs: [ARCH-001]
+  designs: [ARCH-001, DES-007]
   changes: [CR-001, CR-002]
 ---
 

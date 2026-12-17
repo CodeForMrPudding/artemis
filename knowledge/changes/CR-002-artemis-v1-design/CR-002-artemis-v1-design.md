@@ -10,11 +10,11 @@ pipeline: PIPE-001
 entry_stage: product
 entry_step:
 stage: pre-development
-handoff: smari
+handoff:
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027]
   decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019]
-  designs: [ARCH-001, PRD-001]
+  designs: [ARCH-001, DES-007, PRD-001]
   ux: [UX-001, UX-002]
   test_specs: []
   guides: []
@@ -22,7 +22,7 @@ links:
   plans: []
   pipelines: []
   changes: [CR-001]
-  code: []
+  code: [tools/recovery-model/RecoveryModel.java]
   tests: []
 ---
 
@@ -88,6 +88,7 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 | ADR-019 | How limits hold across nodes and shards | Added on 2026-12-16 from review round 1. Recommendation: allowances handed out by the cluster records' leader |
 | REQ-012, REQ-015, REQ-018, REQ-020, UX-002, STD-003 | Changed: returning nodes (REQ-012 AC11), readiness, node identity, audit floods, the settings ADR-010, ADR-011 and ADR-015 need, and which module reads which settings (STD-003 rule 7) | Return to `draft`; approved again with this stage |
 | PRD-001 | Changed: storage and Raft are built here, no longer open | Returns to `draft`; approved again with this stage |
+| DES-007 | Replication, written first because it holds the recovery steps | Checked by `tools/recovery-model/RecoveryModel.java` |
 | DES-001 to DES-012 | One design per module of `spec.md` section 6, each with interfaces, data model, failure handling, performance budgets | — |
 | DES-013 | Record binary format and codec (`RecordCodec`), from the journal's codec requirements | — |
 | TST-001 onward | One test specification per feature and per module with logic. The storage one specifies the journal's crash simulator (kill mid-write, truncated and corrupted files) to verify REQ-009 AC1 to AC4 | — |
@@ -186,6 +187,7 @@ Made by smari on 2026-12-16, in conversation, on the hand-off after round 3 of t
 | Where do the recovery rules for replicas that lost data live? | ADR-016 states what must hold; DES-007 gives the steps, after a program has checked them | ADR-016; points the designs must settle |
 | Proposed fixes for B3-B1, B3-B2 and A3-B1, and the advisories | Approved | Reviews |
 | Review of these fixes | One reviewer on the changes only, round 4, then the designs | Reviews |
+| Who checks the fixes of round 4? | The reviewers of DES-007, with R4-B1 and R4-A1 to R4-A8 on their list | Reviews |
 
 **Questions these decisions close in approved items.** Their text is unchanged, so they stay `approved`: REQ-008 (HTTP and JSON beside gRPC: no, ADR-010), REQ-016 (credentials that carry a secret: yes, ADR-013), REQ-001 and UX-001 (index settings: ADR-009).
 
@@ -294,6 +296,7 @@ Written at pre-development.
 | 4 | pre-development, architecture | all | Round-3 fixes verified by one fresh reviewer, on the changes only: B3-B2 and A3-B1 resolved, B3-B1 partly (R4-A2), advisories resolved or deferred to a named design point, except those below | review.md step 4 | — | Recorded |
 | 4 | pre-development, architecture | reliability | R4-B1: ADR-016 statement 4 can be read as the sync policy set after a restart, so a switch from interval to per-write sync would hide lost writes | REQ-011 AC2; REQ-009 AC7, AC9; ADR-016 | blocking | Fixed, not yet reviewed: the policy used before the restart decides |
 | 4 | pre-development, architecture | all | R4-A1 to R4-A8: exception missing in statement 2; which replicas a leader needs; two wrong or outdated references; unclear wording of REQ-020 AC7; how a removed node is told; exceptions missing in UX-002; path of the graph counts | review report, round 4 | advisory | Fixed, not yet reviewed |
+| — | pre-development, design | — | Before the review of DES-007, the checking program passed all 21 cases. It had found two faults in earlier versions of the recovery steps; DES-007 names both. ADR-016 statement 2 changed with them: an incomplete replica may take part in an election in which every current replica votes | ADR-016; DES-007 | — | Recorded |
 
 ## Approvals
 
@@ -303,9 +306,11 @@ Written at pre-development.
 
 ## Hand-off
 
-**2026-12-16, to smari, after round 4 of the architecture step.** One blocking finding, R4-B1, in a sentence of ADR-016 rewritten after round 3. It and the eight advisories are fixed on branch `cr-002-artemis-v1-design-pre-development`, and no reviewer has seen these fixes. Asked of smari: go on to the designs, with these fixes checked in the review of DES-007 (recommended), or run another review first?
+None open. History:
 
-History:
+**2026-12-16, to smari, after round 4 of the architecture step.** One blocking finding, R4-B1, in a sentence of ADR-016 rewritten after round 3. It and the eight advisories are fixed on branch `cr-002-artemis-v1-design-pre-development`, and no reviewer has seen these fixes. Asked of smari: go on to the designs, with these fixes checked in the review of DES-007 (recommended), or run another review first? smari chose to go on the same day.
+
+Before that:
 
 **2026-12-16, to smari, after round 3 of the architecture step.** The extra round raised three blocking findings. smari approved the fixes and both recommendations the same day.
 

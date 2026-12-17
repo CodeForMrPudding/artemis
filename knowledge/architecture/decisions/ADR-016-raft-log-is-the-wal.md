@@ -9,7 +9,7 @@ decided:
 links:
   requirements: [REQ-009, REQ-011, REQ-012]
   decisions: [ADR-002, ADR-003, ADR-005, ADR-006, ADR-007]
-  designs: [ARCH-001]
+  designs: [ARCH-001, DES-007]
   standards: []
   plans: []
   changes: [CR-002]
@@ -39,13 +39,13 @@ Each shard replica has one log on disk, which is both its Raft log and its write
 **Replicas that may have lost data.** A replica is incomplete when it may have lost part of its own log. Causes are damage, a missing directory, a failed sync, or a restart that does not prove its log is whole. DES-007 gives the steps, and these statements must always hold:
 
 1. **No loss:** an acknowledged write is never lost in the failures that REQ-009 and REQ-011 cover. The only exception is the last sync interval under the interval policy (REQ-009 AC7).
-2. **No false count:** an incomplete replica does not vote, cannot be elected and does not count for a majority. That ends only when it holds every write that may have been acknowledged, apart from those statement 1 allows to be lost.
+2. **No false count:** an incomplete replica does not count for a majority, in elections or for writes. It may take part only in an election in which every current replica votes and compares logs. That ends only when it holds every write that may have been acknowledged, apart from those statement 1 allows to be lost.
 3. **It is remembered:** being incomplete is written to disk and synced before anything is dropped or replaced. It survives any number of restarts and outweighs every other evidence.
 4. **Trust needs proof:** the sync policy used before the restart decides, not the one set after it. If interval sync was used, the log counts as whole only after a clean shutdown, or when the operating system has not restarted since. If only per-write sync was used, a restart alone never makes the log incomplete.
 5. **Recovery ends:** the shard accepts writes again without an operator, once all its current replicas reach each other and fewer than a majority of them are damaged. A power loss is not damage. This includes shards with one or two replicas, and a replica that returns while another already leads.
 6. **Everywhere the same:** the statements hold during membership changes, for both halves of a split, and for the cluster records group (ADR-007).
 
-**Check.** A small program tries every order of crashes, restarts, power losses, damage and lost messages for one to three replicas, within stated limits. DES-007 goes to review only after its steps pass. smari chose this on 2026-12-16.
+**Check.** A small program tries every order of crashes, restarts, power losses, damage and lost messages for one to three replicas, within stated limits, and random orders for five. DES-007 goes to review only after its steps pass. smari chose this on 2026-12-16.
 
 ## Options considered
 
