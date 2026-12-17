@@ -51,11 +51,11 @@ Each shard replica has one log on disk, which is both its Raft log and its write
 - A disk keeps what it has confirmed as synced. If a majority of replicas lose such data without a trace, the last writes are lost unnoticed.
 - The disk of a replica fails so badly that the mark cannot be written, and no other node can be told. If that disk later works again without a restart of the operating system, the replica is trusted. GUIDE-002 tells operators to replace such a disk.
 
-**Check.** A small program tries every order of crashes, restarts, power losses, damage and lost messages for one to three replicas, within stated limits, and random orders for five. DES-007 goes to review only after its steps pass. smari chose this on 2026-12-16.
+**Check.** A small program tries every order of crashes, restarts, power losses, damage and lost messages for one to three replicas, within stated limits, and random orders for five. This includes changes of the replicas. DES-007 goes to review only after its steps pass. smari chose this on 2026-12-16.
 
 ## Options considered
 
-- **A second sync after each group, before the answer** — a lost last group would usually be noticed. Rejected by smari because every write would need two syncs.
+- **A second sync after each group, before the answer** — a lost last group would usually be noticed. smari did not choose it (2026-12-16), because every write would need two syncs.
 - **One log per shard for both uses** — chosen. One sync per write, and damage affects one shard.
 - **Separate Raft and storage logs** — clear separation. Rejected because each write is stored and synced twice.
 - **One log per node shared by all shards** — fewer syncs with many busy shards. Rejected for v1 because damage would touch every shard and deleting old entries is harder. Measurements may reopen this.

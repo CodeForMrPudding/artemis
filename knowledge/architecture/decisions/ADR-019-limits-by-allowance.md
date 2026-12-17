@@ -29,7 +29,7 @@ The leader of the cluster records hands out parts of each limit, called allowanc
 - **Storage quotas:** the allowance goes to each shard. It is written to the cluster records and then to the shard's log, so it survives any change of leader. The shard's leader checks it before a put enters the log. Every replica counts the shard's use in the same way, because use follows from the log.
 - **Before a refusal:** unused allowance is called back from the other nodes or shards. A request is refused only when none is left. That answer is kept for 1 s (proposed), so repeated requests cannot flood the nodes with call-backs.
 - **Giving back:** a shard first writes the reduction to its own log. Only then does the leader of the cluster records hand that part out again. The shard repeats the notice until it is confirmed.
-- **Splits and merges:** a split divides the allowance so that each half keeps at least what it uses. A merge adds both. A move changes nothing, because the allowance is in the shard's log.
+- **Splits and moves:** a split divides the allowance so that each half keeps at least what it uses. A move changes nothing, because the allowance is in the shard's log.
 - **Lowered limits** apply to new allowances at once, and unused ones are called back.
 - **Cluster admins:** administration operations of a caller with cluster admin use no allowance (REQ-019 AC5).
 - **Credentials and collections without a limit** cost nothing extra.

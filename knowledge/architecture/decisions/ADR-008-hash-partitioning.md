@@ -17,7 +17,7 @@ links:
 
 ## Context
 
-A collection must spread over nodes (REQ-010 AC1), split and merge without failing requests (AC3, AC4), and send each key operation to one shard (AC5). spec/06 expects hash partitioning in v1.
+A collection must spread over nodes (REQ-010 AC1), split without failing requests (AC3), and send each key operation to one shard (AC5). spec/06 expects hash partitioning in v1.
 
 ## Decision
 

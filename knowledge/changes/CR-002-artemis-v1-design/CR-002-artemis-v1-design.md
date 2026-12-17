@@ -10,9 +10,9 @@ pipeline: PIPE-001
 entry_stage: product
 entry_step:
 stage: pre-development
-handoff: smari
+handoff:
 links:
-  requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027]
+  requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027, REQ-028]
   decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019]
   designs: [ARCH-001, DES-007, PRD-001]
   ux: [UX-001, UX-002]
@@ -58,7 +58,7 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 
 **Entry stage:** product, PIPE-001, because the change defines product behavior (requirements and interfaces) where none is recorded yet.
 
-**Interface specifications and guides for later features.** REQ-023 to REQ-027 (milestone `later`) are client- or operator-facing but get no UX specification or guide now. Their interfaces depend on v1 decisions not yet made (index, authentication, wire protocol), so they are written by the CR that schedules each feature; until then their acceptance criteria are the record.
+**Interface specifications and guides for later features.** REQ-023 to REQ-028 (milestone `later`) are client- or operator-facing but get no UX specification or guide now. Their interfaces depend on v1 decisions not yet made (index, authentication, wire protocol), so they are written by the CR that schedules each feature; until then their acceptance criteria are the record.
 
 **Proposed values.** Many acceptance criteria carry numbers marked "(proposed)": limits, timeouts and performance targets `spec.md` does not give. Each is listed under its item's Open questions for smari to confirm or change at approval.
 
@@ -87,7 +87,8 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 | ADR-018 | Where audit events are stored | Added on 2026-12-16; no other planned item covered it. Recommendation: an internal replicated shard |
 | ADR-019 | How limits hold across nodes and shards | Added on 2026-12-16 from review round 1. Recommendation: allowances handed out by the cluster records' leader |
 | REQ-012, REQ-015, REQ-018, REQ-020, UX-002, STD-003 | Changed: returning nodes (REQ-012 AC11), readiness, node identity, audit floods, the settings ADR-010, ADR-011 and ADR-015 need, and which module reads which settings (STD-003 rule 7) | Return to `draft`; approved again with this stage |
-| PRD-001 | Changed: storage and Raft are built here, no longer open | Returns to `draft`; approved again with this stage |
+| PRD-001 | Changed: storage and Raft are built here, no longer open; merging shards is a later feature | Returns to `draft`; approved again with this stage |
+| REQ-010, REQ-028 | Merging small shards moves from REQ-010 AC4 to the new REQ-028, milestone `later` | REQ-010 returns to `draft`; both approved with this stage |
 | DES-007 | Replication, written first because it holds the recovery steps | Checked by `tools/recovery-model/RecoveryModel.java` |
 | DES-001 to DES-012 | One design per module of `spec.md` section 6, each with interfaces, data model, failure handling, performance budgets | — |
 | DES-013 | Record binary format and codec (`RecordCodec`), from the journal's codec requirements | — |
@@ -192,6 +193,13 @@ Made by smari on 2026-12-16, in conversation, on the hand-off after round 3 of t
 | Review of these fixes | One reviewer on the changes only, round 4, then the designs | Reviews |
 | A disk that loses data it confirmed, and a disk too broken to record its failure (D7A-B1) | Both remaining cases accepted. A second sync for each write, and never trusting a replica after a crash, were offered and not chosen (2026-12-16) | ADR-016 accepted assumptions; DES-007 known limits |
 | Who checks the fixes of round 4? | The reviewers of DES-007, with R4-B1 and R4-A1 to R4-A8 on their list | Reviews |
+
+Made by smari on 2026-12-16, in conversation, on the hand-off after round 2 of DES-007.
+
+| Question | Decision | Recorded in |
+|---|---|---|
+| Merging small shards in v1? | No, it moves to a later version. Searches on a collection that shrank take longer, which is acceptable for now | REQ-028; REQ-010; PRD-001; ADR-005 |
+| How are the fixes checked? | The checking program also covers changes of replicas, then one more full review round, round 3 | DES-007; Reviews |
 
 **Questions these decisions close in approved items.** Their text is unchanged, so they stay `approved`: REQ-008 (HTTP and JSON beside gRPC: no, ADR-010), REQ-016 (credentials that carry a secret: yes, ADR-013), REQ-001 and UX-001 (index settings: ADR-009).
 
@@ -309,11 +317,12 @@ Written at pre-development.
 | 1 | pre-development, design | reliability | D7B-B2: the merge depends on local state, and both shards could accept writes for the same range | ADR-005; REQ-010 AC4 | blocking | Fixed: `Absorb` only after every node reported, and the first decision in A's log counts |
 | 1 | pre-development, design | all | D7A-A1 to A9 and D7B-A1 to A8: error mapping, order of sending and syncing, merge and split failures, membership from the log, handing over, criteria in the testing table, what the program does not cover, order of writes to disk, loss numbers, checks on messages, wording | review reports, round 1 | advisory | Fixed. No new variant for step 8, because `broken-marks-kept` already leaves it out. Dismissed: a variant for old confirmations, because connections keep their order, so the model cannot produce them |
 | 2 | pre-development, design | all | DES-007 round-1 fixes verified by two fresh reviewers: D7A-B1, D7A-B2, D7A-B3, D7B-B1 resolved, and D7B-B2 for its schedule; D7A-A1, A3 and A6 not resolved, some advisories partly | review.md step 4 | — | Recorded |
-| 2 | pre-development, design | requirement-fit | D7A2-B1: a write that waits when leadership is lost returns `UNAVAILABLE` with `outcome_unknown`, which UX-001 defines only for `TIMEOUT` | UX-001 | blocking | Open, fix proposed under Hand-off |
-| 2 | pre-development, design | requirement-fit | D7A2-B2: a new replica starts `damaged` and must ask every current replica for its term, so it can never replace a dead one | REQ-012 AC9, AC15; REQ-011 AC9 | blocking | Open, fix proposed under Hand-off |
-| 2 | pre-development, design | requirement-fit | D7A2-B3: the log of a frozen shard has no entry that ends the freeze, and a cancelled merge can fail requests | REQ-010 AC4; ADR-005 | blocking | Open, depends on smari's decision about merging |
-| 2 | pre-development, design | reliability | D7B2-B1: a replica that loses its data after it reported for a merge applies `Absorb` without the other shard's data and still counts as whole; changes of replicas during a merge are not refused | ADR-016 statements 2, 3, 6; REQ-011 AC2 | blocking | Open, depends on smari's decision about merging |
-| 2 | pre-development, design | all | D7A2-A1 to A11 and D7B2-A1 to A10: order of sending and syncing in one table; call-back and fields of allowances; shards named in errors; missing criteria; where a replica learns its set after total loss; which replica continues after a removal; unmarked numbers; sync of the old log before the new `run` field; handing over against the question before an election; snapshots taken after a split; loss number of new replicas; `continueFrom` and the set in the log; wording of a known limit; how the program is described; batching of questions | review reports, round 2 | advisory | Open |
+| 2 | pre-development, design | requirement-fit | D7A2-B1: a write that waits when leadership is lost returns `UNAVAILABLE` with `outcome_unknown`, which UX-001 defines only for `TIMEOUT` | UX-001 | blocking | Fixed: `TIMEOUT` with `outcome_unknown` |
+| 2 | pre-development, design | requirement-fit | D7A2-B2: a new replica starts `damaged` and must ask every current replica for its term, so it can never replace a dead one | REQ-012 AC9, AC15; REQ-011 AC9 | blocking | Fixed: a new replica has the mark `new` and skips the question. The program checks that a dead replica can be replaced |
+| 2 | pre-development, design | requirement-fit | D7A2-B3: the log of a frozen shard has no entry that ends the freeze, and a cancelled merge can fail requests | REQ-010 AC4; ADR-005 | blocking | Settled by smari's decision: no merging in v1 |
+| 2 | pre-development, design | reliability | D7B2-B1: a replica that loses its data after it reported for a merge applies `Absorb` without the other shard's data and still counts as whole; changes of replicas during a merge are not refused | ADR-016 statements 2, 3, 6; REQ-011 AC2 | blocking | Settled by smari's decision: no merging in v1 |
+| 2 | pre-development, design | all | D7A2-A1 to A11 and D7B2-A1 to A10: order of sending and syncing in one table; call-back and fields of allowances; shards named in errors; missing criteria; where a replica learns its set after total loss; which replica continues after a removal; unmarked numbers; sync of the old log before the new `run` field; handing over against the question before an election; snapshots taken after a split; loss number of new replicas; `continueFrom` and the set in the log; wording of a known limit; how the program is described; batching of questions | review reports, round 2 | advisory | Fixed. The points about merging are settled by smari's decision |
+| — | pre-development, design | — | The extended program found one gap that no review had found: what a replica does when a new leader contradicts an entry it already applied | DES-007 step 11 | — | Fixed |
 
 ## Approvals
 
@@ -323,7 +332,9 @@ Written at pre-development.
 
 ## Hand-off
 
-**2026-12-16, to smari, after round 2 of DES-007.** Four blocking findings, so the two-round limit applies. Branch `cr-002-artemis-v1-design-pre-development`. No fix is applied yet. All four are in parts that the checking program does not cover.
+None open. History, newest first:
+
+**2026-12-16, to smari, after round 2 of DES-007.** Four blocking findings, so the two-round limit applies. Branch `cr-002-artemis-v1-design-pre-development`. All four are in parts that the checking program does not cover.
 
 | Finding | Proposed fix |
 |---|---|
@@ -332,12 +343,10 @@ Written at pre-development.
 | D7A2-B3 | If merging stays: an `Unfreeze` entry in the frozen shard's log, and a limit of 1 s on the freeze |
 | D7B2-B1 | If merging stays: a replica that applies `Absorb` without the other shard's data marks itself `damaged`. Replica changes, splits and other merges on both shards are refused until the outcome is known |
 
-Asked of smari:
+smari moved merging to a later version the same day, and approved the fixes and the checks. Asked of smari:
 
 1. **Merging.** Move merging small shards (REQ-010 AC4) from v1 to later (recommended), or keep it in v1? Without it, a collection that shrinks a lot keeps more shards than it needs, and its searches contact more of them.
 2. **Review.** Extend the checking program to changes of replicas, and to merges if they stay. Then one more full round (recommended)?
-
-History:
 
 **2026-12-16, to smari, after round 4 of the architecture step.** One blocking finding, R4-B1, in a sentence of ADR-016 rewritten after round 3. It and the eight advisories are fixed on branch `cr-002-artemis-v1-design-pre-development`, and no reviewer has seen these fixes. Asked of smari: go on to the designs, with these fixes checked in the review of DES-007 (recommended), or run another review first? smari chose to go on the same day.
 

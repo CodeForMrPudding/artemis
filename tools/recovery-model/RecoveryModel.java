@@ -14,9 +14,10 @@ import java.util.stream.IntStream;
 /**
  * Checks the recovery steps of DES-007 against the statements of ADR-016.
  *
- * <p>It explores every order of elections, copies, confirmations, crashes, power losses and damage for a
- * Raft group of one to three replicas, within the limits given, and walks at random through a group of five.
- * In every state it reaches it checks safety, and that the group recovers once faults stop.
+ * <p>It explores every order of elections, copies, confirmations, crashes, power losses, damage and changes of
+ * replicas for one to three nodes, within the limits given, and walks at random through groups of up to five.
+ * In the states it reaches it checks safety, that the group recovers once faults stop, and that a replica that
+ * never returns can be replaced.
  *
  * <p>Run one case at a time: {@code java -Xmx3g -XX:ActiveProcessorCount=6 tools/recovery-model/RecoveryModel.java <case>}; {@code list}
  * names them. A case named {@code broken-...} contains a deliberate mistake, and passes when the checker finds it.
@@ -37,21 +38,51 @@ public final class RecoveryModel {
         TAIL_CUT_NOT_MARKED,       // B3-A2: a confirmed entry cut from the end is not noticed
         PROMISE_FORGOTTEN,         // found by this program: a replica that lost its term and vote does not ask for terms
         READS_COUNT_INCOMPLETE,    // D7B-B1: a read is confirmed by a replica that lost its term
-        MARK_REMOVED_UNCHECKED     // a late message removes the mark after the replica lost data again
+        MARK_REMOVED_UNCHECKED,    // a late message removes the mark after the replica lost data again
+        NEW_ASKS,                  // D7A2-B2: a new replica waits for the term of the dead one it replaces
+        CHANGE_NOT_SYNCED,         // a change of replicas is synced only with the interval
+        NO_JOINT_SET,              // the new set replaces the old one in a single entry
+        FINAL_TOO_EARLY,           // the final set is appended before the joint one is committed
+        APPLIED_REPLACED,          // found by this program: a follower lets the leader replace entries it applied
+        LEARNER_AHEAD,             // found by this program: one that joins gets entries that are not committed
+        REMOVAL_COUNTS_ONE_LESS    // a removal without a majority is called safe with one replica too few
     }
 
     static final int F = 0, C = 1, L = 2;                 // follower, candidate, leader
     static final int WHOLE = 0, UNPROVEN = 1, DAMAGED = 2; // mark on disk
+    static final int NEW = 3;                              // damaged, but it never voted: a replica that joins
 
-    record Limits(int n, int maxTerm, int maxEntries, int maxFaults, boolean interval, boolean policySwitch) {
-        int majority() {
-            return n / 2 + 1;
+    /** Sets of replicas are bit masks. start is the first set, targets are the sets it may be changed to. */
+    record Limits(int n, int maxTerm, int maxEntries, int maxFaults, boolean interval, boolean policySwitch,
+                  int start, int... targets) {
+        Limits(int n, int maxTerm, int maxEntries, int maxFaults, boolean interval, boolean policySwitch) {
+            this(n, maxTerm, maxEntries, maxFaults, interval, policySwitch, (1 << n) - 1);
         }
+
+        boolean changes() {
+            return targets.length > 0;
+        }
+    }
+
+    /** More than half of the set. An empty set, the old one outside a joint change, asks for nothing. */
+    static boolean majority(int set, int have) {
+        return set == 0 || 2 * Integer.bitCount(set & have) > Integer.bitCount(set);
+    }
+
+    static boolean lessThanMajority(int set, int have) {
+        return set == 0 || !majority(set, have);
     }
 
     static final class Violation extends RuntimeException {
         Violation(String message) {
             super(message, null, false, false);
+        }
+    }
+
+    /** Disks lost a confirmed change of replicas on a majority of a set: the accepted limit. This order ends here. */
+    static final class AcceptedLoss extends RuntimeException {
+        AcceptedLoss() {
+            super(null, null, false, false);
         }
     }
 
@@ -94,6 +125,8 @@ public final class RecoveryModel {
         int[] committed;                                   // ghost: position -> entry id, 0 = none
         int[] committedIn;                                 // ghost: position -> term of the leader that committed it
         int[] leaderOf;                                    // ghost: term -> leader + 1
+        int[] oldSet, newSet;                              // entry id -> replicas it sets; both when joint, 0 = none
+        int restarts;                                      // removals after which one replica continued alone
 
         State(Limits lim) {
             this.lim = lim;
@@ -104,7 +137,13 @@ public final class RecoveryModel {
                 p.interval = lim.interval;
                 p.log = new int[e];
                 clearVolatile(p, lim.n);
+                if ((lim.start >> i & 1) == 0) {
+                    p.mark = NEW;
+                    p.loss = 1;
+                }
             }
+            oldSet = new int[e];
+            newSet = new int[e];
             termOf = new int[e];
             lostBy = new int[e];
             damagedBy = new int[e];
@@ -133,6 +172,70 @@ public final class RecoveryModel {
             p.ackMark = new int[n];
         }
 
+        /** Position of the newest entry that sets the replicas, 0 for the first set. Committed or not. */
+        int setAt(Replica p) {
+            int at = p.len;
+            while (at > 0 && newSet[p.log[at]] == 0) {
+                at--;
+            }
+            return at;
+        }
+
+        int now(Replica p) {
+            int at = setAt(p);
+            return at == 0 ? lim.start : newSet[p.log[at]];
+        }
+
+        /** The old set of a joint change, otherwise 0. A removal writes the same set twice, and is not joint. */
+        int before(Replica p) {
+            int id = p.log[setAt(p)];
+            return oldSet[id] == newSet[id] ? 0 : oldSet[id];
+        }
+
+        int members(Replica p) {
+            return now(p) | before(p);
+        }
+
+        boolean majorities(Replica p, int have) {
+            return majority(now(p), have) && majority(before(p), have);
+        }
+
+        boolean lessThanMajorities(Replica p, int have) {
+            return lessThanMajority(now(p), have) && lessThanMajority(before(p), have);
+        }
+
+        /** Every replica the log has named since the last removal. Numbers of replicas are never used again. */
+        int everNamed(Replica p) {
+            int all = 0;
+            for (int at = p.len; at > 0; at--) {
+                int id = p.log[at];
+                all |= oldSet[id] | newSet[id];
+                if (newSet[id] != 0 && oldSet[id] == newSet[id]) {
+                    return all;
+                }
+            }
+            return all | lim.start;
+        }
+
+        /** Does its own log tell this replica who the replicas are, and that it is one of them? */
+        boolean belongs(int i) {
+            Replica p = r[i];
+            if (p.mark == NEW || p.len == 0 && p.mark == DAMAGED || (members(p) >> i & 1) == 0) {
+                return false;
+            }
+            int seen = 0;
+            for (int at = 1; at <= p.len; at++) {
+                int id = p.log[at];
+                seen += newSet[id] != 0 && oldSet[id] == newSet[id] ? 1 : 0;
+            }
+            return seen == restarts;                       // replicas from before a removal had other numbers
+        }
+
+        /** Not used yet: no fault can hit it. */
+        boolean idle(int i) {
+            return r[i].mark == NEW && r[i].len == 0;
+        }
+
         State copy() {
             State s = new State(lim);
             s.entries = entries;
@@ -143,6 +246,9 @@ public final class RecoveryModel {
             s.committed = committed.clone();
             s.committedIn = committedIn.clone();
             s.leaderOf = leaderOf.clone();
+            s.oldSet = oldSet.clone();
+            s.newSet = newSet.clone();
+            s.restarts = restarts;
             for (int i = 0; i < lim.n; i++) {
                 Replica a = r[i], b = s.r[i];
                 b.term = a.term; b.votedFor = a.votedFor; b.len = a.len; b.synced = a.synced;
@@ -159,8 +265,9 @@ public final class RecoveryModel {
 
         /** Room for a longer run, used by the recovery check, which must not stop at the limits. */
         State widened() {
-            State s = new State(new Limits(lim.n, lim.maxTerm + 12, lim.maxEntries + 24, lim.maxFaults,
-                    lim.interval, lim.policySwitch));
+            int more = lim.changes() ? 2 : 1;
+            State s = new State(new Limits(lim.n, lim.maxTerm + 12 * more, lim.maxEntries + 24 * more, lim.maxFaults,
+                    lim.interval, lim.policySwitch, lim.start, lim.targets));
             State c = copy();
             s.entries = c.entries;
             s.faults = c.faults;
@@ -170,6 +277,9 @@ public final class RecoveryModel {
             System.arraycopy(c.committed, 0, s.committed, 0, c.committed.length);
             System.arraycopy(c.committedIn, 0, s.committedIn, 0, c.committedIn.length);
             System.arraycopy(c.leaderOf, 0, s.leaderOf, 0, c.leaderOf.length);
+            System.arraycopy(c.oldSet, 0, s.oldSet, 0, c.oldSet.length);
+            System.arraycopy(c.newSet, 0, s.newSet, 0, c.newSet.length);
+            s.restarts = c.restarts;
             for (int i = 0; i < lim.n; i++) {
                 int[] wide = s.r[i].log;
                 System.arraycopy(c.r[i].log, 0, wide, 0, c.r[i].log.length);
@@ -209,7 +319,7 @@ public final class RecoveryModel {
                 place[order[i]] = i;
             }
             int n = lim.n, e = lim.maxEntries + 1;
-            byte[] out = new byte[2 + 5 * e + lim.maxTerm + 1 + n * (11 + e + 9 * n)];
+            byte[] out = new byte[2 + 5 * e + lim.maxTerm + 1 + n * (11 + e + 9 * n) + (lim.changes() ? 2 + 2 * e : 0)];
             int[] at = {0};
             put(out, at, entries);
             put(out, at, faults);
@@ -218,24 +328,21 @@ public final class RecoveryModel {
                     put(out, at, v);
                 }
             }
-            for (int[] x : new int[][]{lostBy, damagedBy}) {
+            for (int[] x : lim.changes() ? new int[][]{lostBy, damagedBy, oldSet, newSet} : new int[][]{lostBy, damagedBy}) {
                 for (int v : x) {
-                    int mask = 0;
-                    for (int i = 0; i < n; i++) {
-                        mask |= (v >> i & 1) << place[i];
-                    }
-                    put(out, at, mask);
+                    put(out, at, renamed(v, place));
                 }
+            }
+            if (lim.changes()) {
+                put(out, at, renamed(lim.start, place));   // only orders that keep the first set give the same state
+                put(out, at, restarts);
             }
             for (int v : leaderOf) {
                 put(out, at, v == 0 ? 0 : place[v - 1] + 1);
             }
             for (int o : order) {
                 Replica p = r[o];
-                int heard = 0;
-                for (int i = 0; i < n; i++) {
-                    heard |= (p.heard >> i & 1) << place[i];
-                }
+                int heard = renamed(p.heard, place);
                 int[] own = {p.term, p.votedFor < 0 ? -1 : place[p.votedFor], p.len, p.synced, p.mark, p.loss,
                         (p.interval ? 1 : 0) | (p.powerLost ? 2 : 0) | (p.up ? 4 : 0) | (p.full ? 8 : 0),
                         p.role, p.commit, p.noop, heard};
@@ -257,15 +364,32 @@ public final class RecoveryModel {
             return out;
         }
 
+        private static int renamed(int set, int[] place) {
+            int out = 0;
+            for (int i = 0; i < place.length; i++) {
+                out |= (set >> i & 1) << place[i];
+            }
+            return out;
+        }
+
         static State unpack(Limits lim, byte[] in) {
             State s = new State(lim);
             int at = 0, n = lim.n;
             s.entries = in[at++];
             s.faults = in[at++];
-            for (int[] x : new int[][]{s.termOf, s.committed, s.committedIn, s.lostBy, s.damagedBy, s.leaderOf}) {
+            for (int[] x : lim.changes()
+                    ? new int[][]{s.termOf, s.committed, s.committedIn, s.lostBy, s.damagedBy, s.oldSet, s.newSet}
+                    : new int[][]{s.termOf, s.committed, s.committedIn, s.lostBy, s.damagedBy}) {
                 for (int i = 0; i < x.length; i++) {
                     x[i] = in[at++];
                 }
+            }
+            if (lim.changes()) {
+                at++;
+                s.restarts = in[at++];
+            }
+            for (int i = 0; i < s.leaderOf.length; i++) {
+                s.leaderOf[i] = in[at++];
             }
             for (Replica p : s.r) {
                 p.term = in[at++]; p.votedFor = in[at++]; p.len = in[at++]; p.synced = in[at++];
@@ -321,16 +445,21 @@ public final class RecoveryModel {
     /** A replica without a leader starts an election. An incomplete one can only win a full election. */
     boolean campaign(State s, int i) {
         Replica p = s.r[i];
-        if (!p.up || p.role == L || p.term >= s.lim.maxTerm) {
+        if (!p.up || p.role == L || p.term >= s.lim.maxTerm || !s.belongs(i)) {
             return false;
         }
         p.term++;
         p.votedFor = i;
         p.role = C;
         State.clearRole(p, s.lim.n);
-        p.got = (p.mark + 1) << 2 * i;
+        p.got = kind(p) << 2 * i;
         p.voteLoss[i] = p.loss;
         return true;
+    }
+
+    /** What a vote says about the voter: its mark plus one. One that still joins holds no more than a damaged one. */
+    static int kind(Replica p) {
+        return Math.min(p.mark, DAMAGED) + 1;
     }
 
     /** Voter v answers candidate c. The vote names the voter's mark and loss number, and may arrive late. */
@@ -348,7 +477,7 @@ public final class RecoveryModel {
         }
         if (upToDate(s, cand, p)) {
             p.votedFor = c;
-            cand.granted |= (p.mark + 1) << 2 * v;
+            cand.granted |= kind(p) << 2 * v;
             cand.voteLoss[v] = p.loss;
             return true;
         }
@@ -366,24 +495,27 @@ public final class RecoveryModel {
         return true;
     }
 
-    /** Wins with whole replicas forming a majority, or with every replica and fewer than a majority damaged. */
+    /**
+     * Wins with whole replicas forming a majority, or with every replica and fewer than a majority damaged. The
+     * candidate's own log says who the replicas are; in a joint change both sets must agree.
+     */
     boolean win(State s, int c) {
         Replica p = s.r[c];
         if (!p.up || p.role != C || s.entries >= s.lim.maxEntries) {
             return false;
         }
-        int whole = 0, damaged = 0, all = 0;
+        int whole = 0, damaged = 0, voted = 0, members = s.members(p);
         for (int i = 0; i < s.lim.n; i++) {
             int kind = (p.got >> 2 * i & 3) - 1;
             if (kind >= 0) {
-                all++;
-                whole += kind == WHOLE || is(Mutant.INCOMPLETE_VOTES) ? 1 : 0;
-                damaged += kind == DAMAGED ? 1 : 0;
+                voted |= 1 << i;
+                whole |= kind == WHOLE || is(Mutant.INCOMPLETE_VOTES) ? 1 << i : 0;
+                damaged |= kind == DAMAGED ? 1 << i : 0;
             }
         }
-        boolean normal = whole >= s.lim.majority() && (p.mark == WHOLE || is(Mutant.INCOMPLETE_VOTES));
-        boolean full = all == s.lim.n && !is(Mutant.NO_FULL_ELECTION)
-                && (damaged < s.lim.majority() || is(Mutant.FULL_IGNORES_DAMAGE));
+        boolean normal = s.majorities(p, whole) && (p.mark == WHOLE || is(Mutant.INCOMPLETE_VOTES));
+        boolean full = (voted & members) == members && !is(Mutant.NO_FULL_ELECTION)
+                && (s.lessThanMajorities(p, damaged) || is(Mutant.FULL_IGNORES_DAMAGE));
         if (!normal && !full) {
             return false;
         }
@@ -398,9 +530,13 @@ public final class RecoveryModel {
             p.mark = WHOLE;
             p.heard = 0;
         }
-        append(s, p);
+        append(s, p, 0, 0);
         p.noop = p.len;
         for (int i = 0; i < s.lim.n; i++) {
+            if ((members >> i & 1) == 0) {                 // a joining replica: nothing is known of it yet
+                p.voteLoss[i] = 0;
+                continue;
+            }
             p.counted[i] = i != c;
             if (p.full && i != c) {                       // everyone's loss up to the election is settled by it
                 p.seen[i] = p.voteLoss[i];
@@ -411,13 +547,20 @@ public final class RecoveryModel {
         return true;
     }
 
-    static void append(State s, Replica p) {
+    void append(State s, Replica p, int oldSet, int newSet) {
         int id = ++s.entries;
         s.termOf[id] = p.term;
+        s.oldSet[id] = oldSet;
+        s.newSet[id] = newSet;
         p.log[++p.len] = id;
-        if (!p.interval) {
+        if (syncedAtOnce(s, p, id)) {
             p.synced = p.len;
         }
+    }
+
+    /** A change of replicas is synced at once under every policy, and with it everything before it. */
+    boolean syncedAtOnce(State s, Replica p, int id) {
+        return !p.interval || s.newSet[id] != 0 && !is(Mutant.CHANGE_NOT_SYNCED);
     }
 
     boolean write(State s, int l) {
@@ -425,14 +568,115 @@ public final class RecoveryModel {
         if (!p.up || p.role != L || s.entries >= s.lim.maxEntries) {
             return false;
         }
-        append(s, p);
+        append(s, p, 0, 0);
         return true;
+    }
+
+    // ---------------------------------------------------------------- changing replicas
+
+    /** The leader starts a change: every new replica must be whole, and the change before must be finished. */
+    boolean change(State s, int l, int target) {
+        Replica a = s.r[l];
+        if (!a.up || a.role != L || s.entries >= s.lim.maxEntries || s.before(a) != 0 || s.now(a) == target
+                || a.commit < s.setAt(a) || a.commit < a.noop) {
+            return false;
+        }
+        int joining = target & ~s.now(a);
+        if ((joining & s.everNamed(a)) != 0) {
+            return false;
+        }
+        for (int f = 0; f < s.lim.n; f++) {
+            if ((joining >> f & 1) != 0 && !a.counted[f]) {
+                return false;
+            }
+        }
+        append(s, a, is(Mutant.NO_JOINT_SET) ? 0 : s.now(a), target);
+        return true;
+    }
+
+    /** With the joint set committed, the leader appends the final one. A leader outside it first hands over. */
+    boolean finish(State s, int l) {
+        Replica a = s.r[l];
+        if (!a.up || a.role != L || s.entries >= s.lim.maxEntries || s.before(a) == 0 || (s.now(a) >> l & 1) == 0
+                || a.commit < s.setAt(a) && !is(Mutant.FINAL_TOO_EARLY)) {
+            return false;
+        }
+        append(s, a, 0, s.now(a));
+        return true;
+    }
+
+    /**
+     * Dead nodes are removed although no majority of whole replicas is left. With n replicas and majority m it is
+     * called safe when n - m + 1 whole ones answer, in each set. The most complete of them goes on alone; the cluster
+     * records shut the others out, and they can only join again as new ones.
+     */
+    boolean continueFrom(State s, int c) {
+        Replica p = s.r[c];
+        if (!p.up || p.mark != WHOLE || !s.belongs(c) || s.entries >= s.lim.maxEntries || p.term >= s.lim.maxTerm) {
+            return false;
+        }
+        int whole = 0, answer = 0;
+        for (int i = 0; i < s.lim.n; i++) {
+            Replica q = s.r[i];
+            if (q.up && q.mark == WHOLE && (s.members(p) >> i & 1) != 0) {
+                whole |= 1 << i;
+                answer |= upToDate(s, p, q) ? 1 << i : 0;  // any answering group whose most complete replica is c
+            }
+        }
+        int less = is(Mutant.REMOVAL_COUNTS_ONE_LESS) ? 1 : 0;
+        if (s.majorities(p, whole) || !enough(s.now(p), answer, less) || !enough(s.before(p), answer, less)) {
+            return false;
+        }
+        for (int i = 1; i < s.committed.length; i++) {
+            if (s.committed[i] != 0 && (i > p.len || p.log[i] != s.committed[i])) {
+                throw new Violation("a removal called safe loses the entry committed at position " + i);
+            }
+        }
+        for (int i = 0; i < s.lim.n; i++) {
+            if (i != c) {
+                Replica q = s.r[i];
+                q.term = q.len = q.synced = 0;
+                q.votedFor = -1;
+                q.mark = NEW;
+                q.loss = 1;
+                q.interval = s.lim.interval;
+                q.powerLost = false;
+                q.up = true;
+                q.toldLoss = q.toldAt = q.toldEntry = 0;
+                Arrays.fill(q.log, 0);
+                State.clearVolatile(q, s.lim.n);
+                for (int k = 0; k < s.lostBy.length; k++) {
+                    s.lostBy[k] &= ~(1 << i);
+                    s.damagedBy[k] &= ~(1 << i);
+                }
+            }
+        }
+        p.term++;
+        p.votedFor = c;
+        State.clearVolatile(p, s.lim.n);
+        append(s, p, 1 << c, 1 << c);
+        s.restarts++;
+        Arrays.fill(s.leaderOf, 0);
+        for (int i = 1; i <= p.len; i++) {                 // everything in its log now counts as committed
+            if (s.committed[i] == 0) {
+                s.committed[i] = p.log[i];
+                s.committedIn[i] = p.term;
+            }
+        }
+        p.commit = p.len;
+        return true;
+    }
+
+    static boolean enough(int set, int answer, int less) {
+        int n = Integer.bitCount(set);
+        return set == 0 || Integer.bitCount(set & answer) >= n - (n / 2 + 1) + 1 - less;
     }
 
     /** The leader sends the first entry the follower lacks. The confirmation arrives later, or never. */
     boolean copy(State s, int l, int f, boolean confirm) {
         Replica a = s.r[l], b = s.r[f];
-        if (l == f || !a.up || !b.up || a.role != L || b.term > a.term) {
+        if (l == f || !a.up || !b.up || a.role != L || b.term > a.term
+                || (s.everNamed(a) & ~s.members(a) & 1 << f) != 0) {   // nothing goes to a replica that left
             return false;
         }
         if (b.term < a.term || b.role != F) {
@@ -442,13 +686,20 @@ public final class RecoveryModel {
         while (same < a.len && same < b.len && a.log[same + 1] == b.log[same + 1]) {
             same++;
         }
-        if (same < a.len) {
+        if (same < Math.min(b.commit, a.len) && !is(Mutant.APPLIED_REPLACED)) {
+            startOver(s, f, same);                         // the leader contradicts what it applied
+            same = 0;
+        }
+        boolean votes = (s.members(a) >> f & 1) != 0;      // one that joins gets only what is committed
+        if (same < (votes || is(Mutant.LEARNER_AHEAD) ? a.len : a.commit)) {
             for (int i = same + 1; i <= b.len; i++) {
                 b.log[i] = 0;
             }
             b.len = ++same;
             b.log[same] = a.log[same];
-            b.synced = b.interval ? Math.min(b.synced, same - 1) : same;
+            b.synced = syncedAtOnce(s, b, b.log[same]) ? same : Math.min(b.synced, same - 1);
+            s.lostBy[b.log[same]] &= ~(1 << f);
+            s.damagedBy[b.log[same]] &= ~(1 << f);
         }
         advance(s, b, Math.min(a.commit, same));
         if (confirm) {
@@ -458,6 +709,23 @@ public final class RecoveryModel {
             a.ackMark[f] = b.mark;
         }
         return true;
+    }
+
+    /**
+     * A follower applied entries that the leader's log does not have, so disks lost them on a majority. It cannot undo
+     * them: it marks itself and rebuilds, as after damage. It still knows its term and vote.
+     */
+    static void startOver(State s, int f, int same) {
+        Replica b = s.r[f];
+        for (int i = same + 1; i <= b.commit; i++) {
+            if (s.committed[i] == b.log[i]) {
+                throw new Violation("a leader replaces the entry committed at position " + i);
+            }
+        }
+        cut(s, f, 0);
+        b.mark = b.mark == NEW ? NEW : DAMAGED;
+        b.loss++;
+        b.commit = b.heard = 0;
     }
 
     /** The leader takes in a confirmation. One from before the follower's last loss is ignored. */
@@ -487,7 +755,8 @@ public final class RecoveryModel {
     /** A damaged replica may have promised a term that it forgot, so it takes over the term of every other one. */
     boolean askTerm(State s, int f, int i) {
         Replica p = s.r[f], other = s.r[i];
-        if (f == i || !p.up || !other.up || p.mark != DAMAGED || (p.heard >> i & 1) != 0) {
+        if (f == i || !p.up || !other.up || !mustAsk(p) || (p.heard >> i & 1) != 0
+                || p.len == 0 || (s.members(p) >> i & 1) == 0) {      // it learns from the log whom to ask
             return false;
         }
         if (other.term > p.term) {
@@ -497,11 +766,17 @@ public final class RecoveryModel {
         return true;
     }
 
+    /** One that joins has never voted, so it has no promise to remember. */
+    boolean mustAsk(Replica p) {
+        return p.mark == DAMAGED || p.mark == NEW && is(Mutant.NEW_ASKS);
+    }
+
     /** May the leader tell follower f that it counts again? */
     boolean mayCount(State s, int l, int f) {
         Replica a = s.r[l];
         if (l == f || !a.up || a.role != L || a.counted[f] || a.match[f] < a.barrier[f]
-                || is(Mutant.MARKS_KEPT_AFTER_FULL) && a.full) {
+                || is(Mutant.MARKS_KEPT_AFTER_FULL) && a.full
+                || (s.members(a) >> f & 1) == 0 && a.seen[f] == 0) {   // it has not heard from this joining one
             return false;
         }
         boolean settledByElection = a.full && a.seen[f] == a.voteLoss[f];
@@ -517,8 +792,8 @@ public final class RecoveryModel {
         if (!is(Mutant.MARK_REMOVED_UNCHECKED) && (b.loss != loss || b.len < at || at > 0 && b.log[at] != entry)) {
             return false;
         }
-        boolean askedAll = (b.heard | 1 << f) == (1 << s.lim.n) - 1;
-        if (b.mark == DAMAGED && !askedAll && !is(Mutant.PROMISE_FORGOTTEN)) {
+        boolean askedAll = (s.members(b) & ~(b.heard | 1 << f)) == 0;
+        if (mustAsk(b) && !askedAll && !is(Mutant.PROMISE_FORGOTTEN)) {
             return false;
         }
         b.synced = b.len;
@@ -559,11 +834,11 @@ public final class RecoveryModel {
             return false;
         }
         for (int at = a.len; at > a.commit && s.termOf[a.log[at]] == a.term; at--) {
-            int holders = a.mark == WHOLE ? 1 : 0;
+            int holders = a.mark == WHOLE ? 1 << l : 0;
             for (int i = 0; i < s.lim.n; i++) {
-                holders += i != l && a.counted[i] && a.match[i] >= at ? 1 : 0;
+                holders |= i != l && a.counted[i] && a.match[i] >= at ? 1 << i : 0;
             }
-            if (holders >= s.lim.majority()) {
+            if (s.majorities(a, holders)) {
                 for (int i = a.commit + 1; i <= at; i++) {
                     int known = s.committed[i];
                     if (known != 0 && known != a.log[i]) {
@@ -613,7 +888,7 @@ public final class RecoveryModel {
 
     boolean kill(State s, int i) {
         Replica p = s.r[i];
-        if (!p.up) {
+        if (!p.up || s.idle(i)) {
             return false;
         }
         p.up = false;
@@ -624,8 +899,16 @@ public final class RecoveryModel {
     /** The host loses power: entries not synced may be gone, from the end backwards. */
     boolean powerLoss(State s, int i, int keep) {
         Replica p = s.r[i];
-        if (keep < p.synced || keep > p.len || !p.up && p.powerLost) {
+        if (keep < p.synced || keep > p.len || !p.up && p.powerLost || s.idle(i)) {
             return false;
+        }
+        for (int k = keep + 1; k <= p.len; k++) {
+            if (s.newSet[p.log[k]] != 0) {                 // only with CHANGE_NOT_SYNCED; nothing excuses this loss
+                int id = p.log[k], known = s.lostBy[id];
+                cut(s, i, keep);
+                s.lostBy[id] = known;
+                break;
+            }
         }
         cut(s, i, keep);
         p.powerLost = true;
@@ -647,6 +930,9 @@ public final class RecoveryModel {
     /** The whole directory is damaged or gone: log, term and vote. */
     boolean damage(State s, int i) {
         Replica p = s.r[i];
+        if (s.idle(i)) {
+            return false;
+        }
         for (int k = 1; k <= p.len; k++) {
             s.damagedBy[p.log[k]] |= 1 << i;
         }
@@ -664,7 +950,9 @@ public final class RecoveryModel {
     boolean logDamage(State s, int i) {
         Replica p = s.r[i];
         int term = p.term, votedFor = p.votedFor;
-        damage(s, i);
+        if (!damage(s, i)) {
+            return false;
+        }
         p.term = term;
         p.votedFor = votedFor;
         return true;
@@ -675,6 +963,10 @@ public final class RecoveryModel {
         Replica p = s.r[i];
         if (p.len == 0) {
             return false;
+        }
+        int last = p.log[p.len];
+        if (s.newSet[last] != 0 && s.oldSet[last] == s.newSet[last]) {
+            throw new AcceptedLoss();                      // the only replica after a removal forgot the removal
         }
         cut(s, i, p.len - 1);
         if (!is(Mutant.TAIL_CUT_NOT_MARKED)) {
@@ -710,8 +1002,8 @@ public final class RecoveryModel {
     // ---------------------------------------------------------------- what must hold
 
     /**
-     * A new leader holds every entry committed in an earlier term. The only exception: faults on a majority took
-     * the entry, not all of them damaged directories, and no replica holds it any more.
+     * A new leader holds every entry committed in an earlier term. The only exception: in one of its sets of replicas,
+     * faults on a majority took the entry, not all of them damaged directories, and no replica of its sets holds it.
      */
     static void checkLeader(State s, int c) {
         Replica p = s.r[c];
@@ -719,23 +1011,41 @@ public final class RecoveryModel {
             throw new Violation("two leaders in term " + p.term);
         }
         s.leaderOf[p.term] = c + 1;
+        for (int id = 1; id <= s.entries; id++) {          // a change of replicas counts from when it is confirmed
+            if (s.newSet[id] != 0 && !holds(p, id) && (excused(s, s.now(p), id) || excused(s, s.before(p), id))) {
+                throw new AcceptedLoss();                  // the old and the new set now act without each other
+            }
+        }
         for (int i = 1; i < s.committed.length; i++) {
             int id = s.committed[i];
             if (id == 0 || s.committedIn[i] >= p.term || i <= p.len && p.log[i] == id) {
                 continue;
             }
             for (int q = 0; q < s.lim.n; q++) {
-                if (i <= s.r[q].len && s.r[q].log[i] == id) {
+                if ((s.members(p) >> q & 1) != 0 && i <= s.r[q].len && s.r[q].log[i] == id) {
                     throw new Violation("leader " + c + " lacks a committed entry that replica " + q + " holds");
                 }
             }
-            if (Integer.bitCount(s.lostBy[id]) < s.lim.majority()
-                    || Integer.bitCount(s.damagedBy[id]) >= s.lim.majority()) {
-                throw new Violation("leader " + c + " lacks a committed entry that faults on "
-                        + Integer.bitCount(s.lostBy[id]) + " replica(s) took away");
+            if (!excused(s, s.now(p), id) && !excused(s, s.before(p), id)) {
+                throw new Violation("leader " + c + " lacks a committed "
+                        + (s.newSet[id] != 0 ? "change of replicas" : "entry") + " that faults on "
+                        + Integer.bitCount(s.lostBy[id] & s.members(p)) + " replica(s) took away");
             }
             s.committed[i] = s.committedIn[i] = 0;
         }
+    }
+
+    static boolean holds(Replica p, int id) {
+        for (int at = 1; at <= p.len; at++) {
+            if (p.log[at] == id) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean excused(State s, int set, int id) {
+        return set != 0 && majority(set, s.lostBy[id]) && lessThanMajority(set, s.damagedBy[id]);
     }
 
     /**
@@ -748,13 +1058,13 @@ public final class RecoveryModel {
             if (!a.up || a.role != L || a.commit < a.noop) {
                 continue;
             }
-            int confirm = a.mark == WHOLE ? 1 : 0;
+            int confirm = a.mark == WHOLE ? 1 << l : 0;
             for (int f = 0; f < s.lim.n; f++) {
                 Replica b = s.r[f];
-                confirm += f != l && b.up && b.term <= a.term
-                        && (b.mark == WHOLE || is(Mutant.READS_COUNT_INCOMPLETE)) ? 1 : 0;
+                confirm |= f != l && b.up && b.term <= a.term
+                        && (b.mark == WHOLE || is(Mutant.READS_COUNT_INCOMPLETE)) ? 1 << f : 0;
             }
-            if (confirm < s.lim.majority()) {
+            if (!s.majorities(a, confirm)) {
                 continue;
             }
             for (int i = 1; i < s.committed.length; i++) {
@@ -765,23 +1075,72 @@ public final class RecoveryModel {
         }
     }
 
-    /** Statement 5: once faults stop and everyone is reachable, the group writes again and no mark stays. */
+    /** Statement 5: once faults stop, the group writes again. With changes: also when one replica never returns. */
     void checkRecovers(State from) {
-        if (is(Mutant.INCOMPLETE_VOTES)) {
-            return;                                        // this mistake has to show as a lost entry
+        if (is(Mutant.INCOMPLETE_VOTES) || is(Mutant.NO_JOINT_SET)) {
+            return;                                        // these mistakes have to show as a lost entry
         }
-        State s = from.widened();
-        int n = s.lim.n, damaged = 0;
+        try {
+            settle(from.widened(), -1);
+            for (int dead = 0; from.lim.changes() && dead < from.lim.n; dead++) {
+                settle(from.widened(), dead);
+            }
+        } catch (AcceptedLoss e) {
+            // the accepted limit, found on the way
+        }
+    }
+
+    /**
+     * Without a dead replica, everyone is reachable: no mark stays and a change that was under way is finished. A dead
+     * one stays down. If the others are whole majorities, the group goes on and puts a joining replica in its place.
+     */
+    private void settle(State s, int dead) {
+        int n = s.lim.n, whole = 0, damaged = 0, spare = -1;
         for (int i = 0; i < n; i++) {
-            restart(s, i, s.r[i].interval);
-            damaged += s.r[i].mark == DAMAGED ? 1 : 0;
+            if (i != dead) {
+                restart(s, i, s.r[i].interval);
+                whole |= s.r[i].mark == WHOLE ? 1 << i : 0;
+                damaged |= s.r[i].mark == DAMAGED ? 1 << i : 0;
+            }
         }
-        if (damaged >= s.lim.majority()) {
-            return;
+        if (dead < 0) {
+            boolean any = false;
+            for (int i = 0; i < n; i++) {
+                if (s.belongs(i)) {
+                    any = true;
+                    if (!s.lessThanMajorities(s.r[i], damaged)) {
+                        return;
+                    }
+                }
+            }
+            if (!any) {
+                return;
+            }
+        } else {
+            s.r[dead].up = false;
+            State.clearVolatile(s.r[dead], n);
+            int best = -1;
+            for (int i = 0; i < n; i++) {
+                if ((whole >> i & 1) != 0 && s.belongs(i) && (best < 0 || !upToDate(s, s.r[best], s.r[i]))) {
+                    best = i;
+                }
+            }
+            if (best < 0 || (s.members(s.r[best]) >> dead & 1) == 0 || !s.majorities(s.r[best], whole)) {
+                return;
+            }
+            for (int i = 0; i < n; i++) {
+                Replica p = s.r[i];
+                if (i != dead && (p.mark == NEW || p.mark == WHOLE) && (s.everNamed(s.r[best]) >> i & 1) == 0) {
+                    spare = i;
+                }
+            }
         }
-        for (int round = 0; round < 8; round++) {
+        for (int round = 0; round < (s.lim.changes() ? 12 : 8); round++) {
             int l = -1, highest = 0;
             for (int i = 0; i < n; i++) {
+                if (i == dead) {
+                    continue;
+                }
                 highest = Math.max(highest, s.r[i].term);
                 if (s.r[i].role == L && (l < 0 || s.r[i].term > s.r[l].term)) {
                     l = i;
@@ -791,33 +1150,37 @@ public final class RecoveryModel {
                 follow(s, s.r[l], highest);
                 continue;
             }
-            if (l < 0) {
-                for (int c = 0; c < n && l < 0; c++) {
-                    s.r[c].term = Math.max(s.r[c].term, highest);
-                    if (s.r[c].role == L || !campaign(s, c)) {
-                        continue;
-                    }
-                    highest = s.r[c].term;
-                    for (int v = 0; v < n; v++) {
-                        vote(s, c, v);
-                        receiveVote(s, c, v);
-                    }
-                    l = win(s, c) ? c : -1;
-                }
-                if (l < 0) {
+            for (int turn = 0; turn < 2 * n && l < 0; turn++) {
+                int c = turn % n;                          // first those that stay after a change, then the others
+                if (c == dead || (s.now(s.r[c]) >> c & 1) == turn / n) {
                     continue;
                 }
+                s.r[c].term = Math.max(s.r[c].term, highest);
+                if (s.r[c].role == L || !campaign(s, c)) {
+                    continue;
+                }
+                highest = s.r[c].term;
+                for (int v = 0; v < n; v++) {
+                    vote(s, c, v);
+                    receiveVote(s, c, v);
+                }
+                l = win(s, c) ? c : -1;
             }
-            int before = s.r[l].commit;
+            if (l < 0) {
+                continue;
+            }
+            Replica a = s.r[l];
+            int before = a.commit;
             for (int pass = 0; pass < 4; pass++) {
                 write(s, l);
                 for (int f = 0; f < n; f++) {
-                    for (int k = 0; k <= s.r[l].len; k++) {
+                    if (f == l || f == dead || f != spare && (s.members(a) >> f & 1) == 0) {
+                        continue;
+                    }
+                    for (int k = 0; k <= a.len; k++) {
                         copy(s, l, f, true);
                     }
-                    if (f != l) {
-                        confirm(s, l, f);
-                    }
+                    confirm(s, l, f);
                 }
                 commit(s, l);
                 for (int f = 0; f < n; f++) {
@@ -826,19 +1189,26 @@ public final class RecoveryModel {
                     }
                     countAgain(s, l, f);
                 }
+                if (!finish(s, l) && spare >= 0 && s.before(a) == 0 && (s.now(a) >> dead & 1) != 0) {
+                    change(s, l, s.now(a) & ~(1 << dead) | 1 << spare);
+                }
             }
             boolean marks = false;
-            for (Replica p : s.r) {
-                marks |= p.mark != WHOLE;
+            for (int i = 0; i < n; i++) {
+                marks |= i != dead && (s.members(a) >> i & 1) != 0 && s.r[i].mark != WHOLE;
             }
-            if (s.r[l].commit > before && !marks) {
+            boolean finished = s.before(a) == 0 && a.commit >= s.setAt(a);
+            boolean replaced = spare < 0 || (s.now(a) >> dead & 1) == 0;
+            if (a.commit > before && finished && replaced && (!marks || dead >= 0 && spare < 0)) {
                 return;
             }
-            if (s.r[l].commit == before && !is(Mutant.NO_STEP_DOWN)) {
+            boolean handOver = s.before(a) != 0 && a.commit >= s.setAt(a) && (s.now(a) >> l & 1) == 0;
+            if (handOver || a.commit == before && !is(Mutant.NO_STEP_DOWN)) {
                 stepDown(s, l);
             }
         }
-        throw new Violation("the group does not recover after faults stop");
+        throw new Violation(dead < 0 ? "the group does not recover after faults stop"
+                : "the group does not go on without replica " + dead + (spare < 0 ? "" : ", or cannot replace it"));
     }
 
     // ---------------------------------------------------------------- exploring
@@ -848,6 +1218,12 @@ public final class RecoveryModel {
     }
 
     record Named(String name, boolean fault, Step step) {
+        /** In walks with changes of replicas, one of how many tries is made. Leaders must live long enough to finish. */
+        int rarity(State s) {
+            boolean disturbs = name.startsWith("campaign") || name.startsWith("stepDown");
+            return fault ? 40 : name.startsWith("write") ? 4 : name.startsWith("continueFrom") ? 5
+                    : disturbs && Arrays.stream(s.r).anyMatch(p -> p.up && p.role == L) ? 60 : 1;
+        }
     }
 
     List<Named> steps(Limits lim, boolean walking) {
@@ -879,6 +1255,13 @@ public final class RecoveryModel {
                     all.add(new Named("countAgain " + j + " by " + i, false, s -> countAgain(s, i, j)));
                 }
             }
+            if (lim.changes()) {
+                for (int target : lim.targets) {
+                    all.add(new Named("change by " + i + " to " + names(target), false, s -> change(s, i, target)));
+                }
+                all.add(new Named("finish " + i, false, s -> finish(s, i)));
+                all.add(new Named("continueFrom " + i, false, s -> continueFrom(s, i)));
+            }
             all.add(new Named("restart " + i, false, s -> restart(s, i, s.r[i].interval)));
             if (lim.policySwitch) {
                 all.add(new Named("restart " + i + " with the other policy", false,
@@ -902,6 +1285,14 @@ public final class RecoveryModel {
             }
         }
         return all;
+    }
+
+    static String names(int set) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; set >> i != 0; i++) {
+            out.append((set >> i & 1) != 0 ? "+" + i : "");
+        }
+        return out.substring(Math.min(1, out.length()));
     }
 
     /**
@@ -1094,6 +1485,8 @@ public final class RecoveryModel {
                         if (!step.step.apply(next)) {
                             continue;
                         }
+                    } catch (AcceptedLoss e) {
+                        continue;
                     } catch (Violation v) {
                         failure.compareAndSet(null, new Failure(base + at, step.name, v.getMessage()));
                         return;
@@ -1115,15 +1508,17 @@ public final class RecoveryModel {
         List<Named> steps = steps(lim, true);
         LongAdder visited = new LongAdder();
         State start = begin(lim, steps, first);
+        LongAdder changed = new LongAdder(), continued = new LongAdder(), ended = new LongAdder();
         Result failed = IntStream.range(0, walks).parallel().mapToObj(w -> {
             Random random = new Random(seed * 1_000_003 + w);
             State s = start.copy();
             List<String> trace = new ArrayList<>(Arrays.asList(first));
             int taken = 0;
             try {
-                for (int tries = 0; taken < length && tries < length * 20; tries++) {
+                for (int tries = 0; taken < length && tries < length * 40; tries++) {
                     Named step = steps.get(random.nextInt(steps.size()));
-                    if (step.fault && (s.faults >= lim.maxFaults || random.nextInt(12) != 0)) {
+                    if (step.fault && s.faults >= lim.maxFaults
+                            || random.nextInt(lim.changes() ? step.rarity(s) : step.fault ? 12 : 1) != 0) {
                         continue;
                     }
                     State next = s.copy();
@@ -1133,6 +1528,11 @@ public final class RecoveryModel {
                         continue;
                     }
                     next.faults += step.fault ? 1 : 0;
+                    if (step.name.startsWith("finish")) {
+                        changed.increment();
+                    } else if (step.name.startsWith("continueFrom")) {
+                        continued.increment();
+                    }
                     s = next;
                     checkReads(s);
                     if (++taken % 8 == 0) {
@@ -1140,12 +1540,19 @@ public final class RecoveryModel {
                     }
                 }
                 return null;
+            } catch (AcceptedLoss e) {
+                ended.increment();
+                return null;
             } catch (Violation v) {
                 return new Result(0, false, v.getMessage() + " (walk " + w + ")", trace);
             } finally {
                 visited.add(taken);
             }
         }).filter(Objects::nonNull).findAny().orElse(null);
+        if (lim.changes()) {
+            System.err.printf("  %,d changes of replicas finished, %,d removals without a majority, %,d walks ended by an "
+                    + "accepted loss%n", changed.sum(), continued.sum(), ended.sum());
+        }
         return failed != null ? new Result(visited.sum(), false, failed.failure, failed.trace)
                 : new Result(visited.sum(), true, null, null);
     }
@@ -1158,6 +1565,12 @@ public final class RecoveryModel {
 
     static final String[] COMMITTED_ON_0_AND_1 = {"campaign 0", "vote 1 for 0", "receiveVote 1 at 0", "win 0",
             "copy 0 to 1", "confirm 1 at 0", "commit 0"};
+
+    /** All sets of two to four out of five nodes. */
+    static final int[] SETS_OF_FIVE = IntStream.range(0, 32)
+            .filter(x -> Integer.bitCount(x) >= 2 && Integer.bitCount(x) <= 4).toArray();
+
+    static final int[] SETS_OF_FOUR = IntStream.range(0, 16).filter(x -> Integer.bitCount(x) == 3).toArray();
 
     static String[] then(String... more) {
         String[] all = Arrays.copyOf(COMMITTED_ON_0_AND_1, COMMITTED_ON_0_AND_1.length + more.length);
@@ -1175,11 +1588,17 @@ public final class RecoveryModel {
                 new Case("three-per-write", new Limits(3, 2, 3, 1, false, false), null, 0),
                 new Case("three-per-write-faults", new Limits(3, 2, 2, 2, false, false), null, 0),
                 new Case("three-interval", new Limits(3, 2, 2, 1, true, false), null, 0),
+                // the same with changes of replicas: the first set, then the sets it may be changed to
+                new Case("change-one-to-two", new Limits(2, 3, 5, 2, false, false, 0b01, 0b10, 0b11), null, 0),
+                new Case("change-one-to-two-interval", new Limits(2, 2, 5, 1, true, false, 0b01, 0b10, 0b11), null, 0),
+                new Case("change-two-of-three", new Limits(3, 2, 4, 1, false, false, 0b011, 0b101, 0b110, 0b111), null, 0),
                 // random schedules with wider limits
                 new Case("walk-three-per-write", new Limits(3, 6, 8, 5, false, false), null, 300_000),
                 new Case("walk-three-interval", new Limits(3, 6, 8, 5, true, true), null, 300_000),
                 new Case("walk-five-per-write", new Limits(5, 6, 8, 5, false, false), null, 300_000),
                 new Case("walk-five-interval", new Limits(5, 6, 8, 5, true, true), null, 300_000),
+                new Case("walk-change-per-write", new Limits(5, 12, 24, 6, false, false, 0b00111, SETS_OF_FIVE), null, 300_000),
+                new Case("walk-change-interval", new Limits(5, 12, 24, 6, true, true, 0b00111, SETS_OF_FIVE), null, 300_000),
                 // deliberate mistakes, from the start of the schedule that shows them
                 new Case("broken-mark-lost", new Limits(3, 3, 3, 2, false, false), Mutant.MARK_LOST_ON_RESTART, 0,
                         then("damage 1", "restart 1")),
@@ -1194,12 +1613,12 @@ public final class RecoveryModel {
                         then("damage 1", "restart 1")),
                 new Case("broken-new-policy", new Limits(3, 3, 3, 1, true, true), Mutant.NEW_POLICY_DECIDES, 0,
                         then("powerLoss 1 keeps 0", "restart 1 with the other policy")),
-                new Case("broken-full-ignores-damage", new Limits(2, 3, 3, 2, false, false), Mutant.FULL_IGNORES_DAMAGE, 0,
+                new Case("broken-full-ignores-damage", new Limits(3, 3, 3, 2, false, false), Mutant.FULL_IGNORES_DAMAGE, 0,
                         then("damage 0", "damage 1", "restart 0", "restart 1")),
                 new Case("broken-tail-cut", new Limits(3, 3, 3, 1, false, false), Mutant.TAIL_CUT_NOT_MARKED, 0,
                         then("tailDamage 1", "restart 1")),
-                new Case("broken-promise-forgotten", new Limits(3, 2, 2, 2, false, false), Mutant.PROMISE_FORGOTTEN, 0,
-                        "damage 0", "restart 0", "campaign 0", "vote 1 for 0", "receiveVote 1 at 0", "vote 2 for 0",
+                new Case("broken-promise-forgotten", new Limits(3, 2, 2, 2, true, false), Mutant.PROMISE_FORGOTTEN, 0,
+                        "powerLoss 0 keeps 0", "restart 0", "campaign 0", "vote 1 for 0", "receiveVote 1 at 0", "vote 2 for 0",
                         "receiveVote 2 at 0", "campaign 1", "vote 2 for 1", "receiveVote 2 at 1", "damage 2", "restart 2"),
                 new Case("broken-reads", new Limits(3, 2, 3, 1, false, false), Mutant.READS_COUNT_INCOMPLETE, 0,
                         then("campaign 1", "vote 2 for 1", "receiveVote 2 at 1", "win 1", "copy 1 to 2", "copy 1 to 2",
@@ -1208,7 +1627,24 @@ public final class RecoveryModel {
                         100_000, then("damage 1", "restart 1", "copy 0 to 1", "confirm 1 at 0", "write 0", "copy 0 to 2",
                                 "copy 0 to 2", "confirm 2 at 0", "commit 0", "copy 0 to 1", "confirm 1 at 0",
                                 "askTerm 1 of 0", "askTerm 1 of 2", "tell 1 by 0", "hearTold 1", "write 0", "copy 0 to 1",
-                                "confirm 1 at 0", "commit 0", "damage 1", "restart 1", "askTerm 1 of 0", "askTerm 1 of 2")));
+                                "confirm 1 at 0", "commit 0", "damage 1", "restart 1", "copy 0 to 1",
+                                "askTerm 1 of 0", "askTerm 1 of 2")),
+                new Case("broken-applied-replaced", new Limits(2, 3, 5, 2, false, false, 0b01, 0b11), Mutant.APPLIED_REPLACED, 0,
+                        "campaign 0", "win 0", "copy 0 to 1", "confirm 1 at 0", "write 0", "commit 0", "copy 0 to 1"),
+                new Case("broken-change-not-synced", new Limits(2, 2, 5, 1, true, false, 0b01, 0b10),
+                        Mutant.CHANGE_NOT_SYNCED, 0),
+                new Case("broken-new-asks", new Limits(4, 12, 24, 6, false, false, 0b0111, SETS_OF_FOUR), Mutant.NEW_ASKS, 1_000),
+                new Case("broken-learner-ahead", new Limits(4, 12, 24, 6, false, false, 0b0111, 0b1001),
+                        Mutant.LEARNER_AHEAD, 10_000, then("copy 0 to 3", "confirm 3 at 0", "write 0", "copy 0 to 1",
+                                "confirm 1 at 0", "commit 0", "copy 0 to 2", "copy 0 to 2", "copy 0 to 3", "confirm 3 at 0",
+                                "tell 3 by 0", "hearTold 3", "copy 0 to 3", "confirm 3 at 0", "change by 0 to 0+3",
+                                "stepDown 0", "campaign 2", "vote 1 for 2", "receiveVote 1 at 2", "win 2", "copy 2 to 3")),
+                new Case("broken-no-joint-set", new Limits(4, 12, 24, 6, false, false, 0b0111, 0b1001),
+                        Mutant.NO_JOINT_SET, 100_000),
+                new Case("broken-final-too-early", new Limits(4, 12, 24, 6, false, false, 0b0111, 0b1001),
+                        Mutant.FINAL_TOO_EARLY, 100_000),
+                new Case("broken-removal-count", new Limits(4, 12, 24, 6, false, false, 0b0111, SETS_OF_FOUR),
+                        Mutant.REMOVAL_COUNTS_ONE_LESS, 100_000));
     }
 
     /** More states than this do not fit into 3 GB. */
@@ -1217,8 +1653,8 @@ public final class RecoveryModel {
     public static void main(String[] args) {
         // One case per start, on at most 6 cores, so that a run leaves the machine usable.
         System.setProperty("java.util.concurrent.ForkJoinPool.common.parallelism", "5");
-        if (args.length != 1 || args[0].equals("list")) {
-            System.out.println("Usage: java -Xmx3g -XX:ActiveProcessorCount=6 tools/recovery-model/RecoveryModel.java <case>");
+        if (args.length < 1 || args.length > 2 || args[0].equals("list")) {
+            System.out.println("Usage: java -Xmx3g -XX:ActiveProcessorCount=6 tools/recovery-model/RecoveryModel.java <case> [number of walks]");
             cases().forEach(c -> System.out.println("  " + c.name));
             return;
         }
@@ -1230,10 +1666,11 @@ public final class RecoveryModel {
                 .orElseThrow(() -> new IllegalArgumentException("unknown case '" + args[0] + "', see 'list'"));
         long since = System.nanoTime();
         RecoveryModel model = new RecoveryModel(c.mutant == null ? EnumSet.noneOf(Mutant.class) : EnumSet.of(c.mutant));
-        Result r = c.walks > 0 ? model.walk(c.lim, c.walks, 120, 20261216, c.first) : model.explore(c.lim, MAX_STATES, c.first);
+        int walks = c.walks > 0 && args.length == 2 ? Integer.parseInt(args[1]) : c.walks;
+        Result r = c.walks > 0 ? model.walk(c.lim, walks, c.lim.changes() ? 400 : 120, 20261216, c.first) : model.explore(c.lim, MAX_STATES, c.first);
         boolean ok = c.mutant == null ? r.failure == null && r.complete : r.failure != null;
         System.out.printf("%s %s: %s; %,d %s in %d s; %s%n", ok ? "PASS" : "FAIL", c.name, show(c.lim), r.states,
-                c.walks > 0 ? "steps in " + String.format("%,d", c.walks) + " walks" : "states",
+                c.walks > 0 ? "steps in " + String.format("%,d", walks) + " walks" : "states",
                 (System.nanoTime() - since) / 1_000_000_000,
                 r.failure != null ? (c.mutant == null ? "" : "caught: ") + r.failure
                         : r.complete ? c.walks > 0 ? "no failure" : "complete, no failure" : "stopped at the state limit");
@@ -1245,6 +1682,6 @@ public final class RecoveryModel {
 
     static String show(Limits l) {
         return l.n + " replica(s), " + (l.interval ? l.policySwitch ? "interval with switch" : "interval" : "per-write")
-                + ", terms " + l.maxTerm + ", entries " + l.maxEntries + ", faults " + l.maxFaults;
+                + (l.changes() ? ", first set " + names(l.start) : "") + ", terms " + l.maxTerm + ", entries " + l.maxEntries + ", faults " + l.maxFaults;
     }
 }

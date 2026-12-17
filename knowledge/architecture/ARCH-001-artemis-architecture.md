@@ -6,7 +6,7 @@ status: draft
 owner: smari
 created: 2026-12-16
 links:
-  requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027]
+  requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027, REQ-028]
   decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019]
   designs: [DES-007, PRD-001]
   ux: [UX-001, UX-002]
@@ -67,7 +67,7 @@ Each module is a Gradle project and a package `io.artemis.<module>` (STD-003). `
 | `index` | Graphs, filter lists, search inside one shard; implements the compaction hook of `storage` (ADR-003) | `storage`, `math` | DES-004 |
 | `replication` | Raft, the replica of a shard, running searches and reads on it, snapshots between nodes | `storage`, `index`, `transport` | DES-007 |
 | `metadata` | Cluster records, serving lease, forming a cluster, allowances, audit events | `replication`, `security` | DES-009 |
-| `cluster` | Shard map, split and merge decisions, membership, placement, rebalancing, node removal | `metadata`, `replication` | DES-006, DES-008 |
+| `cluster` | Shard map, split decisions, membership, placement, rebalancing, node removal | `metadata`, `replication` | DES-006, DES-008 |
 | `query` | Statement parser, plans, routing of key operations and searches, fan-out, merging | `cluster`, `replication`, `transport` | DES-002 |
 | `api` | Client protocol, authentication, limits, error catalogue | `query`, `cluster`, `metadata`, `security` | DES-001 |
 | `node` | Start-up, configuration, shutdown | all | DES-001 |
@@ -134,7 +134,7 @@ The records, cluster records and audit events are protected areas (AGENTS.md), a
 
 | Work | Decided by | Carried out by |
 |---|---|---|
-| Split, merge | `cluster`, on the node that leads the cluster records | An entry in the shard's log, then the shard map |
+| Split | `cluster`, on the node that leads the cluster records | An entry in the shard's log, then the shard map |
 | Move or add a replica | `cluster`, same node | A learner copies a snapshot, then a joint membership change (ADR-006) |
 | Removal of a dead node whose groups lost their majority, confirmed or not | The operator | A new epoch in the cluster records (ADR-007); the chosen replicas continue from it |
 
@@ -165,6 +165,7 @@ Any node serves any client, so a load balancer may spread connections over all n
 | Cross-region replication (REQ-025) | The shard's log as a stream of changes (ADR-016) | How long the log is kept |
 | Custom metrics (REQ-026) | Exact search for metrics without an index (ADR-009) | The rule against runtime code loading (ADR-001) |
 | Embedding provider (REQ-027) | A step in `api` before the put or search | Nothing known |
+| Merging small shards (REQ-028) | Entries in the shards' logs, the epoch and the shard map (ADR-005) | The set of entries a shard's log may hold (DES-007), and how allowances are added up (ADR-019) |
 
 ## Constraints
 

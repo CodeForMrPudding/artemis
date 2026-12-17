@@ -7,7 +7,7 @@ owner: smari
 created: 2026-12-15
 links:
   designs: [ARCH-001]
-  requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027]
+  requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027, REQ-028]
   ux: [UX-001, UX-002]
   changes: [CR-002]
 ---
@@ -49,8 +49,9 @@ This document turns `spec.md` sections 1 to 4 into the product definition. The a
 | Cross-region replication | REQ-025 | later |
 | Custom similarity metrics | REQ-026 | later |
 | Embedding provider hook | REQ-027 | later |
+| Merging small shards | REQ-028 | later |
 
-`v1` holds the goals of `spec.md` section 2 and the module responsibilities of section 6. `later` holds the non-goals marked "initially", the "if/when" items, and custom metrics, which spec/03 puts later. PLAN-001 (planned in CR-002) orders the work inside v1.
+`v1` holds the goals of `spec.md` section 2 and the module responsibilities of section 6. `later` holds the non-goals marked "initially", the "if/when" items, custom metrics, which spec/03 puts later, and merging shards, which smari moved out of v1 (CR-002). PLAN-001 (planned in CR-002) orders the work inside v1.
 
 ## Principles
 
