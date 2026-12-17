@@ -32,6 +32,7 @@ Each segment gets its own immutable HNSW graph for the collection's default metr
 - **Filters:** each segment lists its records by metadata field and value, so the number of matches is known first. Few matches are scanned exactly. Otherwise the graph is walked, and the walk continues until it has enough matching candidates. DES-004 sets the switch-over point from measurements, so that REQ-006 AC6 holds on both sides of it.
 - **Collection settings (`index` in UX-001):** `m`, links per vector, 4 to 64, 16 by default; `ef_construction`, candidates while building, 16 to 1,000, 100 by default (all proposed). Another value gives `INVALID_ARGUMENT` with the range.
 - **Effort 1 to 10** sets how many candidates a search keeps. DES-004 sets the numbers from measurements.
+- **Several graphs** for one segment are allowed when the memory for building is too small for one (DES-004).
 - **Codes (proposed):** graphs are built and walked on copies of the vectors with one byte for each component. The full vectors stay, and every score in a result comes from them.
 
 ## Options considered

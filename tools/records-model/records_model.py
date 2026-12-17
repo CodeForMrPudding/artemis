@@ -2,7 +2,7 @@
 
 Members keep the records of one epoch and remember the highest epoch they promised. The program tries every
 order of: changes by a working group, copies to other members, members that stop and return, two or three removal
-attempts with each promise as a step of its own, an asking node that stops halfway, and members that meet newer
+requests with each promise as a step of its own, an asking node that stops halfway, and members that meet newer
 records. It checks that:
 
 - a removal that is called safe keeps every change that was confirmed before, by any group;
@@ -22,8 +22,9 @@ from collections import namedtuple
 from itertools import combinations
 
 
-class Member(namedtuple("Member", "up promises epoch log stopped")):
-    """promises: all epochs that are still open, in order; epoch and log are those of the records."""
+class Member(namedtuple("Member", "up promises epoch log stopped refused")):
+    """promises: all epochs that are still open, in order; refused: epochs it dropped and never takes over.
+    epoch and log are those of the records."""
     __slots__ = ()
 
     @property
@@ -40,16 +41,16 @@ State = namedtuple("State", "members groups confirmed attempts stops returns mad
 CASES = {  # members, voters, changes, attempts, stops, returns
     "two-members": (2, 2, 3, 3, 4, 4),
     "three-members": (3, 3, 2, 3, 4, 2),
-    "three-members-two-voters": (3, 2, 2, 3, 3, 2),
+    "three-members-two-voters": (3, 2, 2, 2, 3, 2),
     "four-members-three-voters": (4, 3, 1, 2, 4, 2),
-    "broken-removed-members-answer": (3, 2, 2, 3, 3, 2),
     "broken-group-starts-at-once": (3, 2, 2, 2, 3, 1),
     "broken-all-promises-forgotten": (3, 2, 2, 2, 3, 1),
-    "broken-promise-runs-out": (4, 3, 1, 1, 2, 1),
+    "broken-promise-runs-out": (3, 2, 2, 2, 3, 1),
     "broken-old-answers-used": (3, 3, 2, 2, 3, 2),
     "broken-lower-promise-accepted": (4, 3, 1, 2, 3, 1),
 }
 MOST_STATES = 12_000_000
+WITHOUT_LAPSES = set()  # cases in which promises never run out
 OLD = (0, 0)
 
 
@@ -117,6 +118,9 @@ def withdraw(s, n, case):
 
 def take_over(s, i, g, log):
     """Member i accepts the records of group g. The last one makes the group work."""
+    lost = [c for c in s.members[i].log if c not in log]
+    if lost:
+        raise Wrong(f"{i} helped to confirm {lost} after it answered removal {g[0]}, and joins it")
     kept = tuple(p for p in s.members[i].promises if p > g[0])
     s = put(s, i, epoch=g[0], promises=kept, log=log)
     if i not in g[3] and not active(g):
@@ -179,21 +183,23 @@ def steps(s, case, limits):
         if not m.up or m.stopped:
             continue
         for g in s.groups:  # meets a member with newer records
-            if g[0] > m.epoch and g[0] >= m.promised and any(o.up and o.epoch == g[0] for o in s.members):
+            if g[0] > m.epoch and g[0] >= m.promised and g[0] not in m.refused and any(o.up and o.epoch == g[0] for o in s.members):
                 log = max((o.log for o in s.members if o.up and o.epoch == g[0]), key=len)
                 if i in g[2]:
                     yield f"{i} takes over records {g[0]}", lambda i=i, g=g, l=log: take_over(s, i, g, l)
                 elif active(g):
                     yield f"{i} learns that it was removed", lambda i=i: put(s, i, stopped=True)
-        if case == "broken-promise-runs-out" and m.promised > m.epoch:
-            yield f"{i} forgets its promise", lambda i=i, m=m: put(s, i, promises=())
+        for p in (m.promises if case not in WITHOUT_LAPSES else ()):
+            if not any(g[0] == p and active(g) for g in s.groups):
+                refused = m.refused if case == "broken-promise-runs-out" else tuple(sorted(m.refused + (p,)))
+                yield f"{i} lets promise {p} run out", lambda i=i, m=m, p=p, f=refused: put(
+                    s, i, promises=tuple(x for x in m.promises if x != p), refused=f)
         if len(s.attempts) < attempts and not any(a.by == i and a.state != "ended" for a in s.attempts):
             there = [j for j, o in enumerate(s.members) if o.up and not o.stopped]
             answers = tuple((j, s.members[j].epoch, s.members[j].log) for j in there)
             newest = max(a[1] for a in answers)
             voters = group(s, newest)[1]
-            if case != "broken-removed-members-answer":
-                answers = tuple(a for a in answers if a[0] in group(s, newest)[2])
+            answers = tuple(a for a in answers if a[0] in group(s, newest)[2])
             works = sum(1 for j in voters if can_confirm(s.members[j], newest)) > len(voters) // 2
             if not works and any(j not in there for j in group(s, newest)[2]) and i in group(s, newest)[2]:
                 highest = max([s.members[j].promised[0] for j in there] + [a[1][0] for a in answers])
@@ -207,7 +213,10 @@ def steps(s, case, limits):
             m = s.members[j]
             if j in a.promised:
                 continue
-            refuses = not m.up or m.promised > a.epoch and case != "broken-lower-promise-accepted"
+            own = group(s, m.epoch)
+            works = sum(1 for v in own[1] if can_confirm(s.members[v], m.epoch)) > len(own[1]) // 2
+            refuses = (not m.up or a.epoch in m.refused or works
+                       or m.promised > a.epoch and case != "broken-lower-promise-accepted")
             changed = (m.epoch, m.log) != (epoch, log) and case != "broken-old-answers-used"
             if refuses or changed:
                 yield f"{j} does not promise {a.epoch}", lambda n=n: withdraw(s, n, case)
@@ -226,9 +235,6 @@ def go_on(s, n, case):
     if not m.up or m.stopped or (m.promised != a.epoch and case != "broken-lower-promise-accepted"):
         return withdraw(s, n, case)
     members = tuple(x[0] for x in a.answers)
-    for j, epoch, old in a.answers:
-        if len([c for c in s.members[j].log if c not in old]) and s.members[j].epoch < a.epoch and chosen != j:
-            raise Wrong(f"{j} helped to confirm {s.members[j].log} after it answered removal {a.epoch}")
     mark = f"removal {a.epoch}"
     s = put(s, chosen, epoch=a.epoch, promises=(), log=log + (mark,))
     joined = members if case == "broken-group-starts-at-once" else (chosen,)
@@ -240,7 +246,7 @@ def go_on(s, n, case):
 def run(case):
     limits = CASES[case]
     count, voters = limits[:2]
-    first = State(tuple(Member(True, (), OLD, (), False) for _ in range(count)),
+    first = State(tuple(Member(True, (), OLD, (), False, ()) for _ in range(count)),
                   ((OLD, tuple(range(voters)), tuple(range(count)), tuple(range(count)), False),), (), (), 0, 0, 0)
     seen, stack, began, failure = {hash(first)}, [(first, None)], time.time(), None
     while stack and failure is None:

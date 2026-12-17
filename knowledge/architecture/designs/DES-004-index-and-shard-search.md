@@ -7,7 +7,7 @@ owner: smari
 created: 2026-12-17
 links:
   requirements: [REQ-004, REQ-005, REQ-006, REQ-009, REQ-011, REQ-012, REQ-013, REQ-015, REQ-021]
-  decisions: [ADR-009, ADR-014, ADR-017]
+  decisions: [ADR-009, ADR-011, ADR-014, ADR-017]
   designs: [ARCH-001, DES-005, DES-013]
   standards: [STD-003]
   plans: []
@@ -23,7 +23,7 @@ The `index` module finds the best k records of one shard for a query, and builds
 
 | Criteria | Part of this design |
 |---|---|
-| REQ-004 AC1, AC2, AC6, AC7, AC10, AC11 | Searching a shard |
+| REQ-004 AC1, AC2, AC6, AC7, AC9, AC10, AC11 | Searching a shard, `read` |
 | REQ-005 AC4, AC6 | Which records are eligible, Exact search |
 | REQ-006 AC1 to AC6 | Filters |
 | REQ-013 AC2 | Searching a shard: every visible record is in exactly one part |
@@ -82,30 +82,31 @@ flowchart LR
 
 | File | Content | Size for each row, 768 dimensions |
 |---|---|---|
-| `codes` | For each row a scale as float32, then one signed byte for each component | 772 bytes |
+| `codes` | For each row a scale and a magnitude as float32, then one signed byte for each component | 776 bytes |
 | `filters` | The filter lists | 4 bytes for each metadata field, and each different value once |
 | `graph` | Settings, the range of rows it covers, entry row, then links | 132 bytes with `m` = 16 |
 
 **Codes.** Each component is divided by the scale and rounded to −127 to 127.
 
-- For cosine, dot and l2, the scale is the largest absolute component of that vector, divided by 127. The dot product of two codes, times both scales, is close to the dot product of the vectors. The distances follow from it and from the two magnitudes, which are stored exactly.
-- Manhattan needs the same scale for all rows of a file. It is the value that 99.9% of the absolute components stay below (proposed), and larger ones are cut off.
+- For cosine, dot and l2, the scale is the largest absolute component of that vector, divided by 127. The dot product of two codes, times both scales, is close to the dot product of the vectors. The distances follow from it and from the two magnitudes, which `codes` holds as float32.
+- Manhattan needs the same scale for all rows of a file. It is the value that 99.9% of the absolute components stay below (proposed), and larger ones are cut off. A merge therefore makes the codes again from the full vectors, and builds the graph from nothing.
+- A vector of zeros has scale 0 and codes of 0.
 
 A code only finds candidates. **Every score that leaves this module comes from the full vectors,** so scores and their order are exact for the records that were found (REQ-005 AC5).
 
 **Graph.** Level 0 holds all rows, with up to 2 × `m` links each. Each higher level holds about one in `m` rows of the level below, with up to `m` links. The links of a row never cross the end of a block.
 
-A segment normally has one graph. When the memory for building is too small for all rows, it gets several, each for a range of rows.
+A segment normally has one graph. When the memory for building is too small for all rows, it gets several, each for a range of rows (ADR-009). Each of them is walked with the full `ef`.
 
-**Dot product.** A graph needs a distance between stored rows, and the negative dot product is not one. The graph therefore uses vectors with one added component, `√(L² − magnitude²)`, where L is the largest magnitude in the graph. The query gets 0 there. The order by l2 distance is then the same as by dot product. The added component follows from the magnitude, so nothing more is stored.
+**Dot product.** A graph needs a distance between stored rows, and the negative dot product is not one. The graph therefore uses vectors with one added component, `√(L² − magnitude²)`, where L is the largest magnitude in the graph. L is fixed when the graph is built from nothing. The query gets 0 there. The order by l2 distance is then the same as by dot product. The added component follows from the magnitude, so nothing more is stored.
 
 ### Searching a shard
 
 1. The searcher takes the view and finds the memtables, and the segments with and without a graph.
 2. With a filter, it finds the matching rows of each segment first (see Filters).
 3. It makes tasks that each compare at most about 10,000 vectors (proposed), and runs them on the search threads.
-4. Each task keeps its best candidates. At the end their distances are computed from the full vectors.
-5. The searcher merges all candidates by score and returns the best k. Equal scores are ordered by key (REQ-004 AC6). Keys are read only for records whose score is equal to another one's.
+4. Each task keeps its best candidates by their distances from the full vectors. It also keeps every record whose score equals that of its last one, so no tie is cut off.
+5. The searcher merges all candidates and returns the best k. Equal scores are ordered by key (REQ-004 AC6). Keys are read only for records whose score equals another one's, also at the k-th place.
 
 | Part of the shard | Approximate search | Exact search |
 |---|---|---|
@@ -158,20 +159,27 @@ Rows that are not visible count as not matching. The same rule therefore covers 
 `storage` calls `build` for each new segment. It publishes in this order:
 
 1. **Codes and filter lists,** at once. They take one pass over the segment, or over the lists of the old segments after a compaction.
-2. **The graph.** A segment from a flush waits for it, because the next merge would throw the graph away. It gets a graph of its own when no merge has started after 60 s (proposed).
+2. **The graph.** It is published when it is finished. A segment from a flush waits for it, because the next merge would throw the graph away. It gets a graph of its own when no merge has started after 60 s (proposed).
 
 **After a compaction** the builder starts from the old graph that keeps the most rows, if at most 30% of its rows are gone (proposed):
 
 1. It takes out the rows that are gone. A row that lost a link chooses again among the links of the lost neighbour.
 2. It gives the other rows their new numbers, and inserts the rows of the other segments.
 
-Otherwise it builds the graph from nothing. A dot product graph is also built anew when L grew by more than 10% (proposed).
+Otherwise it builds the graph from nothing. A dot product graph is also built from nothing when any row to be inserted has a larger magnitude than its L.
 
 **Inserting a row** follows the published HNSW method. The row gets a random top level, and walks to its place with `ef_construction` candidates on each level. It links to those candidates that are not closer to a neighbour it already chose. All distances come from codes. Rows are inserted by several threads, and a short lock on each row protects its links.
 
 **Order of jobs.** Building uses half of the cores (ADR-017). One job uses all these threads, and jobs with fewer rows go first. A job that has waited 10 minutes goes before the others (proposed).
 
-**Memory.** Links and codes of a job are kept in memory while it runs. DES-005 sets aside one eighth of the storage memory for this. With 4 GiB, a graph can cover 4.7 million rows of 768 dimensions.
+**Memory.** Links and codes of a job are kept in memory while it runs, 908 bytes for each row of 768 dimensions. DES-005 sets aside one eighth of the storage memory for this.
+
+| Storage memory | For building | Rows in one graph |
+|---|---|---|
+| 32 GiB, half of the reference machine | 4 GiB | 4.7 million |
+| 1 GiB, the least | 128 MiB | 148,000 |
+
+On the reference machine every segment therefore has one graph. With little memory a large segment has several, and searches take longer.
 
 **Holding back.** With more than 200,000 visible rows without a graph in a shard, `mayCompact` refuses jobs whose segments all have graphs (ADR-017). Merges of segments without a graph go on, because they are the way to one. Above 400,000 the leader slows its writes.
 
@@ -179,7 +187,7 @@ Otherwise it builds the graph from nothing. A dot product graph is also built an
 
 `tools/index-trial/IndexTrial.java` builds and searches such a graph on artificial data. Measured on 2026-12-17 with 200,000 vectors of 768 dimensions, 6 threads of an Intel i5-13600K, and a Java virtual machine:
 
-| Distances while building and walking | `ef_construction` | Rows built per second | Recall@10 at `ef` 64, 128, 256 |
+| Distances while building and walking | `ef_construction` | Rows built per second, last three quarters | Recall@10 at `ef` 64, 128, 256 |
 |---|---|---|---|
 | Full vectors | 200 | 3,165 | 0.989, 0.996, 0.998 |
 | Full vectors | 100 | 7,153 | 0.986, 0.994, 0.996 |
@@ -192,11 +200,11 @@ With the last setting:
 |---|---|
 | Search of one graph | 1,244 comparisons, 0.50 ms at p50, 0.78 ms at p95 |
 | Filter that keeps 50%, 20%, 10%, 5% | Recall 0.995, 0.997, 0.998, 0.999; 2,156, 6,516, 13,629, 25,776 comparisons |
-| Filter on rows of one region, with a limit on comparisons | Recall 1.000 |
+| Filter on rows of one region, 4% of all, with the limit of the trial | 7,848 comparisons, 4.86 ms at p95. Most walks reached the limit, and then the scan answered, so recall is 1.000 by design |
 | 20% of the rows taken out and links repaired | Recall 0.993, at 79 µs for each row on one thread |
 | Comparing one code in a scan | 123 ns; a full vector 318 ns |
 
-**What it does not show:** real embeddings, more than 200,000 rows, other metrics than cosine, the block cache, and a native image. The measurement ADR-017 demands covers these.
+**What it does not show:** real embeddings, more than 200,000 rows, and vectors that are not of length 1. Nor does it show other metrics than cosine, the block cache, and a native image. The trial stopped a walk after as many comparisons as rows match, not after 4 times the estimate. It measured `ef` from 16 to 512, so 80 and 768 in the effort table are not measured. The measurement ADR-017 demands covers these.
 
 ## Constraints
 
@@ -207,7 +215,12 @@ With the last setting:
 ## Security
 
 - **Data:** filter lists contain metadata, and codes are nearly the vectors. They need the same protection as segments. Log messages name shard, segment and file, never a field, value or vector.
-- **Files from other nodes:** `check` verifies a file before it is used. Each link and each row in a list is below the number of rows. Each count fits its place, and lists ascend.
+- **Files from other nodes:** `check` verifies a file before it is used:
+  - `codes`: size is rows × (8 + dimension), every scale and magnitude is finite and not negative;
+  - `filters`: pairs sorted and unique, each list ascending and inside the file, every row below the number of rows;
+  - `graph`: range of rows, entry row and levels in bounds, each count at most its slots, each link below the number of rows.
+
+  `check` does not compare filter lists with the metadata. A leader sends only files that it searches with itself (ADR-011).
 - **Limits:** a walk has a limit on comparisons, and `ef` is at most 3,000, which the largest k at the highest effort needs. Memory for a search follows from `ef` and the number of rows, never from the request alone.
 - **Waiting tasks:** at most 10,000 tasks wait on a node (proposed). A search that would add more gets `Overloaded` at once.
 - Access checks and audit happen in `api`.
@@ -231,13 +244,17 @@ Budgets on the reference cluster, with 1 million rows of 768 dimensions in one s
 
 | What | Budget |
 |---|---|
-| Approximate search, effort 5, all rows in graphs | 12 ms at p95 (ARCH-001) |
-| The same with 200,000 rows without a graph | 25 ms at p95 |
-| Exact search | 100 ms at p95, using all cores |
+| Approximate search, effort 5, all rows in graphs, memtables full | 12 ms at p95 (ARCH-001) |
+| The same with 200,000 rows without a graph | 25 ms at p95. REQ-021 AC2 applies only when the graphs are built (ADR-017) |
+| Exact search | 100 ms at p95, using all cores (estimate) |
 | Recall@10 at effort 5 | 0.95 (REQ-021 AC1) |
 | Building graphs, 8 threads | 12,500 rows per second on average under load |
 
-**Searching.** A shard of this size has up to about 12 segments. In the trial one graph took 0.78 ms at p95. Twelve of them take about 10 ms one after the other, and less on several threads.
+**Searching.** A shard of 3 GiB has at most 3 segments of each size from 64 MiB to 1 GiB, and one larger (DES-005). That makes about 10 graphs, and 12 is the budget. In the trial one graph took 0.78 ms at p95. Twelve of them take about 10 ms one after the other, and less on several threads.
+
+Two full memtables hold about 42,000 records. At 318 ns each, they take 13 ms on one thread, so they are split into tasks and searched in parallel.
+
+An exact search compares 1 million full vectors, 318 s of thread time per 1,000 searches. Comparing vectors is limited by memory, so it may not get faster with every core (estimate).
 
 **Building.** Under a steady load each row is inserted into a graph about 2.5 times. The first merge inserts every row, and each of two later merges inserts three quarters of them. At 5,000 puts per second that is 12,500 rows per second.
 
@@ -247,7 +264,7 @@ The trial reached 1,945 rows per second on each thread, or about 15,600 on 8 thr
 
 | What | Criteria | How |
 |---|---|---|
-| Exact search | REQ-004 AC1, AC2, AC6, AC7, AC10; REQ-005 AC6 | Against a plain loop over all records, with equal scores, deleted records, and the same records in 1 to 8 segments |
+| Exact search | REQ-004 AC1, AC2, AC6, AC7, AC9, AC10; REQ-005 AC6 | Against a plain loop over all records, with many equal scores at the k-th place and at the end of a task, deleted records, and the same records in 1 to 8 segments |
 | Recall and effort | REQ-021 AC1, AC4; REQ-004 AC8 | The reference data set at each effort, for each metric |
 | Filters | REQ-006 AC1 to AC6 | Against a plain loop: shares from 0.01% to 100%, one to five conditions, rows of one region, fields that do not exist, and values that differ only in case |
 | Replaced and deleted records | REQ-013 AC2 | Search while records are written, flushed, compacted and split. Each visible record is found by an exact search, and no other |
@@ -263,6 +280,6 @@ The trial reached 1,945 rows per second on each thread, or about 15,600 on 8 thr
 - (smari) Confirm building and walking on codes, which adds 25% to the disk space of vectors (proposed). Without them, building does not keep up with REQ-021 AC3 in the trial.
 - (smari) Confirm the table of `ef` for each effort, and the rule for large k (proposed).
 - (smari) Confirm the numbers for filters (proposed): the estimate of 11 × `ef` ÷ share, and the limit of 4 times that.
-- (smari) Confirm the numbers for building (proposed): 60 s wait after a flush, 30% of rows gone, 10% larger L, and 10 minutes until a job goes first.
+- (smari) Confirm the numbers for building (proposed): 60 s wait after a flush, 30% of rows gone, and 10 minutes until a job goes first.
 - (smari) Confirm the limits (proposed): 10,000 comparisons in a task, 10,000 waiting tasks, a check of the time each 1,000 comparisons, and 100 ms to stop a build.
 - (smari) Confirm 99.9% for the scale under manhattan, and the performance budgets (proposed).

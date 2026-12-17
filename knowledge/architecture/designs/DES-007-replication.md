@@ -154,7 +154,7 @@ A replica that lost its whole log knows no set until the leader sends it entries
 
 ### Writing
 
-1. The leader checks `RightToServe` and the storage allowance, counting writes that are still under way, and appends the command to its log. Before that, `ShardStore.check` accepts the entry (DES-005), and the hash of its key lies in the range of the shard.
+1. The leader checks `RightToServe` and the storage allowance, counting writes that are still under way, and appends the command to its log. Before that, `ShardStore.check` accepts the entry (DES-005), and its `order` lies in the range of the shard: the hash of the key, or for an audit event its time (DES-013).
 2. It sends the entries and syncs its own log at the same time. Writes that wait together share both, up to 1 MiB or 1 ms (proposed).
 3. A follower checks the new entries with `ShardStore.check` and that the entry before them matches, and appends. It confirms only after the entries are durable under its sync policy. When the leader contradicts an entry the follower already applied, recovery step 11 applies.
 4. An entry of the leader's own term is committed once a majority holds it durably. The leader counts itself only after its own sync.
