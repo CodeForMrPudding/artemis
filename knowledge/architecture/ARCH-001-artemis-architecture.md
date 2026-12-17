@@ -66,8 +66,8 @@ Each module is a Gradle project and a package `io.artemis.<module>` (STD-003). `
 | `transport` | Connections, deadlines and retries between nodes | `security` | DES-010 |
 | `index` | Graphs, filter lists, search inside one shard; implements the compaction hook of `storage` (ADR-003) | `storage`, `math` | DES-004 |
 | `replication` | Raft, the replica of a shard, running searches and reads on it, snapshots between nodes | `storage`, `index`, `transport` | DES-007 |
-| `metadata` | Cluster records, serving lease, forming a cluster, allowances, audit events | `replication`, `security` | DES-009 |
-| `cluster` | Shard map, split decisions, membership, placement, rebalancing, node removal | `metadata`, `replication` | DES-006, DES-008 |
+| `metadata` | Cluster records, serving lease, forming a cluster, allowances, audit events | `replication`, `security`, `transport` | DES-009 |
+| `cluster` | Shard map, split decisions, membership, placement, rebalancing, node removal | `metadata`, `replication`, `transport` | DES-006, DES-008 |
 | `query` | Statement parser, plans, routing of key operations and searches, fan-out, merging | `cluster`, `replication`, `transport` | DES-002 |
 | `api` | Client protocol, authentication, limits, error catalogue | `query`, `cluster`, `metadata`, `security` | DES-001 |
 | `node` | Start-up, configuration, shutdown | all | DES-001 |

@@ -26,7 +26,8 @@ Every node sends a heartbeat each second (proposed) to every voter of the cluste
 
 - Every voter notes when it last heard from each node, and reports that in its answers to the leader. The leader marks a node down only when a majority of the voters have not heard from it for 30 s. A change of leader therefore neither restarts the 30 s nor acts on the notes of one cut-off voter.
 - A heartbeat from a node marked down brings it back as `joining` (UX-002).
-- A heartbeat carries the node's shard sizes, replica progress and number of records without a graph. The rebalancer uses them, and each node receives them with its lease, so that searches can prefer ready replicas (ADR-017).
+- A heartbeat carries the node's shard sizes, replica progress and number of records without a graph. The rebalancer uses them, and each node receives what changed with its lease answer, so that searches can prefer ready replicas (ADR-017, DES-010).
+- A voter starts its notes about other nodes when its own copy is confirmed (DES-008).
 - Marking a node down never changes who may vote in a shard. Shard leaders fail over by their own Raft timeouts (ADR-006), well before 30 s.
 
 ## Options considered

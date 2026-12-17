@@ -25,7 +25,7 @@ Nodes exchange Raft messages, search requests, cluster records and whole snapsho
 Nodes talk over gRPC with Protocol Buffers, on their own port with mutual TLS 1.3.
 
 - **Own port:** `artemis.cluster.address` (UX-002). Node-to-node services never listen on the client port.
-- **Separate connections** between each pair of nodes: one for Raft and cluster messages, one for requests, and one for snapshots and moves.
+- **Separate connections** between each pair of nodes: one for Raft and cluster messages, one for requests, and one for snapshots and moves. DES-010 gives log entries a fourth, so that a slow follower cannot hold up heartbeats.
 - **Bulk data** travels as streams of chunks of at most 1 MiB (proposed), each with a CRC32C checksum. The sender limits its rate (REQ-012 AC4).
 - **Every call** has a deadline and states whether it may be repeated. Only repeatable calls are retried.
 - **Identity:** the certificate must be signed by the cluster authority and name the node id, which must equal `artemis.cluster.node-id`. smari chose this on 2026-12-16. A message that claims another node id is refused.
