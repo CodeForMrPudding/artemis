@@ -142,7 +142,7 @@ Whether a vector has the dimension of its collection (REQ-002 AC5) is not visibl
 
 ## Constraints
 
-- ADR-004: little-endian, outside the heap, no allocation while encoding.
+- ADR-004: little-endian, outside the heap, and no allocation for vector, key and payload while encoding.
 - ADR-008: the hash and the order on disk.
 - STD-003 for code. Decoding errors are checked exceptions (rule 4).
 
@@ -169,7 +169,7 @@ Budgets for a record of 768 dimensions, a key of 20 bytes and 100 bytes of metad
 
 | Operation | Budget at p95 |
 |---|---|
-| `encodePut` | 2 µs, of which the magnitude takes about 0.6 µs (measured on a Java virtual machine on 2026-12-17) |
+| `encodePut` | 2 µs, of which the magnitude takes about 0.6 µs (measured once on a development machine with a Java virtual machine, 2026-12-17) |
 | `check` | 2 µs |
 | `open` | 100 ns |
 | Memory on the heap for `open` and `check` | 0 bytes |

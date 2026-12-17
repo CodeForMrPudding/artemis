@@ -7,14 +7,14 @@ owner: smari
 created: 2026-12-17
 links:
   ux: [UX-002]
-  requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-015, REQ-018, REQ-019, REQ-020, REQ-021, REQ-023]
+  requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-015, REQ-019, REQ-020, REQ-021, REQ-023]
   decisions: [ADR-001, ADR-003, ADR-004, ADR-008, ADR-016, ADR-017, ADR-018, ADR-020]
   designs: [ARCH-001, DES-007, DES-013]
   standards: [STD-003]
   plans: []
   test_specs: []
   changes: [CR-002]
-  code: [tools/log-model/log_model.py]
+  code: [tools/log-model/log_model.py, tools/storage-model/storage_model.py]
   tests: []
 ---
 
@@ -144,7 +144,7 @@ flowchart LR
 | Operation | Input | Result | Errors |
 |---|---|---|---|
 | `Snapshot.manifest`, `Snapshot.files` | — | The manifest; type, size and checksum of each file | — |
-| `Snapshot.read` | File, offset, memory of the caller | Number of bytes | `Damaged`, `IOException` |
+| `Snapshot.read` | File, offset, memory of the caller | Number of bytes, from blocks whose checksum was verified | `Damaged`, `IOException` |
 | `SnapshotTarget.write` | File, offset, bytes | — | `CorruptRecordException` outside the size named before, `DiskFull`, `IOException` |
 | `SnapshotTarget.finish` | — | The store now has the snapshot | `CorruptRecordException`, `IOException` |
 | `BlockReader.hold`, `BlockReader.release` | File and block; — | The block's memory, checked; — | `Damaged`, `IOException`, `Overloaded` |
@@ -168,9 +168,9 @@ A log file has a fixed size. It is filled with zeros and synced before its first
 |---|---|
 | First page | Format name, version, shard, replica number, file number, size, first position, term of the entry before it, number of the manifest it belongs to, checksum |
 | Other pages | Groups |
-| Last page | Number of the next file, and a checksum. Written once that file exists |
+| Last page | Number of the next file, and a checksum, both in the first sector. Written once that file exists |
 
-A **group** holds all entries that one call to `append` writes. It starts at a new page, so no page is written again after its sync. It is at most 3 MiB in size (proposed), so it fits into every log file. One batch of DES-007 and one largest entry need at most 2.2 MiB.
+A **group** holds all entries that one call to `append` writes. It starts at a new page, so no page is written again after its sync. It is at most 3 MiB in size (proposed). One batch of DES-007 and one largest entry need at most 2.2 MiB.
 
 | Part of a group | Bytes | Content |
 |---|---|---|
@@ -181,10 +181,10 @@ A **group** holds all entries that one call to `append` writes. It starts at a n
 
 - **Synced position:** the position up to which the log was already durable when the group was written.
 - **Commit position:** the last position the replica knew to be committed.
-- **Checksums** are CRC32C. They include the shard, the file number and the position, so a page that the disk put in the wrong place does not pass.
+- **Checksums** are CRC32C. The group header has one of its own, so its positions can be trusted also when the group is incomplete. Each entry has one too. They include the shard, the file number and the position, so a page that the disk put in the wrong place does not pass.
 - **A closing group** has no entries. It is written and synced once, when nothing was appended for 1 s (proposed). It records the last synced and commit positions.
 
-**File sizes.** The first file of a replica has 4 MiB, and each next one twice as much, up to 64 MiB (proposed). A shard with few writes therefore stays small. A start begins with 4 MiB again. The next file is prepared in the background once half of the current one is used (proposed).
+**File sizes.** The first file of a replica has 256 KiB, and each next one twice as much, up to 64 MiB (proposed). When a group does not fit, the new file has at least twice the size of the group. A node with many shards that are hardly used therefore stays small. A start begins with 256 KiB again, and so does the first flush after 10 minutes without a full memtable. The old file can then be deleted, so a quiet shard keeps no large log. The next file is prepared in the background once half of the current one is used (proposed).
 
 ### Writing to the log
 
@@ -201,7 +201,7 @@ A **group** holds all entries that one call to `append` writes. It starts at a n
 2. The first page of the prepared file is written and synced. The file is renamed to its number, and the directory is synced.
 3. The last page of the old file gets the number of the new one and is synced. Only then is the first group in the new file confirmed.
 
-**Cutting the log.** `startFileAt` starts a new file in the same way, with the position from which on the log is replaced. Nothing is overwritten. Older files still contain the replaced entries, and the rule in the next section ignores them. The cut takes effect with the rename, so a crash leaves the log either uncut or cut.
+**Cutting the log.** After `startFileAt`, the next `append` starts a new file in the same way. Its first position is the one from which on the log is replaced. Nothing is overwritten. Older files still contain the replaced entries, and the rule in the next section ignores them. The cut takes effect with the rename, so a crash leaves the log either uncut or cut.
 
 **A failed write or sync** ends the use of this log. Every later call fails with `LogFailed`, and `replication` follows step 3 of DES-007. The sync is never tried again, because the operating system may have dropped the data.
 
@@ -227,7 +227,7 @@ Three more cases are damage:
 
 **Why this is enough.** The disk writes a sector completely or leaves it as it was (assumption). An interrupted write therefore leaves sectors with the right tag and sectors with zeros, and nothing else. A changed byte breaks a checksum in a sector that has its tag, which an interruption never does.
 
-`tools/log-model/log_model.py` tries this rule on 186,028 combinations of missing and changed sectors in three groups. On 2026-12-17 it took no crash for damage, and it missed no changed sector. The crash simulator repeats this with the real code.
+`tools/log-model/log_model.py` tries this rule on 186,028 combinations of missing and changed sectors in three groups. On 2026-12-17 it took no crash for damage, and it missed no changed sector. It covers entries in one file, with at most 10 unsynced sectors, and 5 when a sector is changed too. Closing groups, first and last pages and several files are left to the crash simulator, which works with the real code.
 
 If damage looks like an interruption, the replica still counts as incomplete (DES-007 step 1). Nothing is lost by that mistake.
 
@@ -243,7 +243,7 @@ A **memtable** holds the records of the newest entries. It is a skip list in off
 
 - Memory comes in pieces of 2 MiB (proposed) from a fixed supply for the node. A piece returns to the supply when the last reader of its memtable is done. Nothing is cleared, because a reader only reaches records that were written completely.
 - Each record lies so that its vector starts at a multiple of 64 bytes.
-- A memtable is closed for writing and flushed at 64 MiB (ADR-003). The size includes 24 bytes for each row that is marked as gone.
+- A memtable is closed for writing and flushed at 64 MiB (ADR-003), which is 32 pieces. Everything counts: records, the links of the skip list, and 24 bytes for each row that is marked as gone.
 - It is also flushed 10 minutes after its first entry (proposed), and before a split or snapshot. A shard whose entries are not records, such as the cluster records, is flushed after 64 MiB of log (proposed).
 - When three quarters of the node's supply are used (proposed), the largest memtable of the node is flushed. When none is left, `apply` waits. Waiting writes then fill the queue of DES-007, whose limit refuses new ones.
 
@@ -273,8 +273,10 @@ Segment files are written once and never changed. All of them have the same form
 | Part | Content |
 |---|---|
 | First 4,096 bytes | Format name, version, type of file, a random 128-bit file id, size of the content, checksum of the list at the end, checksum of this header |
-| Content | Blocks of 64 KiB (ADR-020); the last one may be shorter |
+| Content | Blocks of 64 KiB (proposed, ADR-020); the last one may be shorter |
 | List at the end | One CRC32C checksum for each block. It includes the file id and the number of the block, so a block of another file or place does not pass |
+
+Encryption at rest (REQ-023) will need more data for each block. It gets a new format version with room in the list at the end.
 
 | File | Content |
 |---|---|
@@ -335,7 +337,7 @@ The third rule is what meets REQ-002 AC11. Without it, a shard that lost half it
 
 **Steps:**
 
-1. Compaction reads the segments as the manifest describes them. It leaves out only rows that the manifest marks as gone. A row that is gone only in memory is copied, because a crash may bring it back.
+1. Compaction reads the segments as the manifest describes them. It leaves out only rows that the manifest marks as gone, and rows outside the range in the manifest. A row that is gone only in memory is copied, because a crash may bring it back.
 2. It writes the new segment, and notes for each old row its new number.
 3. `index` builds graph and filter lists for the new segment. The old segments serve searches until then.
 4. A new manifest replaces the old segments by the new one. Rows that the latest manifest marks as gone are marked in the new segment too. Marks in memory move to its table, under the new row numbers.
@@ -349,7 +351,7 @@ The third rule is what meets REQ-002 AC11. Without it, a shard that lost half it
 
 | Operation | Input | Result |
 |---|---|---|
-| `build` | A view of the new segment, and an `IndexOutput`. After a compaction also the old segments, with the new number of each row | It writes files with `IndexOutput.newFile(type)`, a `BlockFileWriter`. `IndexOutput.publish()` adds the finished ones to the manifest. It may do so in several steps, for example filter lists first |
+| `build` | A view of the new segment, and an `IndexOutput`. After a compaction also the old segments, with the new number of each row | It writes files with `IndexOutput.newFile(type)`, a `BlockFileWriter`. `IndexOutput.publish()` adds the finished ones to the manifest. It may do so in several steps, for example filter lists first. Files for a segment that is no longer in the manifest are deleted |
 | `mayCompact` | Shard | Yes or no |
 
 After a flush the segment is visible at once, and its graph follows. After a compaction the new segment becomes visible with its graph. If `build` fails, the segment stays without those files, and the attempt is repeated after 1 minute (proposed). `build` stops when the replica closes.
@@ -360,21 +362,23 @@ After a flush the segment is visible at once, and its graph follows. After a com
 
 A `ShardView` shows the shard at one applied position P, however many entries follow. It names the memtables and segments of that moment, and keeps their memory and files until it is closed.
 
-A record is visible when it was written at or before P and is not gone at or before P. A search therefore sees each key exactly once or not at all, also when the key is replaced during the search.
+A record is visible when it was written at or before P and is not gone at or before P. Its `order` must also lie in the range that the shard had at P. A search therefore sees each key exactly once or not at all, also when the key is replaced during the search.
 
-The bits have no positions, so a flush never changes them in place. It makes new bits and new tables, and a view that is already open keeps the ones it started with.
+The range matters after a split, because both shards still have the files with all rows. Without it, a record that was deleted in one shard could come back from the files of the other. Rows are sorted by `order`, so a view finds the first and last row inside the range of each segment once, when it opens.
+
+The bits have no positions, so a flush never changes them in place. It makes new bits and new tables, and a view that is already open keeps the ones it started with. A mark is written before its position is published, with the release and acquire semantics of step 6. After the change, no mark is added to the old tables. A view that uses them does not need it, because the position is later than its own.
 
 | Operation of a view | Result |
 |---|---|
 | `position` | P |
 | `get` | The record for a hash and key, copied into memory of the caller, or nothing |
-| `segments` | For each one: number of rows, `isVisible(row)`, and a `BlockReader` for each of its files, also those of `index` |
+| `segments` | For each one: the first and last row inside the range, `isVisible(row)`, and a `BlockReader` for each of its files, also those of `index`. Every row that a graph finds is tested with `isVisible` |
 | `memtables` | The visible records of each, as `RecordView` (DES-013) |
 | `scan` | All visible records, sorted by `order`, then key |
 
 Reading fails with `Damaged`, `IOException`, or `Overloaded` when no block becomes free in time.
 
-`isVisible` reads one bit, and then a small table of marks that are newer than the manifest. Both are in memory. An open view keeps files from being deleted, so the node logs a warning for each one that is older than 60 s (proposed).
+`isVisible` compares the row with the range, reads one bit, and then a small table of marks that are newer than the manifest. Both are in memory. An open view keeps files from being deleted, so the node logs a warning for each one that is older than 60 s (proposed).
 
 ### Memory
 
@@ -396,7 +400,7 @@ Not included are the Java heap and the writes that wait, up to 64 MiB for each b
 - When the cache is full, a block that was not used for the longest time gives way. This is approximate: each block has a "recently used" flag, and a pointer goes round and clears the flags. A block that is held never gives way. When all are held, a reader waits up to its deadline and then gets `Overloaded`.
 - A scan can ask for the next blocks in advance, up to 1 MiB in one read (proposed).
 
-**Open files:** at most 4,000 segment files are open at a time (proposed). The one not used for the longest time is closed, and opened again when needed.
+**Open files:** at most 4,000 files are open at a time, log files included (proposed). The one not used for the longest time is closed, and opened again when needed.
 
 **Cache hit rates** (REQ-015 AC1) exist for two caches: the block cache, by type of file, and the last log entries in memory. DES-011 names the metrics.
 
@@ -415,7 +419,7 @@ Not included are the Java heap and the writes that wait, up to 64 MiB for each b
 | `Interrupted` | Position and term of the last usable entry |
 | `Damaged` | File and offset, and whether the log, the segments or the manifest are affected |
 
-4. `replication` writes its mark, if one is needed. It calls `sync` for the whole log and records its sync policy. Then it calls `startFileAt` with the position after the last usable entry. Each start therefore begins a new log file, with a higher number than any file that is there.
+4. `replication` writes its mark, if one is needed. It calls `sync` for the whole log and records its sync policy. Then it calls `startFileAt` with the position after the last usable entry. Each start therefore uses a new log file, with a higher number than any file that is there. The file is made with the first `append`, so a shard without writes costs nothing at a start.
 5. The store deletes leftovers and applies the log from the flushed position to the recorded commit position.
 
 With damage, step 5 does not happen. `replication` calls `clear` only once a leader is ready to fill the replica again (DES-007 step 5). Without one nothing is deleted, so the files stay for a later attempt to rescue data by hand.
@@ -428,7 +432,7 @@ Half as many shards as the node has cores are opened at a time (proposed). The u
 
 `replication` calls `split` when it applies the entry `Split` at position P (DES-007). The second shard gets the part of the range from the given hash on.
 
-If the second replica already exists, steps 2 to 4 are skipped and it stays as it is. This happens after a crash, or when the first replica was filled again later (DES-007).
+If the second replica already exists, steps 3 and 4 are skipped and it stays as it is. This happens after a crash, or when the first replica was filled again later (DES-007). Step 2 always runs, because step 5 says that everything up to P is in the segments.
 
 1. When the entry arrives in the log, each replica starts a flush. Only little is left when the entry is applied.
 2. The store flushes what is left, up to the entry before P.
@@ -450,15 +454,21 @@ A snapshot is a manifest and the files it names. It includes the graphs that exi
 
 1. `receiveSnapshot` checks the manifest and the sizes it names, and that the disk has space for them.
 2. The pieces are written to `incoming/`, under names the receiver chooses.
-3. When all are there, every block of every file is checked. The files are synced and move to `segments/` under new numbers.
+3. When all are there, `finish` checks them completely:
+   - the checksum of every block;
+   - `order` and key ascending, and each start in `keys` inside `records`;
+   - every record with `RecordCodec.check` (DES-013);
+   - number of records and bytes against the rows that are not gone.
+
+   Graphs and filter lists are checked by `index` (DES-004). The files are synced and move to `segments/` under new numbers.
 4. A new log file is created that begins after the snapshot's position. It names the number of the manifest that comes next.
 5. That manifest is written, with the replica's own number and the new log file as the first one. This is the moment the snapshot takes effect. Older segments and log files are deleted.
 
 A log file that names a manifest which does not exist yet is left over from a crash between steps 4 and 5. It is deleted at the next start, or at once when step 5 fails. A transfer that breaks off starts again from the beginning.
 
-`clear` uses steps 4 and 5 too, with a manifest that names no segments and the flushed position 0. Segment numbers go on from the old manifest.
+`clear` uses steps 4 and 5 too, with a manifest that names no segments and the flushed position 0. The numbers of segments, log files and manifests go on above the highest one found in the directory, also when the old manifest is damaged.
 
-The manifest of another node is untrusted input until it is checked. The limits are 1,000 segments, 64 files in each, and 2^28 rows in all (proposed). Those rows need 32 MiB of bits.
+The manifest of another node is untrusted input until it is checked. The limits are 1,000 segments, 64 files in each, 2^28 rows in all, and 64 MiB of replication state (proposed). Those rows need 32 MiB of bits.
 
 The number of rows must fit the size of `keys` and of the bits, before memory is taken for them. Every checksum, size and position is verified before use.
 
@@ -507,7 +517,7 @@ Each file is read completely and checked once in 7 days, at no more than 20 MiB 
 | Damaged block in `keys`, `records` or `vectors` | Logs file and offset. The replica is marked and filled again (DES-007) | `Damaged` |
 | Damaged index file | Drops that file from the manifest, and `index` builds it again. Searches compare these rows exactly until then | Nothing |
 | A read fails | Tries once more after 100 ms (proposed). A second failure counts as damage of that file | `Damaged` |
-| A file cannot be opened because too many are open, or memory is short | Nothing is wrong with the data, so this is not damage | `IOException`; `query` tries another replica |
+| A file cannot be opened because too many are open, or memory is short | Nothing is wrong with the data, so this is not damage. `apply` stops before the entry, and the applied position stays | `IOException`. `query` tries another replica, and `replication` repeats `apply` after 100 ms (proposed) |
 | Damaged manifest or log | Reports it at the start | `Damaged` in the report |
 | Write or sync of the log fails | Ends the use of this log | `LogFailed` |
 | Write or sync of a segment or a temporary file fails | Deletes the new files and tries again after 10 s (proposed). Nothing depends on them yet | Nothing. After three failures in a row (proposed), `IOException` |
@@ -521,7 +531,7 @@ Each file is read completely and checked once in 7 days, at no more than 20 MiB 
 | Crash | What is on disk | What the next start does |
 |---|---|---|
 | While a group is written | Some of its sectors | Reports `Interrupted` |
-| After a new log file is renamed, before the old one names it | Both files | Uses both |
+| After a new log file is renamed, before the old one names it | Both files. The last page of the old one has zeros, or the number, because one sector is never half written | Uses both |
 | During a flush or compaction, before the manifest | Files that no manifest names | Deletes them. The log, or the old segments, still have everything |
 | After the manifest, before old files are deleted | Files that the manifest no longer names | Deletes them |
 | During a split, before the rename | A temporary directory | Deletes it. `Split` is applied again |
@@ -559,7 +569,7 @@ All budgets are proposed, on the reference cluster of REQ-021 with 768 dimension
 | Compaction from 64 MiB to 8 GiB, in steps of 4 | up to 4 × |
 | Together | about 110 MiB per second for each busy shard, without graphs |
 
-**Checksum speed** is 21 GB per second for a block on a Java virtual machine (measured on 2026-12-17). A native image may be slower. The first change to this module measures it there, together with the cache.
+**Checksum speed** is 21 GB per second for a block on a Java virtual machine (measured once on a development machine, 2026-12-17). A native image may be slower. The first change to this module measures it there, together with the cache.
 
 ## Testing
 
@@ -571,8 +581,9 @@ All budgets are proposed, on the reference cluster of REQ-021 with 768 dimension
 | Entries outside the range | REQ-010 AC3; REQ-020 AC3 | Such an entry changes nothing. Events below the age limit disappear from views and counts |
 | Interrupted or damaged | ADR-016 | For every group in a log, leave out each combination of up to 3 sectors, then change one byte. The report matches the table above |
 | Records | REQ-002 AC1 to AC3, AC9; REQ-003 AC1, AC2 | Random entries from a seed against a simple map, with flushes and compactions in between. Also the counts |
+| Records after a split | REQ-002 AC3; REQ-010 AC3 | Delete and replace records in each half while both still share files. Neither the old version nor a second one appears in any view |
 | Views | REQ-013 AC2; REQ-004 AC7 | One thread applies and others compare each view with the map at its position, during flush, compaction and split |
-| Reclaimed space | REQ-002 AC11 | Delete half the records: evenly, and all from some segments. Disk use falls by 40% within 1 hour |
+| Reclaimed space | REQ-002 AC11 | Delete half the records of a shard of 1 GiB: evenly, and all from some segments. Disk use falls by 40% within 1 hour |
 | Opening | REQ-009 AC6 | 1 GiB of unflushed log on the reference machine |
 | Split and snapshot | REQ-010 AC3; REQ-011 AC9; REQ-012 AC7 | Both halves, and the copy, have the same records and counts as the original. Also with a crash at each step, and a split whose second replica exists |
 | Failing disk | REQ-009 AC1, AC3 | `Disk` fails each write, sync, rename, deletion, link and opening once, and then three times. The table under Failure handling holds |
@@ -588,21 +599,34 @@ All budgets are proposed, on the reference cluster of REQ-021 with 768 dimension
 - Short runs try every stopping point, with every combination of up to 8 unsynced sectors. Long runs choose at random from a seed.
 - After each stop the shard is opened again. Every entry confirmed as durable must be there, nothing may be there in part, and the report must fit.
 
+**The storage checker.** `tools/storage-model/storage_model.py` is a small model of flush, compaction, split, crash, refill and one open view. It tries every order of their steps, and compares manifest, memory and view with a plain map after each one. Results of 2026-12-17:
+
+| Case | Limits: entries, crashes, refills | States | Result |
+|---|---|---|---|
+| `entries` | 5, 1, 0 | 1,537,856, all | No failure |
+| `views`, with one open view | 4, 1, 0 | 2,988,674, all | No failure |
+| `split`, with one open view | 4, 1, 0 | 4,177,133, all | No failure |
+| `refill`, with a split | 4, 1, 1 | 483,254, all | No failure |
+
+- Nine cases named `broken-...` contain one deliberate mistake each, and the program finds a failure in every one. Among them are S1-B1, S2-B1 and S2-B2 of the reviews in CR-002.
+- Not covered: the order of syncs inside a step, the log, index files, several views, and events that are removed by age. The crash simulator covers these with the real code.
+- It runs again after every change to these steps.
+
 ## Open questions
 
-- (smari) Confirm the new compaction rule: at most 15% of a shard is waste, checked every 10 minutes (proposed). It means more background writing than ADR-003 alone.
-- (smari) REQ-002 AC11 asks for a fall of 40%. The log of a shard takes 4 MiB or more, so a shard below about 100 MiB can miss that. Is it enough to meet AC11 from 100 MiB on (proposed)?
+- (smari) Confirm the new compaction rule: when 15% of a shard is waste, it is brought down to 10%, checked every 10 minutes (proposed). It means more background writing than ADR-003 alone.
+- (smari) REQ-002 AC11 asks for a fall of 40%. The log of a quiet shard still takes 256 KiB, so a very small shard can miss that. Is it enough to meet AC11 from 10 MiB on (proposed)?
 - (smari) Confirm the limits for a disk that fills up: 12 GiB or 10%, and 2 GiB or 2%. They are read every second and end with 1 GiB more (proposed).
 - (smari) Confirm the assumption that a disk writes a sector of 512 bytes completely or not at all. It has no source yet. If it does not hold, an interrupted write is reported as damage, and the replica is filled again.
-- (smari) Confirm the sizes of the log (proposed): files from 4 to 64 MiB, with the next one prepared at half, and groups of at most 3 MiB.
+- (smari) Confirm the sizes of the log (proposed): files from 256 KiB to 64 MiB, with the next one prepared at half, and groups of at most 3 MiB.
 - (smari) Confirm 8 MiB of log entries in memory for each shard (proposed).
 - (smari) Confirm the shares of the memory and its steps (proposed): one eighth, one sixteenth and the rest, taken in steps of 64 MiB.
 - (smari) Confirm the numbers for memtables (proposed): pieces of 2 MiB, and a flush when three quarters of the supply are used.
 - (smari) Confirm the other sizes (proposed): 64 MiB of replication state, flush of shards without records after 64 MiB of log, and pieces and reads in advance of 1 MiB.
 - (smari) Confirm these times (proposed): closing group after 1 s, sync after half an interval, flush after 10 minutes, warning about a view after 60 s.
-- (smari) Confirm the retries (proposed): a read after 100 ms, and a follower on a full disk after 1 s.
+- (smari) Confirm the retries (proposed): a read and `apply` after 100 ms, and a follower on a full disk after 1 s.
 - (smari) Confirm also (proposed): a new file after 10 s and three times, deletions and graphs after 1 minute.
 - (smari) Confirm these rates (proposed): a check every 7 days at 20 MiB per second, and compaction at 200 MiB per second on a quarter of the cores.
-- (smari) Confirm these counts (proposed): 4 segments for a merge, and shards opened at a time for half the cores.
+- (smari) Confirm these counts (proposed): 4 segments for a merge, a factor of 4 between their sizes, and shards opened at a time for half the cores.
 - (smari) Confirm also (proposed): 8 held blocks, 4,000 open files, three misses before halving, and the limits of a snapshot.
 - (smari) Confirm the performance budgets (proposed).

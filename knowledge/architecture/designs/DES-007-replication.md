@@ -154,9 +154,9 @@ A replica that lost its whole log knows no set until the leader sends it entries
 
 ### Writing
 
-1. The leader checks `RightToServe` and the storage allowance, counting writes that are still under way, and appends the command to its log.
+1. The leader checks `RightToServe` and the storage allowance, counting writes that are still under way, and appends the command to its log. Before that, `ShardStore.check` accepts the entry (DES-005), and the hash of its key lies in the range of the shard.
 2. It sends the entries and syncs its own log at the same time. Writes that wait together share both, up to 1 MiB or 1 ms (proposed).
-3. A follower checks that the entry before the new ones matches, and appends. It confirms only after the entries are durable under its sync policy. When the leader contradicts an entry the follower already applied, recovery step 11 applies.
+3. A follower checks the new entries with `ShardStore.check` and that the entry before them matches, and appends. It confirms only after the entries are durable under its sync policy. When the leader contradicts an entry the follower already applied, recovery step 11 applies.
 4. An entry of the leader's own term is committed once a majority holds it durably. The leader counts itself only after its own sync.
 5. The leader applies the entry and answers the client.
 
@@ -296,7 +296,7 @@ The simulator of ADR-006 and the crash simulator cover these during development,
 | Strong search on a follower | The follower asks the leader for such a confirmed position, waits until it has applied it, and searches |
 | Bounded search | As a strong search, but the follower may use a position that it asked for less than 1 s ago |
 
-**The epoch is checked again at the position that is read:** a read or search may wait while a split or a change of replicas is applied. When the shard's epoch at that position is newer than the one in the request, it fails with `StaleEpoch` and `query` repeats it. Without this, a search would return only half of a shard that was just split.
+**The epoch is checked again at the position that is read.** A read or search may wait while a split or a change of replicas is applied. When the shard's epoch at that position is newer than the one in the request, it fails with `StaleEpoch` and `query` repeats it. Without this, a search would return only half of a shard that was just split.
 
 Reads that arrive while a heartbeat is under way share the next one. An incomplete replica serves no reads, and its answer to a heartbeat does not count.
 
@@ -310,14 +310,16 @@ Reads that arrive while a heartbeat is under way share the next one. An incomple
 5. Once the final entry is committed, `cluster` writes the final set to the cluster records.
 6. Replicas that are no longer in the set stop. They delete their data once the cluster records confirm step 5.
 
-Only one change runs at a time, and a split waits for it. A new leader that finds a joint entry in its log goes on with step 3. Learners never count, also not as "current replicas" in the recovery steps.
+Only one change runs at a time, and a split waits for it. A change is finished when the cluster records have confirmed step 5.
+
+**The cluster records catch up with the log.** Each leader compares them with its newest committed `Replicas` or `Split` entry. It does so after its election and then every second (proposed). If they are behind, `cluster` writes that entry again: step 3 for a joint set, step 5 for a final one, and the two shards after a split. A leader that fails between an entry and its step therefore leaves nothing unfinished. Learners never count, also not as "current replicas" in the recovery steps.
 
 | What fails | Outcome |
 |---|---|
 | A replica never comes back | The change replaces it like any other. The joint entry needs a majority of the old set without it |
 | The new replica is lost before step 2 | `cluster` drops it and creates another one with a new number |
 | The new replica is lost after step 2 | It is a current replica now. The change goes on if both sets still have a majority |
-| The leader changes | The new one goes on from what its log says |
+| The leader changes, or fails before `cluster` has written an entry | The new one goes on from what its log says, as described above |
 
 ### Split
 
@@ -416,6 +418,7 @@ Every message may be repeated, lost or reordered without harm. Writes are safe t
 | Every write to disk in recovery step 2, splits, returned allowances, `continueFrom`, and a failed sync | REQ-009 AC2, AC7 | The crash simulator: stop before and after every sync and rename, under both sync policies |
 | Node failure, damaged files, no majority | REQ-011 AC3, AC4, AC5; REQ-009 AC4 | Three nodes in one test, while clients write |
 | Delay during a split | REQ-010 AC3 | The same, measuring that no request fails or waits over 1 s longer |
+| A leader fails after each entry of a change or split, before the cluster records know it | REQ-012 AC3, AC7; REQ-010 AC3 | The next leader brings the cluster records up to date, requests succeed again, and removed replicas delete their data |
 | Requests that meet a split | REQ-010 AC3; REQ-002 AC3, AC8; REQ-004 AC10 | Writes, reads and searches on both halves at every step of a split. Each confirmed write is found, and no search misses a record |
 | Reads and searches | REQ-013 AC1 to AC3 | Recorded client histories, checked for reads that miss an acknowledged write |
 | Damaged data under a read or search | REQ-009 AC8 | Damage one replica, then all of them: first a normal answer, then `UNAVAILABLE` |
@@ -428,4 +431,4 @@ Every message may be repeated, lost or reordered without harm. Writes are safe t
 
 - (smari) Confirm these values (all proposed): batches of 1 MiB or 1 ms, 64 MiB of waiting writes, and 1 s for a follower to catch up for a read.
 - (smari) Confirm also (proposed): the 1 s lag before a learner may vote, and 1 s to 30 s between questions for terms.
-- (smari) Confirm also (proposed): 10,000 groups in a heartbeat, and the performance budgets.
+- (smari) Confirm also (proposed): 10,000 groups in a heartbeat, a comparison with the cluster records every second, and the performance budgets.

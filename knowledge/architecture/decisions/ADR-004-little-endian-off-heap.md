@@ -26,7 +26,7 @@ A limit found on 2026-12-16 shapes the second half of this decision. GraalVM 25.
 Every number Artemis writes to disk or sends between nodes is little-endian, named explicitly in code. smari chose this on 2026-12-16.
 
 - **Off-heap:** the memtable, segments and codec work on `MemorySegment` from the Foreign Function and Memory API, never on `byte[]`.
-- **Codec:** it encodes into memory the caller owns, so encoding allocates nothing. DES-013 replaces the `byte[]` signatures of `RecordCodec`.
+- **Codec:** it encodes into memory the caller owns. Encoding allocates nothing for the vector, the key and the payload; only sorting the metadata may create short-lived objects (DES-013). DES-013 replaces the `byte[]` signatures of `RecordCodec`.
 - **No shared arenas:** memory used by several threads comes from `Arena.global` and is never given back while the node runs. The build option `-H:+SharedArenaSupport` is removed.
 - **Lifetime:** files are read into this memory, not mapped (ADR-020). Artemis counts the readers of each file itself, and deletes a file after its last reader ends.
 - **Reuse:** memtables use a fixed set of memory blocks again and again, so flushing allocates nothing. Their total has one limit for the whole node (DES-005).

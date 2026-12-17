@@ -10,7 +10,7 @@ pipeline: PIPE-001
 entry_stage: product
 entry_step:
 stage: pre-development
-handoff:
+handoff: smari
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027, REQ-028]
   decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019, ADR-020]
@@ -22,7 +22,7 @@ links:
   plans: []
   pipelines: []
   changes: [CR-001]
-  code: [tools/log-model/log_model.py, tools/recovery-model/RecoveryModel.java]
+  code: [tools/log-model/log_model.py, tools/recovery-model/RecoveryModel.java, tools/storage-model/storage_model.py]
   tests: []
 ---
 
@@ -92,7 +92,7 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 | PRD-001 | Changed: storage and Raft are built here, no longer open; merging shards is a later feature | Returns to `draft`; approved again with this stage |
 | REQ-010, REQ-028 | Merging small shards moves from REQ-010 AC4 to the new REQ-028, milestone `later` | REQ-010 returns to `draft`; both approved with this stage |
 | DES-007 | Replication, written first because it holds the recovery steps | Checked by `tools/recovery-model/RecoveryModel.java` |
-| DES-005, DES-013 | Storage, and the record format it builds on | Written on 2026-12-17, reviewed together. `tools/log-model/log_model.py` checks the rule for interrupted writes |
+| DES-005, DES-013 | Storage, and the record format it builds on | Written on 2026-12-17, reviewed together. `tools/log-model/log_model.py` checks the rule for interrupted writes, and `tools/storage-model/storage_model.py` how flush, compaction, split and crashes work together |
 | ADR-001 | Changed: Linux is the platform for production (proposed) | From the review of DES-005 |
 | DES-001 to DES-012 | One design per module of `spec.md` section 6, each with interfaces, data model, failure handling, performance budgets | — |
 | DES-013 | Record binary format and codec (`RecordCodec`), from the journal's codec requirements | — |
@@ -350,6 +350,13 @@ Written at pre-development.
 | 1 | pre-development, design | reliability, security | S1-B3 to B16: views during a flush; order of snapshot and `clear`; leftover log files; a second replica that exists; how a replica is created; when damaged data is deleted; file size after a start; held blocks and open files; smallest memory; tests for a failing disk; size of a manifest; trust in hashes; checksums across files; rules for each kind | review report, round 1 | advisory | Fixed, not yet reviewed. B14 another way: the leader's node computes the hash |
 | 1 | pre-development, design | requirement-fit, architecture-standards | S1-A2 to A15: missing interfaces; report and errors for replication; one meaning of a full disk; leftovers in ADR-004 and ADR-020; references and test rows; who throttles; error for a wrong dimension; small disks; heap use of the codec; the model and the sector assumption; Windows; checksums past the cache; cost of a replace | review report, round 1 | advisory | Fixed, not yet reviewed. The model is now in `tools/log-model/` |
 | — | pre-development, design | — | Found while fixing S1-B2: a search that waits while a split is applied would return only half of the shard | DES-007 Reading; REQ-004 AC10 | — | Fixed, not yet reviewed: the epoch is checked again at the position read |
+| 2 | pre-development, design | all | Round-1 fixes of DES-005 and DES-013 verified by two fresh reviewers: resolved, except S1-B6 not, and S1-A6, A9, A11, S1-B3 and D7B3-A3 partly. These continue below | review.md step 4 | — | Recorded |
+| 2 | pre-development, design | architecture-standards | S2-A1: DES-013 lets sorting metadata use the heap, while ADR-004 says encoding allocates nothing | ADR-004 | blocking | Fixed, not yet reviewed: both say the same |
+| 2 | pre-development, design | reliability | S2-B1: a split that finds the second replica skips the flush, yet records everything as flushed. Writes are then lost after the next crash | REQ-009 AC2; ADR-016 | blocking | Fixed, not yet reviewed: the flush always runs. The checker shows that this needs a refill after the split, not only a crash |
+| 2 | pre-development, design | reliability | S2-B2: views do not say that rows outside the shard's range are invisible, so a deleted record can come back after a split | REQ-002 AC3; REQ-010 AC3 | blocking | Fixed, not yet reviewed: the range is part of visibility |
+| 2 | pre-development, design | reliability | S2-B3: when a leader fails between the final entry of a change and its step in the cluster records, nobody finishes it | REQ-012 AC3, AC7; DES-007 | blocking | Fixed, not yet reviewed: each leader brings the cluster records up to date |
+| 2 | pre-development, design | requirement-fit, architecture-standards | S2-A2 to A7: who calls `check`; what counts in a memtable; two unlisted numbers; checksums when sending; room for encryption; size of a test and source of two measurements | review report, round 2 | advisory | Fixed, not yet reviewed |
+| 2 | pre-development, design | reliability, security | S2-B4 to B11: last page of a log file; rows outside the range in compaction; numbers after `clear`; publishing marks; retry of `apply`; open log files and cost of a start; content checks of a snapshot; limits of the log model | review report, round 2 | advisory | Fixed, not yet reviewed. Dismissed: followers computing the hash again (B9), because the same code would repeat the same mistake, and checksums already cover changed bytes |
 
 ## Approvals
 
@@ -359,7 +366,15 @@ Written at pre-development.
 
 ## Hand-off
 
-Nothing is open. History, newest first:
+**2026-12-17, to smari, after round 2 of DES-005 and DES-013.** Four blocking findings, S2-A1 and S2-B1 to B3, so the two-round limit applies. All are fixed on branch `cr-002-artemis-v1-design-pre-development`, with the advisories, and no reviewer has seen these fixes. Two of them are about flush and split after a crash. A new program, `tools/storage-model/storage_model.py`, now tries every order of those steps and found no failure in the corrected design.
+
+Asked of smari:
+
+1. **Review.** The reviewers of the next designs, DES-004 (index) and DES-009 (cluster records), check these fixes too (recommended), or a separate review first?
+2. **Reading files.** Is ADR-020 right: a cache of our own instead of mapped files (recommended)? The storage and index designs depend on it.
+3. **Platform.** Is Linux the only platform for production, with Windows and macOS for development (recommended, ADR-001)?
+
+History, newest first:
 
 **2026-12-16, to smari, after round 3 of DES-007.** One blocking finding, D7B3-B1, and twelve advisories. All are fixed on branch `cr-002-artemis-v1-design-pre-development`, and no reviewer has seen these fixes. The extra round was the one smari allowed, so the limit applies again.
 
