@@ -46,7 +46,7 @@ The cluster records group (ADR-007) uses the same module. DES-009 adds what is s
 | Incomplete | Marked `unproven`, `damaged` or `new`: the replica may lack part of the log (ADR-016) |
 | Whole | Not incomplete |
 | New | A replica that joins. It has no data yet, and it has never voted |
-| Replica number | Names one replica for ever. The cluster records give it out and never reuse it. A node that gets a shard back gets a new number |
+| Replica number | Names one replica of a shard. The cluster records give it out and never reuse it in that shard. A node that gets a shard back gets a new number |
 
 **Only whole replicas count**, for every majority in this design: elections, writes, reads and staying leader. The full election below is the only exception.
 
@@ -91,14 +91,16 @@ These errors are expected outcomes, so they are checked exceptions. Failures of 
 |---|---|---|---|
 | `NotLeader`, `StaleEpoch` | The request went to the wrong replica | Yes, with a fresh shard map | `UNAVAILABLE` |
 | `NotServing` | No serving lease, the cluster records do not list this replica, or a follower knows no leader to ask for a read position | Yes, on another replica | `UNAVAILABLE` |
-| `NoMajority` | The leader cannot confirm itself or the write within one election timeout | Yes, until the deadline | `UNAVAILABLE` (REQ-011 AC5) |
+| `NoMajority` | The leader cannot confirm itself within one election timeout, or there is none. A write gets this error only before it is in the log | Yes, until the deadline | `UNAVAILABLE` (REQ-011 AC5) |
 | `TooFarBehind` | A follower cannot reach the position of the read within 1 s (proposed) | Yes, on another replica | `UNAVAILABLE` |
 | `Damaged` | The data for this request is damaged here | Yes, on another replica | `UNAVAILABLE` (REQ-009 AC8) |
 | `Overloaded` | Over 64 MiB of writes wait on this shard (proposed). Writes wait longer when too many records lack a graph, because the leader then slows them (ADR-017) | No | `OVERLOADED` |
 | `QuotaExceeded` | No storage allowance is left for a put (ADR-019). A delete never gets this error | No | `STORAGE_QUOTA_EXCEEDED` |
 | `OutcomeUnknown` | A write was in the leader's log, and the deadline passed or leadership was lost | No | `TIMEOUT` with `outcome_unknown` |
 | `DeadlinePassed` | A read or search did not finish in time | No | `TIMEOUT` |
-| `ChangeInProgress`, `TargetNotReady` | Another change runs, or the target lacks entries | Yes, by `cluster` | Nothing |
+| `ChangeInProgress`, `TargetNotReady` | Another change runs; the target is not whole, or did not catch up in time | Yes, by `cluster` | Nothing |
+
+A write that is already in the log when the majority is lost may still be committed later. It therefore ends as `OutcomeUnknown`, and not with the error of REQ-011 AC5.
 
 ### Interfaces that other modules implement
 
@@ -127,7 +129,11 @@ Both interfaces answer from the node's own memory or within the deadline of the 
 
 Applying is deterministic: an effect depends only on the entries before it, never on the clock, the node or local files. Bytes are counted by the encoded size of a record (DES-013), so every replica has the same count.
 
-**`Replicas` entries are synced at once,** under every sync policy, and with them everything before. A power loss therefore never makes a replica forget who the others are.
+**Some entries are synced at once,** under every sync policy, and with them everything before. A replica confirms them only after that sync:
+
+- `Replicas`, so that a power loss never makes a replica forget who the others are.
+- `Split`, because the second group takes writes of its own as soon as the entry is applied. If the entry were lost, two groups would own the same keys.
+- `AllowanceReturned`, because another shard may use that part of the quota next.
 
 ### What a replica keeps on disk
 
@@ -155,7 +161,7 @@ A replica that lost its whole log knows no set until the leader sends it entries
 
 ### Elections
 
-A follower that hears no leader for 1 to 2 s (ADR-006) first asks the others whether they would vote for it. A replica says no when it has heard a leader within the last 1 s. Only with a majority of yes does the follower raise its term, so a cut-off replica does not disturb a working leader.
+A follower that hears no leader for 1 to 2 s (ADR-006) first asks the others whether they would vote for it. A replica says no when it has heard a leader within the shortest election timeout, 1 s (ADR-006). Only with a majority of yes does the follower raise its term, so a cut-off replica does not disturb a working leader.
 
 For a full election, defined below, the yes of every current replica is needed instead, and incomplete replicas answer too.
 
@@ -170,9 +176,9 @@ A new leader first appends an `Empty` entry of its own term. It serves reads onl
 
 ### Handing over leadership
 
-The leader hands over when its node loses the serving lease (ADR-005), when a change removes it, or when `cluster` asks. It stops taking writes and waits until the target holds every entry of its log. The target must be whole.
+The leader hands over when its node loses the serving lease (ADR-005), when a change removes it, or when `cluster` asks. It stops taking writes and waits until the target holds every entry of its log. The target must be whole. From this moment the whole handover has one election timeout (ADR-005).
 
-The leader then tells the target to start an election at once. The target skips the question before an election, and the others vote although they just heard a leader. If no new leader appears within one election timeout, the old one stops leading. Waiting writes go to the new leader through `NotLeader`.
+The leader then tells the target to start an election at once. The target skips the question before an election, and the others vote although they just heard a leader. When the time runs out, the old leader stops leading if it has no lease. Otherwise it takes writes again and reports `TargetNotReady`. Waiting writes go to the new leader through `NotLeader`.
 
 ### Recovery steps
 
@@ -180,7 +186,7 @@ These steps fulfil the statements of ADR-016. The next section says which of the
 
 1. **Start.** The replica reads its state file and log.
    - It marks itself `damaged` when the log has damage, the directory is missing, or the state file is unreadable. The same applies when the answers to the node's start question (ADR-007) say that it reported damage before.
-   - A replica that the cluster records have just created starts with the mark `new`.
+   - A replica gets the mark `new` only once, when its node first creates its directory. The node reports this to the cluster records, and the replica takes part only after they have noted it. From then on, a missing directory means `damaged`.
    - It marks itself `unproven` when interval sync was used before the restart and nothing proves the log whole. It also does so when it cuts an interrupted group off the end of the log.
 2. **Order on disk.**
    - At every loss, the mark and the higher `lossNumber` are synced before anything is cut, dropped or overwritten.
@@ -272,7 +278,8 @@ Each of the 19 cases named `broken-...` contains one deliberate mistake, and the
 - A lost `lossNumber`. The model lets the number survive, and step 4 gives the rule that replaces it.
 - A confirmation that arrives after a newer one from the same replica. Connections keep the order, and step 4 drops old ones.
 - Copies of entries that arrive late. It delivers them at once. Only votes, confirmations and the message of step 9 may be late, the last one only in random walks.
-- The question before an election, the message that hands over leadership, splits and snapshots. An election may start at any time in the model, which includes every handover.
+- Searches and key reads on a follower. The model checks only whether a leader could serve a read.
+- The question before an election, the message that hands over leadership, splits under either sync policy, storage allowances and snapshots. An election may start at any time in the model, which includes every handover.
 - A removal that loses writes, and a removed node that has not yet heard of it. The epochs refuse such a node (ADR-005, ADR-007).
 - The cluster records in a change of replicas. The model lets the leader finish a change without them, which allows more orders than the design.
 - Damage to the log alone, and a longer lost end, except in random walks.
@@ -296,7 +303,7 @@ Reads that arrive while a heartbeat is under way share the next one. An incomple
    - A leader sends a learner only committed entries. Otherwise a learner could hold a longer log than every replica that may lead, and refuse them all.
 2. When it is whole and less than 1 s of writes behind (proposed), the leader appends the joint `Replicas` entry. The change before must be finished, and the leader must have committed an entry of its own term. From then on, every majority is needed in the old and in the new set.
 3. Once that entry is committed, `cluster` writes the joint set and its epoch to the cluster records. A replica that does not know the change is refused from then on (`RightToServe`).
-4. The leader appends the final set. A leader that is not in it hands over first.
+4. When the cluster records confirm step 3, the leader appends the final set. A leader that is not in it hands over first.
 5. Replicas that are no longer in the set stop. They delete their data once the cluster records confirm the final set.
 
 Only one change runs at a time, and a split waits for it. A new leader that finds a joint entry in its log goes on with step 3. Learners never count, also not as "current replicas" in the recovery steps.
@@ -316,6 +323,7 @@ The leader appends `Split` with the hash position, the two new epochs and the st
 - It also takes over the term and vote that the replica has when it applies the entry. They are never lower than at the split, so no promise is forgotten.
 - The old leader leads both groups, so requests do not wait for an election.
 - The new group's directory is written under a temporary name, synced and renamed, and then the directory above it is synced. Only then does the replica record that it applied `Split`. After a crash in between, it applies the entry again and keeps a directory that is already there.
+- A replica whose first group is damaged later rebuilds that group alone. When it applies `Split` again, it keeps the second group as it is.
 - A replica that applies `Split` late may find that the second group has had an election since. It follows that leader like any other replica that was behind.
 - A replica that gets a snapshot taken after the split never applies the entry. The snapshot names the splits it contains, with the set of replicas at each. If this replica was in that set and has no directory for the second group, it starts one with the mark `damaged`. That group's leader rebuilds it.
 
@@ -333,7 +341,7 @@ After a removal without a majority, the cluster records name the new epoch and t
 
 After one lease period, `continueFrom` runs on that replica:
 
-1. It raises its term by one, so that every later entry differs from those of the old group.
+1. It raises its term by one and syncs it in the state file. Every later entry therefore differs from those of the old group.
 2. It appends a final `Replicas` entry with the new epoch that names only itself, and syncs it.
 3. It removes its mark. Everything in its log counts as committed.
 
@@ -350,7 +358,7 @@ All other replicas of the old group drop their state. Their nodes join again as 
 ## Security
 
 - **Data:** the log and messages carry keys, vectors, metadata and payloads. Messages travel only over connections of current members (ADR-011).
-- **Sender:** the replica named in a message must belong to the node whose certificate opened the connection, and must be in the group at that epoch. In a heartbeat for many groups, this is checked for each group.
+- **Sender:** the replica named in a message must belong to the node whose certificate opened the connection, and must be in the group at that epoch. In a heartbeat for many groups, this is checked for each group. A request to start an election must come from the leader of the replica's current term and name that replica as the target.
 - **Limits:** a heartbeat message covers at most 10,000 groups (proposed). Terms, positions and loss numbers above 2^62 are refused. DES-010 sets the largest size of each message. Every count is compared with the bytes that are left before memory is allocated.
 - **Trust:** Raft assumes that members follow the rules. A member that lies about its mark or term can stop or corrupt the shards it holds. Artemis does not defend against that; the defence is the certificate and node removal.
 - **Protected area:** this module decides durability and consistency. Every change to it needs the review lenses of AGENTS.md.
@@ -377,7 +385,7 @@ Every message may be repeated, lost or reordered without harm. Writes are safe t
 - After a power loss on all nodes, a shard whose replicas all need the full election waits for every one of them. If one never returns, the operator removes that node (REQ-012 AC10).
 - A disk may confirm a sync and then lose the data without a trace. If that hits a majority of replicas, the last writes are gone unnoticed. On a one-node cluster, once is enough.
   - Damage elsewhere adds up with it. One replica that is damaged and one that loses data this way can together be every holder of a write.
-  - The lost data may also be the last change of replicas. Members of the old set may then elect a leader of their own. It is refused once its node has seen the new epoch in the cluster records, at most 10 s later (ADR-007).
+  - The lost data may also be the last change of replicas, or a split. Members of the old set may then elect a leader of their own. It is refused once its node has seen the new epoch in the cluster records, at most 10 s later (ADR-007). After a lost split, the epoch refuses the old group in the same way.
 - A disk may fail so badly that the mark cannot be written, while no other node can be told. If the same disk works again later, without a restart of the operating system, the replica is trusted.
 
 ## Performance
@@ -397,7 +405,7 @@ Every message may be repeated, lost or reordered without harm. Writes are safe t
 | Recovery steps and changes of replicas | ADR-016 statements 1 to 6 | The checking program, again after every change to the steps |
 | `RaftCore` with replica changes, handing over, splits, snapshots and late messages | REQ-011 AC2, AC9; REQ-010 AC3; REQ-012 AC3, AC7, AC9, AC10, AC14, AC15 | The simulator of ADR-006, with the same checks and thousands of seeds in each build |
 | The schedules of the `broken-...` cases | REQ-011 AC2; REQ-013 AC1 | Simulator tests on the real code, one for each case |
-| Every write to disk in recovery step 2, splits, and a failed sync | REQ-009 AC2, AC7 | The crash simulator: stop before and after every sync and rename |
+| Every write to disk in recovery step 2, splits, returned allowances, `continueFrom`, and a failed sync | REQ-009 AC2, AC7 | The crash simulator: stop before and after every sync and rename, under both sync policies |
 | Node failure, damaged files, no majority | REQ-011 AC3, AC4, AC5; REQ-009 AC4 | Three nodes in one test, while clients write |
 | Delay during a split | REQ-010 AC3 | The same, measuring that no request fails or waits over 1 s longer |
 | Reads and searches | REQ-013 AC1 to AC3 | Recorded client histories, checked for reads that miss an acknowledged write |
@@ -409,7 +417,8 @@ Every message may be repeated, lost or reordered without harm. Writes are safe t
 
 ## Open questions
 
-- (smari) Confirm the two points below the second known limit. Damage on another replica adds up with a disk that loses confirmed data. The lost data may also be a change of replicas.
+- (smari) Confirm the two points below the second known limit. Damage on another replica adds up with a disk that loses confirmed data. The lost data may also be a change of replicas or a split.
+- (smari) Confirm how REQ-011 AC5 is read. A write that was in the log when the majority was lost gets the timeout error with `outcome_unknown`. Every later write gets the unavailable error.
 - (smari) Confirm these values (all proposed): batches of 1 MiB or 1 ms, 64 MiB of waiting writes, and 1 s for a follower to catch up for a read.
 - (smari) Confirm also (proposed): the 1 s lag before a learner may vote, and 1 s to 30 s between questions for terms.
 - (smari) Confirm also (proposed): 10,000 groups in a heartbeat, and the performance budgets.

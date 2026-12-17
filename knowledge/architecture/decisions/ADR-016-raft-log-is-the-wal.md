@@ -34,7 +34,7 @@ Each shard replica has one log on disk, which is both its Raft log and its write
 - **Recovery:** the engine loads the manifest, then applies the log from there up to the recorded commit position. Later entries stay in the log until the leader confirms or replaces them.
 - **Interrupted or damaged:** log files are filled with zeros in advance, and every 512-byte sector starts with a tag. A last group that lacks whole sectors was interrupted, and is cut off. Any other bad entry is damage (REQ-009 AC3, AC4).
 - **Synced position:** each group also records up to which position the log was synced before, and an idle log gets a short closing record with it. Entries missing at or below a recorded position are damage.
-- **Terms, votes and membership** are always synced at once, whatever the policy.
+- **Terms, votes, membership, splits and returned allowances** are always synced at once, whatever the policy. Other parts of the cluster act on them, so a power loss must not undo them.
 - **Keeping the log:** a log file is deleted once segments contain all its entries and every replica has them. Once the kept files pass 1 GiB (proposed), the oldest are deleted as soon as segments contain their entries. A replica that still needs them gets a snapshot.
 
 **Replicas that may have lost data.** A replica is incomplete when it may have lost part of its own log. Causes are damage, a missing directory, a failed sync, or a restart that does not prove its log is whole. DES-007 gives the steps, and these statements must always hold:

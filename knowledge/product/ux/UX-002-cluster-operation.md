@@ -41,7 +41,7 @@ Administration operations travel over the same client API as data operations (RE
 | O12 Monitor and trace | Monitoring scrapes metrics or an operator follows a slow request | Metrics, logs and trace for the request found by its request id | REQ-015 AC1, AC2, AC3, AC5, AC6; REQ-008 AC2 |
 | O13 Rotate certificates | A certificate nears expiry | Every node uses the new certificate; no restart of the cluster | REQ-018 AC3, AC4 |
 
-Criteria with no operator surface are verified by the test specifications instead: REQ-009 AC1 and AC2 beyond what O7 shows, REQ-010 AC3 to AC6, REQ-011 AC2, REQ-021 AC1 to AC3.
+Criteria with no operator surface are verified by the test specifications instead: REQ-009 AC1 and AC2 beyond what O7 shows, REQ-010 AC3, AC5 and AC6, REQ-011 AC2, REQ-021 AC1 to AC3.
 
 ```mermaid
 stateDiagram-v2

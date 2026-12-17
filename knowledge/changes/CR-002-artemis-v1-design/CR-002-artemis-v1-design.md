@@ -10,7 +10,7 @@ pipeline: PIPE-001
 entry_stage: product
 entry_step:
 stage: pre-development
-handoff:
+handoff: smari
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027, REQ-028]
   decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019]
@@ -50,7 +50,7 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 | PRD-001 | New. Product concept from `spec.md` sections 1 to 4: users, data model, capability map with milestones, principles, non-goals, what exists today |
 | REQ-001 to REQ-021 | New. v1 behavior from `spec.md` goals and module responsibilities |
 | REQ-022 | New. Record payload, v1 (`spec.md` section 3); deferred in code today |
-| REQ-023 to REQ-027 | New. Later features: encryption at rest, multi-tenancy, cross-region replication, custom metrics, embedding provider hook |
+| REQ-023 to REQ-028 | New. Later features: encryption at rest, multi-tenancy, cross-region replication, custom metrics, embedding provider hook, merging small shards |
 | UX-001 | New. Query language and client API: grammar, structured requests, states, error catalogue |
 | UX-002 | New. Cluster operation: node configuration, administration operations, monitoring endpoints, states, operator messages |
 | Existing code | Traced, not changed: `Key`, `Vector`, `VectorRecord`, `StorageEngine` (REQ-002); `StorageEngine`, `CloseableIterator` (REQ-003); `RecordCodec`, `CorruptRecordException`, `StorageConfiguration` (REQ-009); `node` application, `application.yml`, `StorageConfiguration` (REQ-014); `logback.xml` (REQ-015). `RecordCodecTest` is linked to REQ-009 but is `@Disabled` until the codec is built |
@@ -323,6 +323,11 @@ Written at pre-development.
 | 2 | pre-development, design | reliability | D7B2-B1: a replica that loses its data after it reported for a merge applies `Absorb` without the other shard's data and still counts as whole; changes of replicas during a merge are not refused | ADR-016 statements 2, 3, 6; REQ-011 AC2 | blocking | Settled by smari's decision: no merging in v1 |
 | 2 | pre-development, design | all | D7A2-A1 to A11 and D7B2-A1 to A10: order of sending and syncing in one table; call-back and fields of allowances; shards named in errors; missing criteria; where a replica learns its set after total loss; which replica continues after a removal; unmarked numbers; sync of the old log before the new `run` field; handing over against the question before an election; snapshots taken after a split; loss number of new replicas; `continueFrom` and the set in the log; wording of a known limit; how the program is described; batching of questions | review reports, round 2 | advisory | Fixed. The points about merging are settled by smari's decision |
 | — | pre-development, design | — | The extended program found one gap that no review had found: what a replica does when a new leader contradicts an entry it already applied | DES-007 step 11 | — | Fixed |
+| — | pre-development, design | — | The extended program found a second gap: a learner could hold a longer log than every voter that was left, so no leader could be elected | DES-007 Changing replicas, step 1 | — | Fixed |
+| 3 | pre-development, design | all | DES-007 round-2 fixes verified by two fresh reviewers: all resolved or settled by moving merging, except one unmarked number (D7A3-A3) | review.md step 4 | — | Recorded |
+| 3 | pre-development, design | reliability | D7B3-B1: under interval sync, a power loss on all nodes can erase a split that was applied, so two groups own the same keys | REQ-009 AC7; ADR-016 statement 3 | blocking | Fixed, not yet reviewed: `Split` is synced at once. The same gap for `AllowanceReturned`, found while fixing, is closed the same way |
+| 3 | pre-development, design | requirement-fit, architecture-standards | D7A3-A1 to A6: two references to the moved criterion; REQ-028 missing in the impact table; an unmarked number; which error a write in the log gets; no time limit on handing over; scope of a replica number | review report, round 3 | advisory | Fixed, not yet reviewed |
+| 3 | pre-development, design | reliability, security | D7B3-A1 to A6: when a replica is `new`; reads on followers missing in "not covered"; order of the last steps of a change; time limit on handing over; who may ask for an election; sync of the raised term | review report, round 3 | advisory | Fixed, not yet reviewed |
 
 ## Approvals
 
@@ -332,7 +337,15 @@ Written at pre-development.
 
 ## Hand-off
 
-None open. History, newest first:
+**2026-12-16, to smari, after round 3 of DES-007.** One blocking finding, D7B3-B1, and twelve advisories. All are fixed on branch `cr-002-artemis-v1-design-pre-development`, and no reviewer has seen these fixes. The extra round was the one smari allowed, so the limit applies again.
+
+Asked of smari:
+
+1. **Review.** One reviewer checks these changes together with the next designs, DES-005 and DES-013 (recommended), or a separate review first?
+2. **Disks that lose confirmed data.** Does the accepted limit include that damage on another replica adds up with it, and that the lost data may be a change of replicas or a split (recommended)?
+3. **REQ-011 AC5.** May a write that was in the log when the majority was lost get the timeout error with `outcome_unknown` (recommended)?
+
+History, newest first:
 
 **2026-12-16, to smari, after round 2 of DES-007.** Four blocking findings, so the two-round limit applies. Branch `cr-002-artemis-v1-design-pre-development`. All four are in parts that the checking program does not cover.
 
