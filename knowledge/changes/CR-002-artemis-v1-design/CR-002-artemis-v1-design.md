@@ -10,11 +10,11 @@ pipeline: PIPE-001
 entry_stage: product
 entry_step:
 stage: pre-development
-handoff: smari
+handoff:
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027, REQ-028]
-  decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019]
-  designs: [ARCH-001, DES-007, PRD-001]
+  decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019, ADR-020]
+  designs: [ARCH-001, DES-005, DES-007, DES-013, PRD-001]
   ux: [UX-001, UX-002]
   test_specs: []
   guides: []
@@ -86,10 +86,13 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 | ADR-017 | Index build timing | Open (spec/04): synchronous on write, or background with exact search over records not yet indexed. Drives the cost of strong search (REQ-013 AC2) |
 | ADR-018 | Where audit events are stored | Added on 2026-12-16; no other planned item covered it. Recommendation: an internal replicated shard |
 | ADR-019 | How limits hold across nodes and shards | Added on 2026-12-16 from review round 1. Recommendation: allowances handed out by the cluster records' leader |
-| REQ-012, REQ-015, REQ-018, REQ-020, UX-002, STD-003 | Changed: returning nodes (REQ-012 AC11), readiness, node identity, audit floods, the settings ADR-010, ADR-011 and ADR-015 need, and which module reads which settings (STD-003 rule 7) | Return to `draft`; approved again with this stage |
+| ADR-020 | How files are read: into a block cache, not mapped | Added on 2026-12-17. In a native image a failed read in mapped memory ends the whole process, which ADR-003 rules out |
+| REQ-011 | Changed: AC5 allows the timeout error for a write that was already under way | Returns to `draft`; approved again with this stage |
+| REQ-012, REQ-015, REQ-018, REQ-020, UX-002, STD-003 | Changed: returning nodes (REQ-012 AC11), readiness, node identity, audit floods, the settings ADR-010, ADR-011, ADR-015 and DES-005 need, messages about disks and files, and which module reads which settings (STD-003 rule 7) | Return to `draft`; approved again with this stage |
 | PRD-001 | Changed: storage and Raft are built here, no longer open; merging shards is a later feature | Returns to `draft`; approved again with this stage |
 | REQ-010, REQ-028 | Merging small shards moves from REQ-010 AC4 to the new REQ-028, milestone `later` | REQ-010 returns to `draft`; both approved with this stage |
 | DES-007 | Replication, written first because it holds the recovery steps | Checked by `tools/recovery-model/RecoveryModel.java` |
+| DES-005, DES-013 | Storage, and the record format it builds on | Written on 2026-12-17, reviewed together |
 | DES-001 to DES-012 | One design per module of `spec.md` section 6, each with interfaces, data model, failure handling, performance budgets | — |
 | DES-013 | Record binary format and codec (`RecordCodec`), from the journal's codec requirements | — |
 | TST-001 onward | One test specification per feature and per module with logic. The storage one specifies the journal's crash simulator (kill mid-write, truncated and corrupted files) to verify REQ-009 AC1 to AC4 | — |
@@ -105,10 +108,12 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 - How Artemis knows that a removal can lose no acknowledged write (REQ-012 AC9). Counting the replicas that are down is not enough: a healthy replica may have lost its last writes to a power loss under interval sync, may have been rebuilt from a replica that was behind, or may not have caught up after an earlier removal (REQ-011 AC2; ADR-006, ADR-016).
 - The steps for replicas that may have lost data, so that every statement of ADR-016 holds. Rules 1 to 7 of ADR-016 at commit `6055065` are the starting point. They fail in the cases B3-B1 and B3-B2, and B3-A1, A2, A7 and A8 name four more to cover (DES-007).
 - The program that checks those steps: what it explores, its limits, and how to run it. It lives under `tools/` and traces to this CR (DES-007).
-- The sector tags and recorded positions of the log, so that an interrupted write is told from damage (ADR-016; DES-005).
+- The sector tags and recorded positions of the log, so that an interrupted write is told from damage (ADR-016). Settled in DES-005.
 - How the cluster records keep reports of damaged replicas, and how a starting node gets them back (DES-007 step 3; DES-009).
 - Connections: a receiver drops everything from earlier connections of a restarted node (DES-007 step 4; DES-010).
-- Which caches exist, so that the hit rates of REQ-015 AC1 measure something (DES-005, DES-011).
+- Which caches exist, so that the hit rates of REQ-015 AC1 measure something. DES-005 settles those of storage; DES-011 names the metrics.
+- How replicas report a disk that is low, and which replica a leader then hands over to (DES-005, DES-007; DES-010 for the message).
+- The content of an audit event, and the entry that removes events by age (DES-005, DES-013; DES-009).
 - How two nodes given up by a forced removal, which look like a majority of the old cluster when they return together, learn of the removal and stop. Only the gap smari accepted may remain (REQ-012 AC11 and its known limit; ADR-005, ADR-007).
 - A down node that was not removed itself, but whose copies of some shards were given up by a forced removal, may return; it must not serve those copies (REQ-012 AC14; ADR-005, ADR-007).
 - Every member keeps a copy of the cluster's own records, so they never start empty while a member is left; and what happens when they are damaged with no healthy copy (REQ-012 AC12, AC14; ADR-007).
@@ -200,6 +205,14 @@ Made by smari on 2026-12-16, in conversation, on the hand-off after round 2 of D
 |---|---|---|
 | Merging small shards in v1? | No, it moves to a later version. Searches on a collection that shrank take longer, which is acceptable for now | REQ-028; REQ-010; PRD-001; ADR-005 |
 | How are the fixes checked? | The checking program also covers changes of replicas, then one more full review round, round 3 | DES-007; Reviews |
+
+Made by smari on 2026-12-17, in conversation, on the hand-off after round 3 of DES-007.
+
+| Question | Decision | Recorded in |
+|---|---|---|
+| Who checks the fixes of round 3? | The reviewers of DES-005 and DES-013, with D7B3-B1, D7A3-A1 to A6 and D7B3-A1 to A6 on their list | Reviews |
+| Does the accepted limit on disks that lose confirmed data include damage on another replica, and the loss of a change of replicas or a split? | Yes, both | ADR-016 accepted assumptions; DES-007 known limits |
+| Which error does a write get that was in the log when the majority was lost? | The timeout error with `outcome_unknown`; every later write gets the unavailable error | REQ-011 AC5; DES-007 |
 
 **Questions these decisions close in approved items.** Their text is unchanged, so they stay `approved`: REQ-008 (HTTP and JSON beside gRPC: no, ADR-010), REQ-016 (credentials that carry a secret: yes, ADR-013), REQ-001 and UX-001 (index settings: ADR-009).
 
@@ -337,15 +350,15 @@ Written at pre-development.
 
 ## Hand-off
 
+Nothing is open. History, newest first:
+
 **2026-12-16, to smari, after round 3 of DES-007.** One blocking finding, D7B3-B1, and twelve advisories. All are fixed on branch `cr-002-artemis-v1-design-pre-development`, and no reviewer has seen these fixes. The extra round was the one smari allowed, so the limit applies again.
 
-Asked of smari:
+smari accepted all three recommendations on 2026-12-17. Asked of smari:
 
 1. **Review.** One reviewer checks these changes together with the next designs, DES-005 and DES-013 (recommended), or a separate review first?
 2. **Disks that lose confirmed data.** Does the accepted limit include that damage on another replica adds up with it, and that the lost data may be a change of replicas or a split (recommended)?
 3. **REQ-011 AC5.** May a write that was in the log when the majority was lost get the timeout error with `outcome_unknown` (recommended)?
-
-History, newest first:
 
 **2026-12-16, to smari, after round 2 of DES-007.** Four blocking findings, so the two-round limit applies. Branch `cr-002-artemis-v1-design-pre-development`. All four are in parts that the checking program does not cover.
 

@@ -9,7 +9,7 @@ links:
   ux: [UX-001]
   requirements: [REQ-002, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-018, REQ-019, REQ-021, REQ-028]
   decisions: [ADR-003, ADR-005, ADR-006, ADR-007, ADR-011, ADR-016, ADR-017, ADR-018, ADR-019]
-  designs: [ARCH-001]
+  designs: [ARCH-001, DES-005, DES-013]
   standards: [STD-003]
   plans: []
   test_specs: []
@@ -76,7 +76,7 @@ flowchart LR
 
 | Operation | Input | Result | Errors |
 |---|---|---|---|
-| `write` | Shard, epoch, command, deadline | Position of the committed entry | `NotLeader` with the known leader, `StaleEpoch`, `NotServing`, `NoMajority`, `QuotaExceeded`, `Overloaded`, `OutcomeUnknown` |
+| `write` | Shard, epoch, command, deadline | Position of the committed entry | `NotLeader` with the known leader, `StaleEpoch`, `NotServing`, `NoMajority`, `DiskFull`, `QuotaExceeded`, `Overloaded`, `OutcomeUnknown` |
 | `read` | Shard, epoch, key, deadline | Record or not-found | `NotLeader`, `StaleEpoch`, `NotServing`, `NoMajority`, `Damaged`, `DeadlinePassed` |
 | `search` | Shard, epoch, query, consistency, deadline | The shard's best k | `StaleEpoch`, `NotServing`, `NoMajority`, `TooFarBehind`, `Damaged`, `DeadlinePassed` |
 | `changeReplicas` | Shard, epoch, new set | New epoch | `NotLeader`, `StaleEpoch`, `NoMajority`, `ChangeInProgress` |
@@ -95,12 +95,13 @@ These errors are expected outcomes, so they are checked exceptions. Failures of 
 | `TooFarBehind` | A follower cannot reach the position of the read within 1 s (proposed) | Yes, on another replica | `UNAVAILABLE` |
 | `Damaged` | The data for this request is damaged here | Yes, on another replica | `UNAVAILABLE` (REQ-009 AC8) |
 | `Overloaded` | Over 64 MiB of writes wait on this shard (proposed). Writes wait longer when too many records lack a graph, because the leader then slows them (ADR-017) | No | `OVERLOADED` |
+| `DiskFull` | The leader's disk is below the reserve of DES-005, and no other whole replica has space. Only a put gets this error | No | `UNAVAILABLE` |
 | `QuotaExceeded` | No storage allowance is left for a put (ADR-019). A delete never gets this error | No | `STORAGE_QUOTA_EXCEEDED` |
 | `OutcomeUnknown` | A write was in the leader's log, and the deadline passed or leadership was lost | No | `TIMEOUT` with `outcome_unknown` |
 | `DeadlinePassed` | A read or search did not finish in time | No | `TIMEOUT` |
 | `ChangeInProgress`, `TargetNotReady` | Another change runs; the target is not whole, or did not catch up in time | Yes, by `cluster` | Nothing |
 
-A write that is already in the log when the majority is lost may still be committed later. It therefore ends as `OutcomeUnknown`, and not with the error of REQ-011 AC5.
+A write that is already in the log when the majority is lost may still be committed later. It therefore ends as `OutcomeUnknown`, as REQ-011 AC5 says.
 
 ### Interfaces that other modules implement
 
@@ -176,7 +177,7 @@ A new leader first appends an `Empty` entry of its own term. It serves reads onl
 
 ### Handing over leadership
 
-The leader hands over when its node loses the serving lease (ADR-005), when a change removes it, or when `cluster` asks. It stops taking writes and waits until the target holds every entry of its log. The target must be whole. From this moment the whole handover has one election timeout (ADR-005).
+The leader hands over when its node loses the serving lease (ADR-005), when a change removes it, or when `cluster` asks. It also does so when its disk is low (DES-005) and another whole replica has space, which replicas report with their heartbeats. It stops taking writes and waits until the target holds every entry of its log. The target must be whole. From this moment the whole handover has one election timeout (ADR-005).
 
 The leader then tells the target to start an election at once. The target skips the question before an election, and the others vote although they just heard a leader. When the time runs out, the old leader stops leading if it has no lease. Otherwise it takes writes again and reports `TargetNotReady`. Waiting writes go to the new leader through `NotLeader`.
 
@@ -380,7 +381,7 @@ A message that fails a check is dropped and counted in a metric.
 
 Every message may be repeated, lost or reordered without harm. Writes are safe to repeat, because putting the same record twice gives the same state (REQ-002 AC9).
 
-**Known limits.** smari accepted the second and third on 2026-12-16 (ADR-016). The two points below the second spell out what it includes, and smari has not confirmed them yet:
+**Known limits.** smari accepted the second and third on 2026-12-16 (ADR-016), and the two points below the second on 2026-12-17:
 
 - After a power loss on all nodes, a shard whose replicas all need the full election waits for every one of them. If one never returns, the operator removes that node (REQ-012 AC10).
 - A disk may confirm a sync and then lose the data without a trace. If that hits a majority of replicas, the last writes are gone unnoticed. On a one-node cluster, once is enough.
@@ -417,8 +418,6 @@ Every message may be repeated, lost or reordered without harm. Writes are safe t
 
 ## Open questions
 
-- (smari) Confirm the two points below the second known limit. Damage on another replica adds up with a disk that loses confirmed data. The lost data may also be a change of replicas or a split.
-- (smari) Confirm how REQ-011 AC5 is read. A write that was in the log when the majority was lost gets the timeout error with `outcome_unknown`. Every later write gets the unavailable error.
 - (smari) Confirm these values (all proposed): batches of 1 MiB or 1 ms, 64 MiB of waiting writes, and 1 s for a follower to catch up for a read.
 - (smari) Confirm also (proposed): the 1 s lag before a learner may vote, and 1 s to 30 s between questions for terms.
 - (smari) Confirm also (proposed): 10,000 groups in a heartbeat, and the performance budgets.

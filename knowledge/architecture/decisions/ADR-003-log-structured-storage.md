@@ -8,8 +8,8 @@ created: 2026-12-16
 decided:
 links:
   requirements: [REQ-002, REQ-003, REQ-009, REQ-010, REQ-012, REQ-021]
-  decisions: [ADR-002, ADR-004, ADR-008, ADR-009, ADR-016, ADR-017]
-  designs: [ARCH-001, DES-007]
+  decisions: [ADR-002, ADR-004, ADR-008, ADR-009, ADR-016, ADR-017, ADR-020]
+  designs: [ARCH-001, DES-005, DES-007, DES-013]
   standards: []
   plans: []
   changes: [CR-002]
@@ -27,10 +27,10 @@ Each shard replica stores its data in its own log-structured engine. Writes go t
 - **Memtable:** an ordered in-memory table of recent writes, flushed at 64 MiB (proposed).
 - **Segment:** a set of immutable files. It holds the records in order, the vectors together in one aligned block, and later the search index (ADR-009). A segment is written to temporary files, synced, and published by the manifest.
 - **Manifest:** the list of live segments and the last log entry they contain, which is always a committed one (ADR-016). It changes by writing a new file, syncing it and renaming it over the old one.
-- **Compaction:** merges segments of similar size. It also rewrites a segment in which over 30% of the records are deleted or replaced (proposed). `storage` declares a hook that `index` implements, so a new segment gets its graph without `storage` depending on `index`. Readers keep the segments they started with until they finish.
+- **Compaction:** merges segments of similar size. It also rewrites a segment in which over 30% of the bytes belong to deleted or replaced records (proposed). DES-005 adds a limit for the whole shard, because REQ-002 AC11 needs one. `storage` declares a hook that `index` implements, so a new segment gets its graph without `storage` depending on `index`. Readers keep the segments they started with until they finish.
 - **Snapshot:** the manifest plus its segments, with the graphs and filter lists that exist at that time. Segments never change, so a snapshot copies no data on the sending node.
 
-Every file starts with a format name and a version, and every block carries a CRC32C checksum. A block is checked when it is first read after the file is opened, and again by a slow background pass. A read that fails in mapped memory becomes a damage error for that shard, never a crash of the node (DES-005).
+Every file starts with a format name and a version, and every block carries a CRC32C checksum. A block is checked every time it is read from disk, and by a slow background pass. Files are read into a cache and never mapped (ADR-020). A read that fails is therefore a damage error for that shard, never a crash of the node.
 
 ## Options considered
 
@@ -40,10 +40,10 @@ Every file starts with a format name and a version, and every block carries a CR
 
 ## Consequences
 
-- A read may look in several segments. Filters on each segment keep that cheap.
+- A read may look in several segments. The sorted key hashes of each segment keep that cheap (DES-005).
 - Compaction rewrites data and rebuilds indexes, so it competes with requests; it runs at a limited rate.
 - Compacting one shard needs free disk space up to that shard's size, at most about 8 GiB with the split threshold of REQ-010 AC3.
 
 ## Open questions
 
-- (smari) Confirm the 64 MiB memtable and the 30% compaction trigger (both proposed). Both are settings that measurements may change.
+- (smari) Confirm the 64 MiB memtable and the 30% compaction trigger (both proposed). Both are constants in the code that measurements may change, not operator settings.

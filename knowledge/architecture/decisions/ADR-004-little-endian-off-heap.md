@@ -8,8 +8,8 @@ created: 2026-12-16
 decided:
 links:
   requirements: [REQ-002, REQ-009, REQ-021]
-  decisions: [ADR-001, ADR-003, ADR-009, ADR-010, ADR-011, ADR-014]
-  designs: [ARCH-001]
+  decisions: [ADR-001, ADR-003, ADR-009, ADR-010, ADR-011, ADR-014, ADR-020]
+  designs: [ARCH-001, DES-005, DES-013]
   standards: []
   plans: []
   changes: [CR-002]
@@ -27,8 +27,8 @@ Every number Artemis writes to disk or sends between nodes is little-endian, nam
 
 - **Off-heap:** the memtable, segments and codec work on `MemorySegment` from the Foreign Function and Memory API, never on `byte[]`.
 - **Codec:** it encodes into memory the caller owns, so encoding allocates nothing. DES-013 replaces the `byte[]` signatures of `RecordCodec`.
-- **No shared arenas:** memory used by several threads comes from `Arena.ofAuto` or `Arena.global`. The build option `-H:+SharedArenaSupport` is removed.
-- **Lifetime:** Artemis counts the readers of each mapped file itself. A file is deleted after its last reader ends.
+- **No shared arenas:** memory used by several threads comes from `Arena.global` and is never given back while the node runs. The build option `-H:+SharedArenaSupport` is removed.
+- **Lifetime:** files are read into this memory, not mapped (ADR-020). Artemis counts the readers of each file itself, and deletes a file after its last reader ends.
 - **Reuse:** memtables use a fixed set of memory blocks that are cleared and used again, so flushing allocates nothing. Their total has one limit for the whole node (DES-005).
 
 ## Options considered
@@ -40,6 +40,5 @@ Every number Artemis writes to disk or sends between nodes is little-endian, nam
 
 ## Consequences
 
-- `Arena.ofAuto` releases memory only when the garbage collector finds it unreachable. Disk space of a deleted but still mapped file is freed only then. Windows refuses to delete such a file until then.
-- DES-005 must bound that delay to meet REQ-002 AC11. It retries deletions, and it asks for a garbage collection when the waiting files pass a size limit.
+- Java counts this memory against `MaxDirectMemorySize`, also in a native image (JDK source, `SegmentFactories.java`). The build sets that limit high, and Artemis keeps its own limit (DES-005).
 - A later GraalVM version may lift the limit; `Arena.ofShared` can then return without changing any file format.

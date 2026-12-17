@@ -9,7 +9,7 @@ decided:
 links:
   requirements: [REQ-009, REQ-011, REQ-012]
   decisions: [ADR-002, ADR-003, ADR-005, ADR-006, ADR-007]
-  designs: [ARCH-001, DES-007]
+  designs: [ARCH-001, DES-005, DES-007]
   standards: []
   plans: []
   changes: [CR-002]
@@ -32,7 +32,7 @@ Each shard replica has one log on disk, which is both its Raft log and its write
 - **Writing:** entries are appended with a length and a CRC32C checksum, and writes that arrive together share one sync. The leader syncs and sends to followers at the same time.
 - **Only committed entries are applied.** The memtable and the segments never contain an entry that is not committed. The log also records the latest commit position the replica knows; it may lag behind.
 - **Recovery:** the engine loads the manifest, then applies the log from there up to the recorded commit position. Later entries stay in the log until the leader confirms or replaces them.
-- **Interrupted or damaged:** log files are filled with zeros in advance, and every 512-byte sector starts with a tag. A last group that lacks whole sectors was interrupted, and is cut off. Any other bad entry is damage (REQ-009 AC3, AC4).
+- **Interrupted or damaged:** log files are filled with zeros in advance, and every 512-byte sector starts with a tag. Groups at the end that lack whole sectors, and that no recorded position names as synced, were interrupted and are cut off. Any other bad entry is damage (REQ-009 AC3, AC4).
 - **Synced position:** each group also records up to which position the log was synced before, and an idle log gets a short closing record with it. Entries missing at or below a recorded position are damage.
 - **Terms, votes, membership, splits and returned allowances** are always synced at once, whatever the policy. Other parts of the cluster act on them, so a power loss must not undo them.
 - **Keeping the log:** a log file is deleted once segments contain all its entries and every replica has them. Once the kept files pass 1 GiB (proposed), the oldest are deleted as soon as segments contain their entries. A replica that still needs them gets a snapshot.
@@ -49,6 +49,7 @@ Each shard replica has one log on disk, which is both its Raft log and its write
 **Accepted assumptions.** smari accepted these on 2026-12-16, as exceptions to statements 1 and 3:
 
 - A disk keeps what it has confirmed as synced. If a majority of replicas lose such data without a trace, the last writes are lost unnoticed.
+  - Damage on another replica adds up with such a loss. The lost data may also be a change of replicas or a split (DES-007). smari accepted both on 2026-12-17.
 - The disk of a replica fails so badly that the mark cannot be written, and no other node can be told. If that disk later works again without a restart of the operating system, the replica is trusted. GUIDE-002 tells operators to replace such a disk.
 
 **Check.** A small program tries every order of crashes, restarts, power losses, damage and lost messages for one to three replicas, within stated limits, and random orders for five. This includes changes of the replicas. DES-007 goes to review only after its steps pass. smari chose this on 2026-12-16.

@@ -7,8 +7,8 @@ owner: smari
 created: 2026-12-16
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027, REQ-028]
-  decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019]
-  designs: [DES-007, PRD-001]
+  decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019, ADR-020]
+  designs: [DES-005, DES-007, DES-013, PRD-001]
   ux: [UX-001, UX-002]
   standards: [STD-003]
   plans: []
@@ -59,7 +59,7 @@ Each module is a Gradle project and a package `io.artemis.<module>` (STD-003). `
 
 | Module | Owns | May use | Design |
 |---|---|---|---|
-| `storage` | Data types, record codec, log, memtable, segments, manifest, compaction, snapshots | — | DES-005, DES-013 |
+| `storage` | Data types, record codec, log, memtable, segments, manifest, block cache, compaction, snapshots | — | DES-005, DES-013 |
 | `math` | Distance functions, exact top-k | — | DES-003 |
 | `security` | Credential and permission rules, certificates, interfaces for looking up credentials | — | DES-012 |
 | `observability` | Metrics, traces, log format, health and metrics endpoints | — | DES-011 |
@@ -160,7 +160,7 @@ Any node serves any client, so a load balancer may spread connections over all n
 
 | Requirement | Builds on | What it may reopen |
 |---|---|---|
-| Encryption at rest (REQ-023) | File formats with versions (ADR-003) | Reading vectors straight from mapped files (ADR-004), because encrypted vectors must be decrypted into memory first |
+| Encryption at rest (REQ-023) | File formats with versions (ADR-003), read block by block into a cache (ADR-020) | The block format, which then also holds what decryption needs (DES-005) |
 | Multi-tenancy (REQ-024) | Permissions and allowances (ADR-007, ADR-019) | Sharing of threads between collections |
 | Cross-region replication (REQ-025) | The shard's log as a stream of changes (ADR-016) | How long the log is kept |
 | Custom metrics (REQ-026) | Exact search for metrics without an index (ADR-009) | The rule against runtime code loading (ADR-001) |
@@ -169,7 +169,7 @@ Any node serves any client, so a load balancer may spread connections over all n
 
 ## Constraints
 
-- All decisions ADR-001 to ADR-019.
+- All decisions ADR-001 to ADR-020.
 - STD-003 for code.
 - Every file and message format has a version number. A node refuses a version it does not know and names it.
 - Rolling upgrades are out of scope (REQ-014), so all nodes run the same version.
@@ -201,7 +201,7 @@ Every length read from the network or disk is compared with its limit before mem
 | A shard loses its majority | The shard stops; others continue | `UNAVAILABLE` naming the shard |
 | Cluster records lose their majority | Nodes stop serving after 10 s; status and node removal still work | `UNAVAILABLE` |
 | Damaged block or log | The replica stops counting for the majority and rebuilds from the shard's leader (ADR-016) | Nothing, or `UNAVAILABLE` with no healthy replica (REQ-009 AC8) |
-| Disk full | The replica stops taking writes before the disk is full, and keeps space to compact | `UNAVAILABLE` for writes when a majority is affected |
+| Disk full | The leader hands over to a replica with space. Puts stop before the disk is full, which keeps space to compact (DES-005) | `UNAVAILABLE` for puts when no replica that can lead has space, and for all writes when a majority is full |
 | Node overloaded | New requests are refused at once | `OVERLOADED` (REQ-008 AC8) |
 | Process error in one request | Only that request fails | `INTERNAL` with the request id |
 
