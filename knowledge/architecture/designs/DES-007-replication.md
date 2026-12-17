@@ -7,7 +7,7 @@ owner: smari
 created: 2026-12-16
 links:
   ux: [UX-001]
-  requirements: [REQ-002, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-018, REQ-019, REQ-021, REQ-028]
+  requirements: [REQ-002, REQ-004, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-018, REQ-019, REQ-021, REQ-028]
   decisions: [ADR-003, ADR-005, ADR-006, ADR-007, ADR-011, ADR-016, ADR-017, ADR-018, ADR-019]
   designs: [ARCH-001, DES-005, DES-013]
   standards: [STD-003]
@@ -95,7 +95,7 @@ These errors are expected outcomes, so they are checked exceptions. Failures of 
 | `TooFarBehind` | A follower cannot reach the position of the read within 1 s (proposed) | Yes, on another replica | `UNAVAILABLE` |
 | `Damaged` | The data for this request is damaged here | Yes, on another replica | `UNAVAILABLE` (REQ-009 AC8) |
 | `Overloaded` | Over 64 MiB of writes wait on this shard (proposed). Writes wait longer when too many records lack a graph, because the leader then slows them (ADR-017) | No | `OVERLOADED` |
-| `DiskFull` | The leader's disk is below the reserve of DES-005, and no other whole replica has space. Only a put gets this error | No | `UNAVAILABLE` |
+| `DiskFull` | The leader's disk is `LOW`, and no other whole replica has space: for puts only. Or it is `FULL`: for every write (DES-005) | No | `UNAVAILABLE` |
 | `QuotaExceeded` | No storage allowance is left for a put (ADR-019). A delete never gets this error | No | `STORAGE_QUOTA_EXCEEDED` |
 | `OutcomeUnknown` | A write was in the leader's log, and the deadline passed or leadership was lost | No | `TIMEOUT` with `outcome_unknown` |
 | `DeadlinePassed` | A read or search did not finish in time | No | `TIMEOUT` |
@@ -198,7 +198,7 @@ These steps fulfil the statements of ADR-016. The next section says which of the
    - A leader keeps these notes by replica number, and has none for a replica it has not heard from. The first message of a marked replica therefore always sets a barrier (step 7).
    - When the state file is gone, so is the number. The replica then asks each replica for the highest number it has heard from it, and takes one above.
    - This is safe because a restarted node opens new connections, and a receiver drops everything that still arrives on earlier ones (DES-010).
-5. **Rebuild.** An incomplete replica takes entries and snapshots only from the shard's leader.
+5. **Rebuild.** An incomplete replica takes entries and snapshots only from the shard's leader. It deletes damaged data only once that leader offers to fill it again. Until then the files stay, because they may be the last copy (REQ-009 AC4).
 6. **Ask for terms.** A `damaged` replica may have forgotten a promise it made by voting. Before it counts again, it asks every other current replica for its term and takes over the highest. It must have asked everyone in the newest `Replicas` entry that it holds when it removes its mark.
    - It repeats the question until all have answered, after 1 s at first and up to 30 s later (proposed). All questions between two nodes travel in one message.
    - A `new` replica skips this step. It has never voted, so it can replace a replica that never answers again.
@@ -206,7 +206,7 @@ These steps fulfil the statements of ADR-016. The next section says which of the
 8. **After a full election,** the new leader removes its own mark at once. For the losses named in the votes, the barrier is the leader's first entry, and it need not be committed first.
 9. **Remove the mark.** The leader tells the replica its barrier and loss number. The replica removes the mark only if the number is still its own, it holds exactly that entry, and step 6 is done. It syncs its log first. The message may therefore arrive late or twice.
 10. **Step down.** A leader without a majority for one election timeout stops leading. This lets a full election start when another replica came back incomplete.
-11. **Contradicted.** A follower never replaces an entry that it applied. When the leader's log contradicts one, disks lost it on a majority. The follower marks itself `damaged`, or stays `new`, drops its data and rebuilds.
+11. **Contradicted.** A follower never replaces an entry that it applied. When the leader's log contradicts one, disks lost it on a majority. The follower marks itself `damaged`, or stays `new`, and rebuilds as in step 5.
 
 **Why no acknowledged write is lost.** Such a write was on a majority. In a normal election, one of the voters holds it, and the winner's log is at least as complete. In a full election every replica compares logs, so the winner has the most complete log that exists.
 
@@ -296,6 +296,8 @@ The simulator of ADR-006 and the crash simulator cover these during development,
 | Strong search on a follower | The follower asks the leader for such a confirmed position, waits until it has applied it, and searches |
 | Bounded search | As a strong search, but the follower may use a position that it asked for less than 1 s ago |
 
+**The epoch is checked again at the position that is read:** a read or search may wait while a split or a change of replicas is applied. When the shard's epoch at that position is newer than the one in the request, it fails with `StaleEpoch` and `query` repeats it. Without this, a search would return only half of a shard that was just split.
+
 Reads that arrive while a heartbeat is under way share the next one. An incomplete replica serves no reads, and its answer to a heartbeat does not count.
 
 ### Changing replicas
@@ -305,7 +307,8 @@ Reads that arrive while a heartbeat is under way share the next one. An incomple
 2. When it is whole and less than 1 s of writes behind (proposed), the leader appends the joint `Replicas` entry. The change before must be finished, and the leader must have committed an entry of its own term. From then on, every majority is needed in the old and in the new set.
 3. Once that entry is committed, `cluster` writes the joint set and its epoch to the cluster records. A replica that does not know the change is refused from then on (`RightToServe`).
 4. When the cluster records confirm step 3, the leader appends the final set. A leader that is not in it hands over first.
-5. Replicas that are no longer in the set stop. They delete their data once the cluster records confirm the final set.
+5. Once the final entry is committed, `cluster` writes the final set to the cluster records.
+6. Replicas that are no longer in the set stop. They delete their data once the cluster records confirm step 5.
 
 Only one change runs at a time, and a split waits for it. A new leader that finds a joint entry in its log goes on with step 3. Learners never count, also not as "current replicas" in the recovery steps.
 
@@ -318,7 +321,11 @@ Only one change runs at a time, and a split waits for it. A new leader that find
 
 ### Split
 
-The leader appends `Split` with the hash position, the two new epochs and the storage allowance of each half. Each half gets at least what it uses (ADR-019). Applying the entry gives each replica a second group:
+The leader appends `Split` with the hash position, the two new epochs and the storage allowance of each half. Each half gets at least what it uses (ADR-019).
+
+**From the moment it appends `Split`, the leader refuses writes to the half that moves,** with `StaleEpoch`. A later leader that has the entry in its log does the same. `query` repeats them until the second group runs, within the 1 s of REQ-010 AC3. Otherwise such a write would follow the split in the wrong log. It would be confirmed and then never found.
+
+Applying the entry gives each replica a second group:
 
 - The second group starts from the replica's own segments at that position, with the same set of replicas, `mark` and `lossNumber`. An incomplete replica therefore stays incomplete in both.
 - It also takes over the term and vote that the replica has when it applies the entry. They are never lower than at the split, so no promise is forgotten.
@@ -409,6 +416,7 @@ Every message may be repeated, lost or reordered without harm. Writes are safe t
 | Every write to disk in recovery step 2, splits, returned allowances, `continueFrom`, and a failed sync | REQ-009 AC2, AC7 | The crash simulator: stop before and after every sync and rename, under both sync policies |
 | Node failure, damaged files, no majority | REQ-011 AC3, AC4, AC5; REQ-009 AC4 | Three nodes in one test, while clients write |
 | Delay during a split | REQ-010 AC3 | The same, measuring that no request fails or waits over 1 s longer |
+| Requests that meet a split | REQ-010 AC3; REQ-002 AC3, AC8; REQ-004 AC10 | Writes, reads and searches on both halves at every step of a split. Each confirmed write is found, and no search misses a record |
 | Reads and searches | REQ-013 AC1 to AC3 | Recorded client histories, checked for reads that miss an acknowledged write |
 | Damaged data under a read or search | REQ-009 AC8 | Damage one replica, then all of them: first a normal answer, then `UNAVAILABLE` |
 | Success only after a majority; repeated writes | REQ-002 AC8, AC9 | Delay the followers and watch the answer; send the same put and delete twice and compare the replicas |

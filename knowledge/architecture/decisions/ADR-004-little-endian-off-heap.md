@@ -29,7 +29,7 @@ Every number Artemis writes to disk or sends between nodes is little-endian, nam
 - **Codec:** it encodes into memory the caller owns, so encoding allocates nothing. DES-013 replaces the `byte[]` signatures of `RecordCodec`.
 - **No shared arenas:** memory used by several threads comes from `Arena.global` and is never given back while the node runs. The build option `-H:+SharedArenaSupport` is removed.
 - **Lifetime:** files are read into this memory, not mapped (ADR-020). Artemis counts the readers of each file itself, and deletes a file after its last reader ends.
-- **Reuse:** memtables use a fixed set of memory blocks that are cleared and used again, so flushing allocates nothing. Their total has one limit for the whole node (DES-005).
+- **Reuse:** memtables use a fixed set of memory blocks again and again, so flushing allocates nothing. Their total has one limit for the whole node (DES-005).
 
 ## Options considered
 

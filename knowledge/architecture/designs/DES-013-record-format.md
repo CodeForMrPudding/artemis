@@ -20,14 +20,15 @@ links:
 
 ## Purpose
 
-One binary format holds a record wherever Artemis stores or sends it: in log entries, in memory, in segments and between nodes. The codec writes and reads that format in memory outside the Java heap, without creating objects.
+One binary format holds a record wherever Artemis stores or sends it: in log entries, in memory, in segments and between nodes. The codec writes and reads that format in memory outside the Java heap.
 
 | Criteria | Part of this design |
 |---|---|
 | REQ-002 AC1, AC2; REQ-003 AC1; REQ-022 AC1 | Format, "What comes back" |
 | REQ-002 AC4, AC6, AC7; REQ-022 AC1 | Limits |
-| REQ-001 AC4 | Field `dimension` |
-| REQ-009 AC3 | Checks when reading |
+| REQ-001 AC4 | `dimension` under Layout |
+| REQ-005 AC4 | `magnitude` under Layout |
+| REQ-009 AC3 | `open` and `check` under Java interface |
 | REQ-019 AC2 | Size of a record |
 
 smari asked on 2026-10-28 for a codec that is fast, works outside the heap and uses the byte order of the processor. ADR-004 settled the byte order as little-endian.
@@ -51,12 +52,12 @@ An entry is a header of 32 bytes and five parts in this order. All numbers are l
 | Offset | Bytes | Field | Allowed values |
 |---|---|---|---|
 | 0 | 1 | `kind` | 1, 2 or 3 |
-| 1 | 1 | `flags` | Bit 0 is set when there is a payload, also an empty one. All other bits are 0 |
+| 1 | 1 | `flags` | Bit 0 is set when there is a payload, also an empty one. All other bits are 0, and bit 0 is 0 for a `delete` |
 | 2 | 2 | `keySize` | 1 to 1,024 |
 | 4 | 2 | `dimension` | 1 to 4,096 for a `put`, 0 for the other kinds |
 | 6 | 2 | `fieldCount` | 0 to 64 for a `put`, 0 for the other kinds |
-| 8 | 4 | `metadataSize` | 0 to 73,984 |
-| 12 | 4 | `payloadSize` | 0 to 1,048,576; 0 when flag bit 0 is not set |
+| 8 | 4 | `metadataSize` | 0 to 73,984; 0 for the other kinds |
+| 12 | 4 | `payloadSize` | 0 to 1,048,576; 0 for a `delete`, and when flag bit 0 is not set |
 | 16 | 8 | `order` | Hash of the key (ADR-008), or the time of an event in milliseconds since 1970 in UTC |
 | 24 | 8 | `magnitude` | Float64, see below; 0 for the other kinds |
 | 32 | 4 × `dimension` | Vector | Float32 components, all finite |
@@ -68,7 +69,7 @@ An entry is a header of 32 bytes and five parts in this order. All numbers are l
 
 **The header and the parts after the vector** are called the rest of the record. A segment stores the vectors apart from the rest (ADR-003). Because both end at a multiple of 8, the parts fit together again without any change.
 
-**`order`** decides where an entry lies in a segment. Entries are sorted by `order`, then by key as unsigned bytes. The node that receives a request computes the hash, and it travels with the entry.
+**`order`** decides where an entry lies in a segment. Entries are sorted by `order`, then by key as unsigned bytes. The node of the shard's leader computes the hash itself when it builds the entry, and never takes it from another node (DES-006). From there it travels with the entry.
 
 **`magnitude`** is the square root of the sum of all squared components. The codec adds the squares in float64, one after the other from component 0, so every node gets the same bits. Float64 can hold the sum for every float32 vector, so it never overflows. A cosine search divides by it (ADR-014), and 0 means that the vector is all zeros (REQ-005 AC4).
 
@@ -115,7 +116,8 @@ Decoding gives exactly what was encoded:
 | `RecordView.metadataValue` | Field name as UTF-8 bytes | Its value as a slice, or nothing | `CorruptRecordException` |
 | `RecordView.toRecord` | — | `VectorRecord` with its own copies | `CorruptRecordException` |
 
-- The caller owns the memory. The codec allocates nothing except in `toRecord`.
+- The caller owns the memory. `open`, `check` and the accessors of `RecordView` create no objects that reach the heap.
+- `encodePut` creates none either for the vector, the key and the payload. Sorting the metadata needs the names and values as UTF-8 bytes, and these are short-lived objects.
 - The target may start at any multiple of 8. Reading works at any address.
 - A `RecordView` is valid as long as its memory is. It has no lock and can be used by several threads.
 
@@ -124,7 +126,7 @@ Decoding gives exactly what was encoded:
 | Operation | What it checks | Used for |
 |---|---|---|
 | `open` | Kind, flags, each size against its limit, and the sum against the bytes that are there | Bytes whose checksum has just been verified |
-| `check` | All of that. Also finite components, the magnitude, UTF-8, sorted and unique field names, and zeros in filler and unused fields | Entries from another node, before they enter the log |
+| `check` | All of that. Also finite components, the magnitude, UTF-8, sorted and unique field names, and zeros in filler and unused fields. The fields must fill `metadataSize` exactly, and their number must be `fieldCount` | Entries from another node, before they enter the log |
 
 **Changes to the value types:**
 
@@ -136,7 +138,7 @@ Decoding gives exactly what was encoded:
 
 The limits are those of the requirements, and each is checked twice. The value types check them for a client's request, and `check` does for entries from other nodes.
 
-Whether a vector has the dimension of its collection (REQ-002 AC5) is not visible to the codec. `query` checks that for the client, and the shard's leader checks it again before the entry enters the log (DES-005).
+Whether a vector has the dimension of its collection (REQ-002 AC5) is not visible to the codec. `query` checks that for the client. `ShardStore.check` checks it again before the entry enters the log, and also that the kind fits the shard (DES-005).
 
 ## Constraints
 
@@ -148,7 +150,7 @@ Whether a vector has the dimension of its collection (REQ-002 AC5) is not visibl
 
 - **Data:** keys, vectors, metadata and payloads are client data. Error messages name the field, its size and the offset. They never contain key bytes, metadata or payload.
 - **Untrusted bytes:** every size is compared with its limit, and the sum with the bytes that are there, before any part is read. Sums use 64-bit numbers, so they cannot overflow. Nothing is allocated from a size that was not checked.
-- **Hash from another node:** the leader trusts the hash that came with an entry, as it trusts every request of a current member (ADR-011). A wrong hash makes one record unreachable and harms no other.
+- **Hash:** a wrong one would give a key two records that live side by side. Therefore only the leader's node computes it. Followers take it from the log, as they take every entry.
 - No access check or audit happens here. `api` does both before a record is encoded.
 
 ## Failure handling
@@ -170,7 +172,8 @@ Budgets for a record of 768 dimensions, a key of 20 bytes and 100 bytes of metad
 | `encodePut` | 2 µs, of which the magnitude takes about 0.6 µs (measured on a Java virtual machine on 2026-12-17) |
 | `check` | 2 µs |
 | `open` | 100 ns |
-| Objects created by `encodePut`, `check` and `open` | None that reach the heap |
+| Memory on the heap for `open` and `check` | 0 bytes |
+| Memory on the heap for `encodePut` | 0 bytes without metadata; with it, at most 4 times its size |
 
 At 5,000 puts per second (REQ-021 AC3), encoding and checking take 2% of one core.
 
@@ -178,14 +181,15 @@ At 5,000 puts per second (REQ-021 AC3), encoding and checking take 2% of one cor
 
 | What | Criteria | How |
 |---|---|---|
-| Any valid record comes back unchanged | REQ-002 AC1, REQ-022 AC1 | Random records from a seed, with each size at 0, 1 and its limit, and with −0.0 and the smallest and largest float32 |
+| Any valid record comes back unchanged | REQ-002 AC1, AC2; REQ-003 AC1; REQ-022 AC1 | Random records from a seed, with each size at 0, 1 and its limit, and with −0.0 and the smallest and largest float32 |
 | Limits | REQ-001 AC4; REQ-002 AC4, AC6, AC7; REQ-022 AC1 | One case at each limit and one just past it |
 | The bytes are fixed | ADR-004 | Files with expected bytes in the repository, one for each kind, read and written on x86 and ARM |
 | Changed bytes | REQ-009 AC3 | Every single bit flipped, and every shorter length. `check` fails or the result is another valid entry; it never reads outside the memory |
-| Same size and magnitude everywhere | REQ-019 AC2 | Formula against the written bytes; magnitude on the virtual machine and in a native image |
-| No allocation, and the budgets | — | A benchmark that also counts allocated bytes |
+| Rules for each kind | REQ-002 AC7 | One refused entry for each rule under Layout, for all three kinds |
+| Same size and magnitude everywhere | REQ-019 AC2; REQ-005 AC4 | Formula against the written bytes; magnitude on the virtual machine and in a native image, and 0 exactly for all-zero vectors |
+| Memory on the heap, and the budgets | — | A benchmark that also counts allocated bytes |
 
 ## Open questions
 
 - (smari) Confirm that a storage quota in bytes counts the encoded size. It includes vector, key, metadata, payload and the 32 bytes of the header. It does not count replicas or search graphs (proposed).
-- (smari) Confirm the four budgets (proposed).
+- (smari) Confirm the budgets (proposed).

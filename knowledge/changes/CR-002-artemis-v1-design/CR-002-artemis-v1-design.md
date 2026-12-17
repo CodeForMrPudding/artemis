@@ -22,7 +22,7 @@ links:
   plans: []
   pipelines: []
   changes: [CR-001]
-  code: [tools/recovery-model/RecoveryModel.java]
+  code: [tools/log-model/log_model.py, tools/recovery-model/RecoveryModel.java]
   tests: []
 ---
 
@@ -92,7 +92,8 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 | PRD-001 | Changed: storage and Raft are built here, no longer open; merging shards is a later feature | Returns to `draft`; approved again with this stage |
 | REQ-010, REQ-028 | Merging small shards moves from REQ-010 AC4 to the new REQ-028, milestone `later` | REQ-010 returns to `draft`; both approved with this stage |
 | DES-007 | Replication, written first because it holds the recovery steps | Checked by `tools/recovery-model/RecoveryModel.java` |
-| DES-005, DES-013 | Storage, and the record format it builds on | Written on 2026-12-17, reviewed together |
+| DES-005, DES-013 | Storage, and the record format it builds on | Written on 2026-12-17, reviewed together. `tools/log-model/log_model.py` checks the rule for interrupted writes |
+| ADR-001 | Changed: Linux is the platform for production (proposed) | From the review of DES-005 |
 | DES-001 to DES-012 | One design per module of `spec.md` section 6, each with interfaces, data model, failure handling, performance budgets | — |
 | DES-013 | Record binary format and codec (`RecordCodec`), from the journal's codec requirements | — |
 | TST-001 onward | One test specification per feature and per module with logic. The storage one specifies the journal's crash simulator (kill mid-write, truncated and corrupted files) to verify REQ-009 AC1 to AC4 | — |
@@ -113,6 +114,7 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 - Connections: a receiver drops everything from earlier connections of a restarted node (DES-007 step 4; DES-010).
 - Which caches exist, so that the hit rates of REQ-015 AC1 measure something. DES-005 settles those of storage; DES-011 names the metrics.
 - How replicas report a disk that is low, and which replica a leader then hands over to (DES-005, DES-007; DES-010 for the message).
+- The leader's node computes the hash of a key itself (DES-013; DES-006), and `query` sends a search again to the halves of a shard that was split meanwhile (DES-007; DES-002).
 - The content of an audit event, and the entry that removes events by age (DES-005, DES-013; DES-009).
 - How two nodes given up by a forced removal, which look like a majority of the old cluster when they return together, learn of the removal and stop. Only the gap smari accepted may remain (REQ-012 AC11 and its known limit; ADR-005, ADR-007).
 - A down node that was not removed itself, but whose copies of some shards were given up by a forced removal, may return; it must not serve those copies (REQ-012 AC14; ADR-005, ADR-007).
@@ -341,6 +343,13 @@ Written at pre-development.
 | 3 | pre-development, design | reliability | D7B3-B1: under interval sync, a power loss on all nodes can erase a split that was applied, so two groups own the same keys | REQ-009 AC7; ADR-016 statement 3 | blocking | Fixed, not yet reviewed: `Split` is synced at once. The same gap for `AllowanceReturned`, found while fixing, is closed the same way |
 | 3 | pre-development, design | requirement-fit, architecture-standards | D7A3-A1 to A6: two references to the moved criterion; REQ-028 missing in the impact table; an unmarked number; which error a write in the log gets; no time limit on handing over; scope of a replica number | review report, round 3 | advisory | Fixed, not yet reviewed |
 | 3 | pre-development, design | reliability, security | D7B3-A1 to A6: when a replica is `new`; reads on followers missing in "not covered"; order of the last steps of a change; time limit on handing over; who may ask for an election; sync of the raised term | review report, round 3 | advisory | Fixed, not yet reviewed |
+| 4 | pre-development, design | all | DES-007 round-3 fixes verified by the two reviewers of DES-005 and DES-013: all resolved, except D7B3-A3 partly. No step wrote the final set of a change to the cluster records; now fixed | review.md step 4 | — | Recorded |
+| 1 | pre-development, design | reliability | S1-B1: DES-005 does not say which marks and counts a manifest holds when a compaction writes it. After a crash, counts could stay wrong on one replica | ADR-016 statement 6; REQ-019 AC2 | blocking | Fixed, not yet reviewed: every manifest describes its flushed position |
+| 1 | pre-development, design | reliability | S1-B2: a write behind `Split` in the log can be confirmed and then never found | REQ-002 AC8, AC3; REQ-010 AC3 | blocking | Fixed, not yet reviewed: the leader refuses it, and applying it has no effect |
+| 1 | pre-development, design | requirement-fit | S1-A1: about 13 numbers in DES-005 and ADR-020 have no "(proposed)" mark | lenses.md (invented facts) | blocking | Fixed, not yet reviewed: marked and listed under Open questions |
+| 1 | pre-development, design | reliability, security | S1-B3 to B16: views during a flush; order of snapshot and `clear`; leftover log files; a second replica that exists; how a replica is created; when damaged data is deleted; file size after a start; held blocks and open files; smallest memory; tests for a failing disk; size of a manifest; trust in hashes; checksums across files; rules for each kind | review report, round 1 | advisory | Fixed, not yet reviewed. B14 another way: the leader's node computes the hash |
+| 1 | pre-development, design | requirement-fit, architecture-standards | S1-A2 to A15: missing interfaces; report and errors for replication; one meaning of a full disk; leftovers in ADR-004 and ADR-020; references and test rows; who throttles; error for a wrong dimension; small disks; heap use of the codec; the model and the sector assumption; Windows; checksums past the cache; cost of a replace | review report, round 1 | advisory | Fixed, not yet reviewed. The model is now in `tools/log-model/` |
+| — | pre-development, design | — | Found while fixing S1-B2: a search that waits while a split is applied would return only half of the shard | DES-007 Reading; REQ-004 AC10 | — | Fixed, not yet reviewed: the epoch is checked again at the position read |
 
 ## Approvals
 

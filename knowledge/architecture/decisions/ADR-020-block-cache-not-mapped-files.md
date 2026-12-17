@@ -9,7 +9,7 @@ decided:
 links:
   ux: [UX-002]
   requirements: [REQ-009, REQ-015, REQ-021, REQ-023]
-  decisions: [ADR-001, ADR-003, ADR-004]
+  decisions: [ADR-001, ADR-003, ADR-004, ADR-009]
   designs: [ARCH-001, DES-005]
   standards: []
   plans: []
@@ -28,9 +28,9 @@ Mapping has a second gap. The operating system may drop a page and read it again
 
 Artemis reads files with ordinary read calls into a block cache of its own, and maps no file.
 
-- The cache is one area of off-heap memory for the whole node, divided into blocks of 64 KiB. Its size is part of `artemis.storage.memory-mib` (UX-002).
+- The cache is one area of off-heap memory for the whole node, divided into blocks of 64 KiB (proposed). Its size is part of `artemis.storage.memory-mib` (UX-002).
 - Every block is checked against its checksum each time it comes from the disk.
-- A failed read is an `IOException` for the caller, and damage for that one shard.
+- A read that fails twice is an `IOException` for the caller, and damage for that one shard. DES-005 says which failures are not damage.
 - The cache counts hits and misses, which gives the cache hit rate of REQ-015 AC1.
 
 DES-005 gives the details.
@@ -47,5 +47,10 @@ DES-005 gives the details.
 - Each access to a vector first finds its block in the cache and holds it, which costs some tens of nanoseconds. A search that compares 4,000 vectors spends about 0.2 ms of its 12 ms on that. Both numbers are estimates, and the first change to the storage module measures them.
 - The operating system may keep a second copy of a block in its own cache. It gives that memory back when programs need it.
 - Operators get one more setting, the memory for storage.
-- Deleting a file frees its disk space at once. ADR-004 no longer depends on the garbage collector for that.
+- A miss reads 64 KiB, also for one vector of 3 KiB. Searches are therefore slow while the vectors and graphs they need do not fit in the cache, as ADR-009 says.
+- Deleting a file frees its disk space as soon as its last reader is done. ADR-004 no longer depends on the garbage collector for that.
 - Encryption at rest (REQ-023) can decrypt each block as it enters the cache.
+
+## Open questions
+
+- (smari) Confirm blocks of 64 KiB (proposed). The size is part of the file format. Smaller blocks read less for one vector, and larger ones waste less space at their end.

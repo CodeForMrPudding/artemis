@@ -100,7 +100,7 @@ Settings come from the node's `application.yml` and environment variables, where
 | `artemis.storage.data-dir` | `data` in `StorageConfiguration`; the node's `application.yml` sets `./data` | Directory for this node's data |
 | `artemis.storage.sync-policy` | `per-write` | `per-write` or `interval` (REQ-009 AC5) |
 | `artemis.storage.sync-interval-ms` | `10` | Interval between syncs under `interval`, 1 to 1000 (REQ-009 AC5, AC7) |
-| `artemis.storage.memory-mib` | half of the machine's memory | Memory for recent writes and for data read from disk, 512 or more. The node needs more than this in total (DES-005) |
+| `artemis.storage.memory-mib` | half of the machine's memory | Memory for recent writes and for data read from disk, 1024 or more. The node needs the Java heap and waiting writes on top of it (DES-005) |
 | `artemis.client.address` | `0.0.0.0:7700` | Address and port for clients (ADR-010) |
 | `artemis.cluster.node-id` | none; `node-1` for a one-node cluster in development mode | Name of this node, unique in the cluster: 1 to 64 ASCII letters, digits, '_' or '-', starting with a letter (REQ-018 AC6) |
 | `artemis.cluster.address` | `0.0.0.0:7701` | Address and port for other nodes (ADR-011) |
@@ -249,7 +249,7 @@ Every administration operation can also return the common errors of UX-001. A ca
 ## Open questions
 
 - (smari) Confirm ports 7700 and 7701 (proposed).
-- (smari) Confirm `artemis.storage.memory-mib`, with half of the machine's memory as default and 512 as minimum (proposed).
+- (smari) Confirm `artemis.storage.memory-mib`, with half of the machine's memory as default and 1024 as minimum (proposed).
 - (smari) Is a command-line tool for operators wanted in v1, wrapping these operations? This specification assumes the API alone.
 - (smari) Confirm the setting names, defaults and allowed ranges, endpoint paths and port 9090, operation names, audit operation and outcome values, and the length of 32 to 256 bytes for the initial and recovery secrets (all proposed).
 - (smari) Credentials and permissions are managed through this API (proposed), not configuration files, except the first credential (O0) and recovery (O15).
