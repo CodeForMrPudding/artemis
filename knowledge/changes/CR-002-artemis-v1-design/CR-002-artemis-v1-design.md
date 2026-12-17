@@ -10,11 +10,11 @@ pipeline: PIPE-001
 entry_stage: product
 entry_step:
 stage: pre-development
-handoff: smari
+handoff:
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027, REQ-028]
   decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019, ADR-020]
-  designs: [ARCH-001, DES-004, DES-005, DES-007, DES-009, DES-013, PRD-001]
+  designs: [ARCH-001, DES-004, DES-005, DES-007, DES-008, DES-009, DES-010, DES-013, PRD-001]
   ux: [UX-001, UX-002]
   test_specs: []
   guides: []
@@ -94,6 +94,7 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 | DES-007 | Replication, written first because it holds the recovery steps | Checked by `tools/recovery-model/RecoveryModel.java` |
 | DES-005, DES-013 | Storage, and the record format it builds on | Written on 2026-12-17, reviewed together. `tools/log-model/log_model.py` checks the rule for interrupted writes, and `tools/storage-model/storage_model.py` how flush, compaction, split and crashes work together |
 | ADR-001 | Changed: Linux is the platform for production | From the review of DES-005 |
+| DES-010, DES-008 | Messages between nodes; membership, placement and node removal | Written on 2026-12-17, reviewed together |
 | DES-004, DES-009 | Index and search inside a shard; cluster records | Written on 2026-12-17, reviewed together. `tools/index-trial/IndexTrial.java` measured what DES-004 proposes, and `tools/records-model/records_model.py` checks the removal steps of DES-009 |
 | ADR-009, ADR-014, ADR-017 | Changed: graphs are built and walked on copies with one byte for each component (proposed) | From the trial: graphs on full vectors cannot keep up with REQ-021 AC3 |
 | ADR-007, ADR-018 | Changed: a second clock for leases; late audit events | From DES-009 |
@@ -109,14 +110,14 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 
 **Points the designs must settle**, found in product review and too detailed for requirements:
 
-- How Artemis knows that a removal can lose no acknowledged write (REQ-012 AC9). Counting the replicas that are down is not enough: a healthy replica may have lost its last writes to a power loss under interval sync, may have been rebuilt from a replica that was behind, or may not have caught up after an earlier removal (REQ-011 AC2; ADR-006, ADR-016).
+- How Artemis knows that a removal can lose no acknowledged write (REQ-012 AC9). Settled in DES-007 and DES-008. Counting the replicas that are down is not enough: a healthy replica may have lost its last writes to a power loss under interval sync, may have been rebuilt from a replica that was behind, or may not have caught up after an earlier removal (REQ-011 AC2; ADR-006, ADR-016).
 - The steps for replicas that may have lost data, so that every statement of ADR-016 holds. Rules 1 to 7 of ADR-016 at commit `6055065` are the starting point. They fail in the cases B3-B1 and B3-B2, and B3-A1, A2, A7 and A8 name four more to cover (DES-007).
 - The program that checks those steps: what it explores, its limits, and how to run it. It lives under `tools/` and traces to this CR (DES-007).
 - The sector tags and recorded positions of the log, so that an interrupted write is told from damage (ADR-016). Settled in DES-005.
 - How the cluster records keep reports of damaged replicas, and how a starting node gets them back (DES-007 step 3). Settled in DES-009.
-- Connections: a receiver drops everything from earlier connections of a restarted node (DES-007 step 4; DES-010).
+- Connections: a receiver drops everything from earlier connections of a restarted node (DES-007 step 4). Settled in DES-010.
 - Which caches exist, so that the hit rates of REQ-015 AC1 measure something. DES-005 settles those of storage; DES-011 names the metrics.
-- How replicas report a disk that is low, and which replica a leader then hands over to (DES-005, DES-007; DES-010 for the message).
+- How replicas report a disk that is low, and which replica a leader then hands over to (DES-005, DES-007). Settled: the node heartbeat of DES-010 carries it.
 - The leader's node computes the hash of a key itself (DES-013; DES-006), and `query` sends a search again to the halves of a shard that was split meanwhile (DES-007; DES-002).
 - The content of an audit event, and the entry that removes events by age (DES-005, DES-013). Settled in DES-009.
 - Distances between codes (DES-004; DES-003), and reading the metadata of results from the replicas that found them (DES-004; DES-002).
@@ -228,6 +229,13 @@ Made by smari on 2026-12-17, in conversation, on the hand-off after round 2 of D
 | Who checks the fixes of round 2? | The reviewers of DES-004 and DES-009, with S2-A1 to A7 and S2-B1 to B11 on their list | Reviews |
 | Are files mapped into memory or read into a cache of our own? | Read into a cache | ADR-020 |
 | On which platforms does production run? | Linux only; Windows and macOS are for development | ADR-001 |
+
+Made by smari on 2026-12-17, in conversation, on the hand-off after round 2 of DES-004 and DES-009.
+
+| Question | Decision | Recorded in |
+|---|---|---|
+| Who checks the fixes of round 2? | The reviewers of DES-010 and DES-008, with D9-2-B1 to B12 and D4-2-A1 to A4 on their list | Reviews |
+| Which designs come next? | DES-010, then DES-008 | Impact assessment |
 
 **Questions these decisions close in approved items.** Their text is unchanged, so they stay `approved`: REQ-008 (HTTP and JSON beside gRPC: no, ADR-010), REQ-016 (credentials that carry a secret: yes, ADR-013), REQ-001 and UX-001 (index settings: ADR-009).
 
@@ -396,6 +404,8 @@ Written at pre-development.
 
 ## Hand-off
 
+Nothing is open. History, newest first:
+
 **2026-12-17, to smari, after round 2 of DES-004 and DES-009.** Two blocking findings, D9-2-B1 and D9-2-B2, so the two-round limit applies. Both are fixed on branch `cr-002-artemis-v1-design-pre-development`, with the advisories, and no reviewer has seen these fixes. The requirement-fit and architecture-standards reviewer passed round 2.
 
 Asked of smari:
@@ -403,7 +413,7 @@ Asked of smari:
 1. **Review.** The reviewers of the next designs check these fixes too (recommended), or a separate review first?
 2. **Next designs.** DES-007 depends on DES-010 (messages between nodes) and DES-008 (cluster), which also settle the open points of DES-009. Write DES-010 and DES-008 next (recommended), or another order?
 
-History, newest first:
+smari accepted both recommendations the same day.
 
 **2026-12-17, to smari, after round 2 of DES-005 and DES-013.** Four blocking findings, S2-A1 and S2-B1 to B3, so the two-round limit applies. All are fixed on branch `cr-002-artemis-v1-design-pre-development`, with the advisories, and no reviewer has seen these fixes. Two of them are about flush and split after a crash. A new program, `tools/storage-model/storage_model.py`, now tries every order of those steps and found no failure in the corrected design.
 
