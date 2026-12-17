@@ -9,7 +9,7 @@ decided:
 links:
   requirements: [REQ-001, REQ-011, REQ-012, REQ-014, REQ-016, REQ-017]
   decisions: [ADR-002, ADR-005, ADR-008, ADR-011, ADR-012, ADR-013, ADR-016, ADR-018, ADR-019]
-  designs: [ARCH-001, DES-007]
+  designs: [ARCH-001, DES-007, DES-009]
   standards: []
   plans: []
   changes: [CR-002]
@@ -27,11 +27,11 @@ One Raft group, separate from all shards, holds the cluster records, and every m
 - **Log and recovery** follow ADR-016, as for a shard.
 - **Lookups** read the node's own copy. A node that routes with an old shard map is refused by the shard's epoch (ADR-005), refreshes and tries again.
 - **Serving lease:** a node serves client requests only while its copy was confirmed as current less than 10 s ago (REQ-016 AC8). Confirmed means: the leader proved to a majority that it still leads, named the latest entry, and the node has applied it. The node counts from when it sent the question, and the leader itself needs the same proof. Cluster status and node removal are the exceptions (REQ-012 AC12).
-- **Changes known everywhere:** creating or dropping a collection succeeds once each member has applied the change or its lease has run out. The leader counts 10 s from the last answer it gave that member. A new leader treats every lease as given at its own election. All of these times are measured with clocks that never jump.
+- **Changes known everywhere:** creating or dropping a collection succeeds once each member has applied the change or its lease has run out. The leader counts 10 s from the last answer it gave that member. A new leader treats every lease as given at its own election. All of these times are measured with a clock that is never set. A node also compares the clock of the day, because the first one may stand still while a machine is suspended (DES-009).
 - **Conditional changes:** every change names the version it was based on, and is refused if that has moved on. The last-cluster-admin rule (REQ-017 AC8) is checked when the change is applied, so simultaneous requests cannot pass it together.
 - **Permissions** name a collection by an internal id that is never reused, so a new collection with an old name starts with none (REQ-017 AC7).
 
-**Records epoch.** The cluster records have an epoch that rises with every node removal made without a majority (REQ-012 AC9, AC10, AC12).
+**Records epoch.** The cluster records have an epoch that rises with every node removal made without a majority (REQ-012 AC9, AC10, AC12). DES-009 says how the members agree on it.
 
 - Every message between nodes carries it. A node that meets a newer epoch which does not list it as a member stops serving at once.
 - A node that learns of its removal writes that down and syncs it. It then refuses to serve until its data is cleared, also after further restarts.

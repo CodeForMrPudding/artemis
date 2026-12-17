@@ -10,7 +10,7 @@ milestone: v1
 links:
   decisions: [ADR-007, ADR-013, ADR-018]
   requirements: [REQ-001, REQ-014, REQ-016, REQ-020, REQ-024]
-  designs: [ARCH-001, PRD-001]
+  designs: [ARCH-001, DES-009, PRD-001]
   ux: [UX-001, UX-002]
   test_specs: []
   guides: []

@@ -9,7 +9,7 @@ links:
   ux: [UX-001]
   requirements: [REQ-002, REQ-004, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-018, REQ-019, REQ-021, REQ-028]
   decisions: [ADR-003, ADR-005, ADR-006, ADR-007, ADR-011, ADR-016, ADR-017, ADR-018, ADR-019]
-  designs: [ARCH-001, DES-005, DES-013]
+  designs: [ARCH-001, DES-005, DES-009, DES-013]
   standards: [STD-003]
   plans: []
   test_specs: []
@@ -123,7 +123,7 @@ Both interfaces answer from the node's own memory or within the deadline of the 
 |---|---|
 | `Put`, `Delete` | Changes a record and the shard's count of records and bytes |
 | `Empty` | None; a new leader writes it first |
-| `Replicas` | Sets the replicas by number and node: a joint pair of sets, or a final set. It raises the epoch |
+| `Replicas` | Sets the replicas by number and node: a joint pair of sets, or a final set. It raises the second part of the epoch; only a forced removal raises the first (DES-009) |
 | `Split` | Hash position, new epochs, and the storage allowance of each half. See Split |
 | `AllowanceGranted`, `AllowanceReturned` | An id, bytes and records. Changes the shard's storage allowance (ADR-019). An id that was already applied has no effect |
 | Cluster records commands, audit events | DES-009; only in those groups |

@@ -9,7 +9,7 @@ decided:
 links:
   requirements: [REQ-010, REQ-016, REQ-017, REQ-020]
   decisions: [ADR-005, ADR-007, ADR-008]
-  designs: [ARCH-001, DES-005, DES-007, DES-013]
+  designs: [ARCH-001, DES-005, DES-007, DES-009, DES-013]
   standards: []
   plans: []
   changes: [CR-002]
@@ -32,7 +32,7 @@ Audit events live in an internal shard of their own, replicated by Raft like any
 - **Floods (REQ-020 AC4):** a node records the first 100 such events of each minute one by one (proposed). Further ones are combined by client address and operation into at most 100 events with a count (proposed), and one more event counts the rest. smari chose combining on 2026-12-16.
 - **Local file:** at most 256 MiB (proposed). When it is full because the audit shard is unavailable, the node counts further denials and failed logins in one event per operation.
 - **Event ids** are unique, so copying one twice stores it once.
-- **Growth:** when the audit shard reaches the split threshold (REQ-010 AC3), a new one starts for later events and the old one only serves reads.
+- **Growth:** when the audit shard reaches the split threshold (REQ-010 AC3), a new one starts for later events. The old one then takes only events that arrive late.
 - **Order:** events are stored by time and removed only by age. `storage` gets a second record type for them (DES-005).
 - **Reading** needs a majority of the audit shard; without one, `ReadAuditLog` answers `UNAVAILABLE`.
 

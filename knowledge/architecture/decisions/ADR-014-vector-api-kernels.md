@@ -9,7 +9,7 @@ decided:
 links:
   requirements: [REQ-004, REQ-005, REQ-021]
   decisions: [ADR-001, ADR-004, ADR-009]
-  designs: [ARCH-001, DES-013]
+  designs: [ARCH-001, DES-004, DES-013]
   standards: []
   plans: []
   changes: [CR-002]
@@ -29,6 +29,7 @@ Distance functions use the Java Vector API (`jdk.incubator.vector`), and every i
 
 - **Fixed shape:** components are summed in 32 separate lanes, then the lanes are added in a fixed order. Processors with 128, 256 and 512-bit registers therefore produce identical bits. No fused multiply-add is used.
 - **Scalar version:** a plain Java version with the same 32 lanes is always present. It is the test reference and the fallback where the Vector API is missing.
+- **Codes:** DES-004 also needs the dot product and the sum of differences of vectors with one byte for each component. Whole numbers give the same result in every order, so they need no fixed shape.
 - **Extreme values:** when a float result overflows or falls too low to be precise, the score is computed again in double precision.
 - **Vector lengths** for cosine are computed in double precision when a record is written.
 

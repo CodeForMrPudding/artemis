@@ -26,7 +26,7 @@ All Artemis code is Java 25 on Micronaut 5, and it must run both on the Java vir
 - The native image is the delivery form. Development and tests run on the virtual machine.
 - No code depends on runtime reflection, runtime class generation or runtime compilation, because a native image has none of them by default.
 - Every module may declare its settings as a configuration record (STD-003 rule 7) and use compile-time injection. Classes that hold logic take what they need in the constructor, so a test builds them without Micronaut.
-- Production runs on Linux, on x86-64 and ARM64 (proposed). Windows and macOS are for development. Java cannot sync a directory on Windows, so a power loss there may undo a rename (DES-005).
+- Production runs only on Linux; smari chose this on 2026-12-17. It covers x86-64 and ARM64 (proposed). Windows and macOS are for development. Java cannot sync a directory on Windows, so a power loss there may undo a rename (DES-005).
 
 ## Options considered
 
@@ -42,4 +42,4 @@ All Artemis code is Java 25 on Micronaut 5, and it must run both on the Java vir
 
 ## Open questions
 
-- (smari) Confirm Linux on x86-64 and ARM64 as the only platform for production (proposed).
+- (smari) Confirm both processor types, x86-64 and ARM64 (proposed).

@@ -8,7 +8,7 @@ created: 2026-12-15
 links:
   decisions: [ADR-010, ADR-011, ADR-012, ADR-013, ADR-020]
   requirements: [REQ-002, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021]
-  designs: [ARCH-001, DES-005, PRD-001]
+  designs: [ARCH-001, DES-005, DES-009, PRD-001]
   test_specs: []
   guides: []
   changes: [CR-002]
@@ -172,7 +172,7 @@ Administration operations are synchronous: the response arrives once the change 
 | `ListStorageQuotas` | `quotas: []` when none is set | Waits for the read only | Common errors | Every quota in force with its use |
 | `ReadAuditLog` | `events: []` for a window with no events | Waits for the read only | `INVALID_ARGUMENT` (`since` after `until`, or a bad `limit` or `cursor`); `UNAVAILABLE` while audit storage has no majority | Events in time order, one page at a time |
 | `/health/live` | Not applicable: always has an answer | Not applicable: answers at once | No response means the process is not running | 200 |
-| `/health/ready` | 200 on a node that holds no shards | 503 `recovering shards: {n} of {total} done` | 503 `not joined: {reason}`, the reason being `seeds unreachable`, `certificate refused`, `no longer a member` or `cluster records have no majority`; 503 `not serving: cluster records cannot be confirmed` on a node that had joined. `GetClusterStatus` and `RemoveNode` still work there (O14) | 200; the body lists, by shard id, shards that are offline because they are damaged with no healthy replica |
+| `/health/ready` | 200 on a node that holds no shards | 503 `recovering shards: {n} of {total} done` | 503 `not joined: {reason}`, the reason being `seeds unreachable`, `certificate refused`, `node id in use`, `no longer a member` or `cluster records have no majority`; 503 `not serving: cluster records cannot be confirmed` on a node that had joined. `GetClusterStatus` and `RemoveNode` still work there (O14) | 200; the body lists, by shard id, shards that are offline because they are damaged with no healthy replica |
 | `/metrics` | Families with no samples yet appear with no values | Not applicable: answers at once | No response means the process is not running | Metrics text |
 | Node start-up | A new data directory starts with no shards | Log line per shard recovered | Start-up stops with the setting or file named (messages below) | `Node {id} ready` log line |
 | Node down (O6) | A node that held no replicas leaves nothing to rebuild | `under_replicated_shards` falls as replicas are rebuilt | No node can take the replicas: shards stay under-replicated and the log says so | `under_replicated_shards: 0` |
@@ -218,6 +218,7 @@ Every administration operation can also return the common errors of UX-001. A ca
 | Decommission cancelled by an outage | `Node {id} went down while leaving and has returned; its decommission is cancelled. Request it again if you still want it.` |
 | Recovery waiting | `artemis.security.recovery-admin-secret is set, but too few nodes are up to create the credential. Until then the secret itself works on this node for the cluster status and for removing dead nodes.` |
 | Former member returns (logged on that node, which stops) | `This node is no longer a member of the cluster. To join again as a new node, clear {data_dir} and restart.` |
+| Node belongs to another cluster (logged on that node, which stops) | `Node {address} lists this node as a member of cluster {id}, but this node formed a cluster of its own. To join that cluster, set artemis.cluster.seeds, clear {data_dir} and restart.` |
 | Cluster admin recovered | `Created cluster-admin credential {name} from artemis.security.recovery-admin-secret. Remove the setting.` |
 | Recovery secret already used | `artemis.security.recovery-admin-secret has been used before and is ignored. Remove it, or set a new value.` |
 | Decommission done | `Node {id} holds no replicas and is safe to remove.` |

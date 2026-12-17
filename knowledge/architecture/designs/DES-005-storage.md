@@ -9,7 +9,7 @@ links:
   ux: [UX-002]
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-015, REQ-019, REQ-020, REQ-021, REQ-023]
   decisions: [ADR-001, ADR-003, ADR-004, ADR-008, ADR-016, ADR-017, ADR-018, ADR-020]
-  designs: [ARCH-001, DES-007, DES-013]
+  designs: [ARCH-001, DES-004, DES-007, DES-009, DES-013]
   standards: [STD-003]
   plans: []
   test_specs: []
@@ -283,7 +283,7 @@ Encryption at rest (REQ-023) will need more data for each block. It gets a new f
 | `keys` | For each row, its `order`. Then, for each row, where its part in `records` starts |
 | `records` | For each row, everything of DES-013 except the vector: header, key, metadata, payload |
 | `vectors` | For each row, its vector. A vector never crosses the end of a block; the bytes that are left there are zeros. Then, for each row, its magnitude |
-| Files of `index` | Graphs and filter lists (DES-004) |
+| Files of `index` | Codes, filter lists and graphs (DES-004) |
 
 Row r has the same number in every file. With 768 dimensions, a block holds 21 vectors and 1.6% of it stays empty. The worst case is 20%, for example with 3,277 dimensions.
 
@@ -352,9 +352,10 @@ The third rule is what meets REQ-002 AC11. Without it, a shard that lost half it
 | Operation | Input | Result |
 |---|---|---|
 | `build` | A view of the new segment, and an `IndexOutput`. After a compaction also the old segments, with the new number of each row | It writes files with `IndexOutput.newFile(type)`, a `BlockFileWriter`. `IndexOutput.publish()` adds the finished ones to the manifest. It may do so in several steps, for example filter lists first. Files for a segment that is no longer in the manifest are deleted |
-| `mayCompact` | Shard | Yes or no |
+| `mayCompact` | Shard, segments of the job | Yes or no |
+| `check` | A file that came with a snapshot | Nothing, or `CorruptRecordException` |
 
-After a flush the segment is visible at once, and its graph follows. After a compaction the new segment becomes visible with its graph. If `build` fails, the segment stays without those files, and the attempt is repeated after 1 minute (proposed). `build` stops when the replica closes.
+After a flush the segment is visible at once. Codes and filter lists follow, and a graph if no merge comes first (DES-004). After a compaction the new segment becomes visible with its graph. If `build` fails, the segment stays without those files, and the attempt is repeated after 1 minute (proposed). `build` stops when the replica closes.
 
 ## Reading
 
@@ -388,6 +389,7 @@ Reading fails with `Damaged`, `IOException`, or `Overloaded` when no block becom
 |---|---|
 | One eighth | Supply for memtables |
 | One sixteenth, at most 256 MiB | Last entries of the logs |
+| One eighth | Graphs while they are built (DES-004) |
 | The rest | Block cache |
 
 Not included are the Java heap and the writes that wait, up to 64 MiB for each busy shard (DES-007). Measurements decide how much memory GUIDE-002 recommends in total.
@@ -620,7 +622,7 @@ All budgets are proposed, on the reference cluster of REQ-021 with 768 dimension
 - (smari) Confirm the assumption that a disk writes a sector of 512 bytes completely or not at all. It has no source yet. If it does not hold, an interrupted write is reported as damage, and the replica is filled again.
 - (smari) Confirm the sizes of the log (proposed): files from 256 KiB to 64 MiB, with the next one prepared at half, and groups of at most 3 MiB.
 - (smari) Confirm 8 MiB of log entries in memory for each shard (proposed).
-- (smari) Confirm the shares of the memory and its steps (proposed): one eighth, one sixteenth and the rest, taken in steps of 64 MiB.
+- (smari) Confirm the shares of the memory and its steps (proposed): one eighth, one sixteenth, one eighth and the rest, taken in steps of 64 MiB.
 - (smari) Confirm the numbers for memtables (proposed): pieces of 2 MiB, and a flush when three quarters of the supply are used.
 - (smari) Confirm the other sizes (proposed): 64 MiB of replication state, flush of shards without records after 64 MiB of log, and pieces and reads in advance of 1 MiB.
 - (smari) Confirm these times (proposed): closing group after 1 s, sync after half an interval, flush after 10 minutes, warning about a view after 60 s.

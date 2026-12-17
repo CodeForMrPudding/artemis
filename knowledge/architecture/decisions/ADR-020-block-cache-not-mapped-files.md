@@ -26,7 +26,7 @@ Mapping has a second gap. The operating system may drop a page and read it again
 
 ## Decision
 
-Artemis reads files with ordinary read calls into a block cache of its own, and maps no file.
+Artemis reads files with ordinary read calls into a block cache of its own, and maps no file. smari chose this on 2026-12-17.
 
 - The cache is one area of off-heap memory for the whole node, divided into blocks of 64 KiB (proposed). Its size is part of `artemis.storage.memory-mib` (UX-002).
 - Every block is checked against its checksum each time it comes from the disk.
