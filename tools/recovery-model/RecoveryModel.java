@@ -35,7 +35,9 @@ public final class RecoveryModel {
         NEW_POLICY_DECIDES,        // R4-B1: the policy set after the restart decides about proof
         FULL_IGNORES_DAMAGE,       // a full election with a majority of damaged replicas
         TAIL_CUT_NOT_MARKED,       // B3-A2: a confirmed entry cut from the end is not noticed
-        PROMISE_FORGOTTEN          // found by this program: a replica that lost its term and vote does not ask for terms
+        PROMISE_FORGOTTEN,         // found by this program: a replica that lost its term and vote does not ask for terms
+        READS_COUNT_INCOMPLETE,    // D7B-B1: a read is confirmed by a replica that lost its term
+        MARK_REMOVED_UNCHECKED     // a late message removes the mark after the replica lost data again
     }
 
     static final int F = 0, C = 1, L = 2;                 // follower, candidate, leader
@@ -63,6 +65,7 @@ public final class RecoveryModel {
         boolean up = true;
         int role, commit;
         int heard;                                         // replicas that told a damaged one their term
+        int toldLoss, toldAt, toldEntry;                   // late permission to count again, in random walks only
         int granted, got;                                  // votes on their way / received, 2 bits each (kind + 1)
         int[] voteLoss;                                    // loss number each voter reported
         boolean full;                                      // elected by every replica
@@ -145,6 +148,7 @@ public final class RecoveryModel {
                 b.term = a.term; b.votedFor = a.votedFor; b.len = a.len; b.synced = a.synced;
                 b.mark = a.mark; b.loss = a.loss; b.interval = a.interval; b.powerLost = a.powerLost;
                 b.log = a.log.clone(); b.up = a.up; b.role = a.role; b.commit = a.commit; b.heard = a.heard;
+                b.toldLoss = a.toldLoss; b.toldAt = a.toldAt; b.toldEntry = a.toldEntry;
                 b.granted = a.granted; b.got = a.got; b.full = a.full; b.noop = a.noop;
                 b.voteLoss = a.voteLoss.clone(); b.match = a.match.clone(); b.barrier = a.barrier.clone();
                 b.seen = a.seen.clone(); b.counted = a.counted.clone(); b.ackTerm = a.ackTerm.clone();
@@ -493,19 +497,24 @@ public final class RecoveryModel {
         return true;
     }
 
-    /** The leader tells an incomplete follower that it holds everything; the follower checks and syncs first. */
-    boolean countAgain(State s, int l, int f) {
-        Replica a = s.r[l], b = s.r[f];
-        if (l == f || !a.up || !b.up || a.role != L || a.counted[f] || b.mark == WHOLE || b.term != a.term
-                || a.match[f] < a.barrier[f] || is(Mutant.MARKS_KEPT_AFTER_FULL) && a.full) {
+    /** May the leader tell follower f that it counts again? */
+    boolean mayCount(State s, int l, int f) {
+        Replica a = s.r[l];
+        if (l == f || !a.up || a.role != L || a.counted[f] || a.match[f] < a.barrier[f]
+                || is(Mutant.MARKS_KEPT_AFTER_FULL) && a.full) {
             return false;
         }
         boolean settledByElection = a.full && a.seen[f] == a.voteLoss[f];
-        if (!settledByElection && a.commit < a.barrier[f]) {
+        return settledByElection || a.commit >= a.barrier[f];
+    }
+
+    /** The follower checks what the leader told it, syncs, and removes its mark. */
+    boolean removeMark(State s, int f, int loss, int at, int entry) {
+        Replica b = s.r[f];
+        if (!b.up || b.mark == WHOLE) {
             return false;
         }
-        int at = a.barrier[f];
-        if (b.loss != a.seen[f] || b.len < at || at > 0 && b.log[at] != a.log[at]) {
+        if (!is(Mutant.MARK_REMOVED_UNCHECKED) && (b.loss != loss || b.len < at || at > 0 && b.log[at] != entry)) {
             return false;
         }
         boolean askedAll = (b.heard | 1 << f) == (1 << s.lim.n) - 1;
@@ -516,6 +525,32 @@ public final class RecoveryModel {
         b.mark = WHOLE;
         b.heard = 0;
         return true;
+    }
+
+    /** Both steps at once, while the follower follows this leader. */
+    boolean countAgain(State s, int l, int f) {
+        if (!mayCount(s, l, f) || s.r[f].term != s.r[l].term) {
+            return false;
+        }
+        Replica a = s.r[l];
+        return removeMark(s, f, a.seen[f], a.barrier[f], a.log[a.barrier[f]]);
+    }
+
+    /** The same in two steps: the message may arrive late, twice, or after the leader is gone. */
+    boolean tell(State s, int l, int f) {
+        if (!mayCount(s, l, f)) {
+            return false;
+        }
+        Replica a = s.r[l], b = s.r[f];
+        b.toldLoss = a.seen[f];
+        b.toldAt = a.barrier[f];
+        b.toldEntry = a.log[a.barrier[f]];
+        return true;
+    }
+
+    boolean hearTold(State s, int f) {
+        Replica b = s.r[f];
+        return b.toldEntry != 0 && removeMark(s, f, b.toldLoss, b.toldAt, b.toldEntry);
     }
 
     boolean commit(State s, int l) {
@@ -625,7 +660,17 @@ public final class RecoveryModel {
         return true;
     }
 
-    /** The last synced entry is damaged and looks like a write that was cut off. */
+    /** Only the log is damaged: the replica still knows its term and vote. */
+    boolean logDamage(State s, int i) {
+        Replica p = s.r[i];
+        int term = p.term, votedFor = p.votedFor;
+        damage(s, i);
+        p.term = term;
+        p.votedFor = votedFor;
+        return true;
+    }
+
+    /** The disk lost the last entry although it confirmed the sync, and nothing shows it but the cut. */
     boolean tailDamage(State s, int i) {
         Replica p = s.r[i];
         if (p.len == 0) {
@@ -690,6 +735,33 @@ public final class RecoveryModel {
                         + Integer.bitCount(s.lostBy[id]) + " replica(s) took away");
             }
             s.committed[i] = s.committedIn[i] = 0;
+        }
+    }
+
+    /**
+     * A leader that has committed in its term and is confirmed by a majority serves a read. It must hold every
+     * committed entry. Any set of replicas may be reachable, so it is enough to count all that would confirm.
+     */
+    void checkReads(State s) {
+        for (int l = 0; l < s.lim.n; l++) {
+            Replica a = s.r[l];
+            if (!a.up || a.role != L || a.commit < a.noop) {
+                continue;
+            }
+            int confirm = a.mark == WHOLE ? 1 : 0;
+            for (int f = 0; f < s.lim.n; f++) {
+                Replica b = s.r[f];
+                confirm += f != l && b.up && b.term <= a.term
+                        && (b.mark == WHOLE || is(Mutant.READS_COUNT_INCOMPLETE)) ? 1 : 0;
+            }
+            if (confirm < s.lim.majority()) {
+                continue;
+            }
+            for (int i = 1; i < s.committed.length; i++) {
+                if (s.committed[i] != 0 && (i > a.commit || a.log[i] != s.committed[i])) {
+                    throw new Violation("leader " + l + " would answer a read without the entry committed at position " + i);
+                }
+            }
         }
     }
 
@@ -778,7 +850,7 @@ public final class RecoveryModel {
     record Named(String name, boolean fault, Step step) {
     }
 
-    List<Named> steps(Limits lim) {
+    List<Named> steps(Limits lim, boolean walking) {
         List<Named> all = new ArrayList<>();
         for (int x = 0; x < lim.n; x++) {
             int i = x;
@@ -801,7 +873,11 @@ public final class RecoveryModel {
                 all.add(new Named("copy " + i + " to " + j + ", confirmation lost", false, s -> copy(s, i, j, false)));
                 all.add(new Named("confirm " + j + " at " + i, false, s -> confirm(s, i, j)));
                 all.add(new Named("askTerm " + j + " of " + i, false, s -> askTerm(s, j, i)));
-                all.add(new Named("countAgain " + j + " by " + i, false, s -> countAgain(s, i, j)));
+                if (walking) {
+                    all.add(new Named("tell " + j + " by " + i, false, s -> tell(s, i, j)));
+                } else {
+                    all.add(new Named("countAgain " + j + " by " + i, false, s -> countAgain(s, i, j)));
+                }
             }
             all.add(new Named("restart " + i, false, s -> restart(s, i, s.r[i].interval)));
             if (lim.policySwitch) {
@@ -811,6 +887,11 @@ public final class RecoveryModel {
             all.add(new Named("kill " + i, true, s -> kill(s, i)));
             all.add(new Named("damage " + i, true, s -> damage(s, i)));
             all.add(new Named("tailDamage " + i, true, s -> tailDamage(s, i)));
+            if (walking) {
+                all.add(new Named("hearTold " + i, false, s -> hearTold(s, i)));
+                all.add(new Named("logDamage " + i, true, s -> logDamage(s, i)));
+                all.add(new Named("tailDamage " + i + " twice", true, s -> tailDamage(s, i) && tailDamage(s, i)));
+            }
             if (lim.interval) {
                 for (int k = 0; k <= lim.maxEntries; k++) {
                     int keep = k;
@@ -956,11 +1037,8 @@ public final class RecoveryModel {
         }
     }
 
-    /** Every reachable state within the limits, level by level, so a failure comes with a shortest schedule. */
-    Result explore(Limits lim, long maxStates, String... first) {
-        List<Named> steps = steps(lim);
-        Seen seen = new Seen();
-        History history = new History();
+    /** The state after a given schedule. */
+    static State begin(Limits lim, List<Named> steps, String... first) {
         State start = new State(lim);
         for (String name : first) {
             Named step = steps.stream().filter(x -> x.name.equals(name)).findFirst().orElseThrow();
@@ -969,6 +1047,15 @@ public final class RecoveryModel {
             }
             start.faults += step.fault ? 1 : 0;
         }
+        return start;
+    }
+
+    /** Every reachable state within the limits, level by level, so a failure comes with a shortest schedule. */
+    Result explore(Limits lim, long maxStates, String... first) {
+        List<Named> steps = steps(lim, false);
+        Seen seen = new Seen();
+        History history = new History();
+        State start = begin(lim, steps, first);
         seen.add(start.canonical());
         int length = start.pack().length;
         Object[] level = {new Node(squeeze(start.pack()), -1, (short) 0)};
@@ -991,6 +1078,7 @@ public final class RecoveryModel {
                 State s = State.unpack(lim, expand(((Node) here[at]).state, length));
                 here[at] = null;                           // explored states are not needed again
                 try {
+                    checkReads(s);
                     checkRecovers(s);
                 } catch (Violation v) {
                     failure.compareAndSet(null, new Failure(base + at, null, v.getMessage()));
@@ -1023,13 +1111,14 @@ public final class RecoveryModel {
     }
 
     /** Random walks, for groups and limits too large to explore fully. Each walk has its own seed. */
-    Result walk(Limits lim, int walks, int length, long seed) {
-        List<Named> steps = steps(lim);
+    Result walk(Limits lim, int walks, int length, long seed, String... first) {
+        List<Named> steps = steps(lim, true);
         LongAdder visited = new LongAdder();
+        State start = begin(lim, steps, first);
         Result failed = IntStream.range(0, walks).parallel().mapToObj(w -> {
             Random random = new Random(seed * 1_000_003 + w);
-            State s = new State(lim);
-            List<String> trace = new ArrayList<>();
+            State s = start.copy();
+            List<String> trace = new ArrayList<>(Arrays.asList(first));
             int taken = 0;
             try {
                 for (int tries = 0; taken < length && tries < length * 20; tries++) {
@@ -1045,6 +1134,7 @@ public final class RecoveryModel {
                     }
                     next.faults += step.fault ? 1 : 0;
                     s = next;
+                    checkReads(s);
                     if (++taken % 8 == 0) {
                         checkRecovers(s);
                     }
@@ -1110,7 +1200,15 @@ public final class RecoveryModel {
                         then("tailDamage 1", "restart 1")),
                 new Case("broken-promise-forgotten", new Limits(3, 2, 2, 2, false, false), Mutant.PROMISE_FORGOTTEN, 0,
                         "damage 0", "restart 0", "campaign 0", "vote 1 for 0", "receiveVote 1 at 0", "vote 2 for 0",
-                        "receiveVote 2 at 0", "campaign 1", "vote 2 for 1", "receiveVote 2 at 1", "damage 2", "restart 2"));
+                        "receiveVote 2 at 0", "campaign 1", "vote 2 for 1", "receiveVote 2 at 1", "damage 2", "restart 2"),
+                new Case("broken-reads", new Limits(3, 2, 3, 1, false, false), Mutant.READS_COUNT_INCOMPLETE, 0,
+                        then("campaign 1", "vote 2 for 1", "receiveVote 2 at 1", "win 1", "copy 1 to 2", "copy 1 to 2",
+                                "confirm 2 at 1", "commit 1", "damage 2")),
+                new Case("broken-mark-unchecked", new Limits(3, 3, 6, 2, false, false), Mutant.MARK_REMOVED_UNCHECKED,
+                        100_000, then("damage 1", "restart 1", "copy 0 to 1", "confirm 1 at 0", "write 0", "copy 0 to 2",
+                                "copy 0 to 2", "confirm 2 at 0", "commit 0", "copy 0 to 1", "confirm 1 at 0",
+                                "askTerm 1 of 0", "askTerm 1 of 2", "tell 1 by 0", "hearTold 1", "write 0", "copy 0 to 1",
+                                "confirm 1 at 0", "commit 0", "damage 1", "restart 1", "askTerm 1 of 0", "askTerm 1 of 2")));
     }
 
     /** More states than this do not fit into 3 GB. */
@@ -1132,7 +1230,7 @@ public final class RecoveryModel {
                 .orElseThrow(() -> new IllegalArgumentException("unknown case '" + args[0] + "', see 'list'"));
         long since = System.nanoTime();
         RecoveryModel model = new RecoveryModel(c.mutant == null ? EnumSet.noneOf(Mutant.class) : EnumSet.of(c.mutant));
-        Result r = c.walks > 0 ? model.walk(c.lim, c.walks, 120, 20261216) : model.explore(c.lim, MAX_STATES, c.first);
+        Result r = c.walks > 0 ? model.walk(c.lim, c.walks, 120, 20261216, c.first) : model.explore(c.lim, MAX_STATES, c.first);
         boolean ok = c.mutant == null ? r.failure == null && r.complete : r.failure != null;
         System.out.printf("%s %s: %s; %,d %s in %d s; %s%n", ok ? "PASS" : "FAIL", c.name, show(c.lim), r.states,
                 c.walks > 0 ? "steps in " + String.format("%,d", c.walks) + " walks" : "states",

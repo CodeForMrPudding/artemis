@@ -104,6 +104,9 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 - How Artemis knows that a removal can lose no acknowledged write (REQ-012 AC9). Counting the replicas that are down is not enough: a healthy replica may have lost its last writes to a power loss under interval sync, may have been rebuilt from a replica that was behind, or may not have caught up after an earlier removal (REQ-011 AC2; ADR-006, ADR-016).
 - The steps for replicas that may have lost data, so that every statement of ADR-016 holds. Rules 1 to 7 of ADR-016 at commit `6055065` are the starting point. They fail in the cases B3-B1 and B3-B2, and B3-A1, A2, A7 and A8 name four more to cover (DES-007).
 - The program that checks those steps: what it explores, its limits, and how to run it. It lives under `tools/` and traces to this CR (DES-007).
+- The sector tags and recorded positions of the log, so that an interrupted write is told from damage (ADR-016; DES-005).
+- How the cluster records keep reports of damaged replicas, and how a starting node gets them back (DES-007 step 3; DES-009).
+- Connections: a receiver drops everything from earlier connections of a restarted node (DES-007 step 4; DES-010).
 - Which caches exist, so that the hit rates of REQ-015 AC1 measure something (DES-005, DES-011).
 - How two nodes given up by a forced removal, which look like a majority of the old cluster when they return together, learn of the removal and stop. Only the gap smari accepted may remain (REQ-012 AC11 and its known limit; ADR-005, ADR-007).
 - A down node that was not removed itself, but whose copies of some shards were given up by a forced removal, may return; it must not serve those copies (REQ-012 AC14; ADR-005, ADR-007).
@@ -187,6 +190,7 @@ Made by smari on 2026-12-16, in conversation, on the hand-off after round 3 of t
 | Where do the recovery rules for replicas that lost data live? | ADR-016 states what must hold; DES-007 gives the steps, after a program has checked them | ADR-016; points the designs must settle |
 | Proposed fixes for B3-B1, B3-B2 and A3-B1, and the advisories | Approved | Reviews |
 | Review of these fixes | One reviewer on the changes only, round 4, then the designs | Reviews |
+| A disk that loses data it confirmed, and a disk too broken to record its failure (D7A-B1) | Both remaining cases accepted | ADR-016 accepted assumptions; DES-007 known limits |
 | Who checks the fixes of round 4? | The reviewers of DES-007, with R4-B1 and R4-A1 to R4-A8 on their list | Reviews |
 
 **Questions these decisions close in approved items.** Their text is unchanged, so they stay `approved`: REQ-008 (HTTP and JSON beside gRPC: no, ADR-010), REQ-016 (credentials that carry a secret: yes, ADR-013), REQ-001 and UX-001 (index settings: ADR-009).
@@ -296,7 +300,14 @@ Written at pre-development.
 | 4 | pre-development, architecture | all | Round-3 fixes verified by one fresh reviewer, on the changes only: B3-B2 and A3-B1 resolved, B3-B1 partly (R4-A2), advisories resolved or deferred to a named design point, except those below | review.md step 4 | — | Recorded |
 | 4 | pre-development, architecture | reliability | R4-B1: ADR-016 statement 4 can be read as the sync policy set after a restart, so a switch from interval to per-write sync would hide lost writes | REQ-011 AC2; REQ-009 AC7, AC9; ADR-016 | blocking | Fixed, not yet reviewed: the policy used before the restart decides |
 | 4 | pre-development, architecture | all | R4-A1 to R4-A8: exception missing in statement 2; which replicas a leader needs; two wrong or outdated references; unclear wording of REQ-020 AC7; how a removed node is told; exceptions missing in UX-002; path of the graph counts | review report, round 4 | advisory | Fixed, not yet reviewed |
-| — | pre-development, design | — | Before the review of DES-007, the checking program passed all 21 cases. It had found two faults in earlier versions of the recovery steps; DES-007 names both. ADR-016 statement 2 changed with them: an incomplete replica may take part in an election in which every current replica votes | ADR-016; DES-007 | — | Recorded |
+| — | pre-development, design | — | Before the review of DES-007, the checking program passed all its cases. It had found two faults in earlier versions of the recovery steps; DES-007 names both. ADR-016 statement 2 changed with them: an incomplete replica may take part in an election in which every current replica votes | ADR-016; DES-007 | — | Recorded |
+| 5 | pre-development, architecture | all | Round-4 fixes verified by the two reviewers of DES-007: R4-B1 and R4-A1 to R4-A8 all resolved | review.md step 4 | — | Recorded |
+| 1 | pre-development, design | all | D7A-B1: DES-007 lists two ways to lose an acknowledged write unnoticed that no decision allows | ADR-016 statements 1, 3 | blocking | Fixed: the steps now tell interrupted writes from damage and report failures to other nodes; smari accepted what remains |
+| 1 | pre-development, design | architecture-standards | D7A-B2: the interfaces for the right to serve and the storage allowance, and the log entries for allowances, are not defined | ARCH-001; ADR-019 | blocking | Fixed: two tables |
+| 1 | pre-development, design | requirement-fit | D7A-B3: reads and strong searches have no error for a shard without a majority | REQ-011 AC5 | blocking | Fixed: `NoMajority`, and a table that maps every error to UX-001 |
+| 1 | pre-development, design | reliability | D7B-B1: a replica that lost its term could confirm a read for a leader that was replaced | REQ-013 AC1, AC2 | blocking | Fixed: only whole replicas count for every majority; the program now checks reads |
+| 1 | pre-development, design | reliability | D7B-B2: the merge depends on local state, and both shards could accept writes for the same range | ADR-005; REQ-010 AC4 | blocking | Fixed: `Absorb` only after every node reported, and the first decision in A's log counts |
+| 1 | pre-development, design | all | D7A-A1 to A9 and D7B-A1 to A8: error mapping, order of sending and syncing, merge and split failures, membership from the log, handing over, criteria in the testing table, what the program does not cover, order of writes to disk, loss numbers, checks on messages, wording | review reports, round 1 | advisory | Fixed. No new variant for step 8, because `broken-marks-kept` already leaves it out. Dismissed: a variant for old confirmations, because connections keep their order, so the model cannot produce them |
 
 ## Approvals
 

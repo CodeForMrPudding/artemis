@@ -37,7 +37,7 @@ Raft is a state machine with no threads, clock, disk or network. It takes one in
 
 ## Consequences
 
-- The caller must persist before it sends; the interface returns both in that order.
+- Votes and confirmations are sent only after what they promise is persisted. A leader may send entries while it syncs them itself (ADR-016). The interface says which messages must wait.
 - Removing a node whose group has lost its majority is outside Raft, whether it needs confirmation or not (REQ-012 AC9, AC10). DES-007 and DES-008 specify it, and it always raises the shard's epoch (ADR-005).
 - No code uses the Raft module before its simulation passes. The rules for replicas that lost data are checked earlier, at design time (ADR-016).
 
