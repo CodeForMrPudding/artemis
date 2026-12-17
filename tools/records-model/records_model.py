@@ -22,9 +22,9 @@ from collections import namedtuple
 from itertools import combinations
 
 
-class Member(namedtuple("Member", "up promises epoch log stopped refused")):
+class Member(namedtuple("Member", "up promises epoch log stopped refused before")):
     """promises: all epochs that are still open, in order; refused: epochs it dropped and never takes over.
-    epoch and log are those of the records."""
+    epoch and log are those of the records; before: epoch and log under a group that has not started yet."""
     __slots__ = ()
 
     @property
@@ -42,7 +42,8 @@ CASES = {  # members, voters, changes, attempts, stops, returns
     "two-members": (2, 2, 3, 3, 4, 4),
     "three-members": (3, 3, 2, 3, 4, 2),
     "three-members-two-voters": (3, 2, 2, 2, 3, 2),
-    "four-members-three-voters": (4, 3, 1, 2, 4, 2),
+    "four-members-three-voters": (4, 3, 1, 2, 3, 2),
+    "broken-unstarted-group-counts": (4, 3, 1, 2, 4, 2),
     "broken-group-starts-at-once": (3, 2, 2, 2, 3, 1),
     "broken-all-promises-forgotten": (3, 2, 2, 2, 3, 1),
     "broken-promise-runs-out": (3, 2, 2, 2, 3, 1),
@@ -106,6 +107,14 @@ def judge(s, answers):
     return True
 
 
+def shown(s, i, case):
+    """What member i answers: the records before a group that never started."""
+    m = s.members[i]
+    if m.before and not active(group(s, m.epoch)) and case != "broken-unstarted-group-counts":
+        return m.before
+    return m.epoch, m.log
+
+
 def withdraw(s, n, case):
     """The asking member never uses this epoch and tells those it reaches. Other promises stay."""
     a = s.attempts[n]
@@ -122,7 +131,7 @@ def take_over(s, i, g, log):
     if lost:
         raise Wrong(f"{i} helped to confirm {lost} after it answered removal {g[0]}, and joins it")
     kept = tuple(p for p in s.members[i].promises if p > g[0])
-    s = put(s, i, epoch=g[0], promises=kept, log=log)
+    s = put(s, i, epoch=g[0], promises=kept, log=log, before=None)
     if i not in g[3] and not active(g):
         new = g[:3] + (tuple(sorted(g[3] + (i,))),) + g[4:]
         s = s._replace(groups=tuple(new if x[0] == g[0] else x for x in s.groups))
@@ -196,11 +205,11 @@ def steps(s, case, limits):
                     s, i, promises=tuple(x for x in m.promises if x != p), refused=f)
         if len(s.attempts) < attempts and not any(a.by == i and a.state != "ended" for a in s.attempts):
             there = [j for j, o in enumerate(s.members) if o.up and not o.stopped]
-            answers = tuple((j, s.members[j].epoch, s.members[j].log) for j in there)
+            answers = tuple((j,) + shown(s, j, case) for j in there)
             newest = max(a[1] for a in answers)
             voters = group(s, newest)[1]
             answers = tuple(a for a in answers if a[0] in group(s, newest)[2])
-            works = sum(1 for j in voters if can_confirm(s.members[j], newest)) > len(voters) // 2
+            works = active(group(s, newest)) and sum(1 for j in voters if can_confirm(s.members[j], newest)) > len(voters) // 2
             if not works and any(j not in there for j in group(s, newest)[2]) and i in group(s, newest)[2]:
                 highest = max([s.members[j].promised[0] for j in there] + [a[1][0] for a in answers])
                 epoch = (highest + 1, i + 1)
@@ -214,18 +223,26 @@ def steps(s, case, limits):
             if j in a.promised:
                 continue
             own = group(s, m.epoch)
-            works = sum(1 for v in own[1] if can_confirm(s.members[v], m.epoch)) > len(own[1]) // 2
+            works = active(own) and sum(1 for v in own[1] if can_confirm(s.members[v], m.epoch)) > len(own[1]) // 2
             refuses = (not m.up or a.epoch in m.refused or works
                        or m.promised > a.epoch and case != "broken-lower-promise-accepted")
-            changed = (m.epoch, m.log) != (epoch, log) and case != "broken-old-answers-used"
+            changed = shown(s, j, case) != (epoch, log) and case != "broken-old-answers-used"
             if refuses or changed:
                 yield f"{j} does not promise {a.epoch}", lambda n=n: withdraw(s, n, case)
             else:
                 yield f"{j} promises {a.epoch}", lambda n=n, j=j, a=a: set_attempt(
-                    put(s, j, promises=tuple(sorted(s.members[j].promises + (a.epoch,)))), n,
+                    promise(s, j, a.epoch, case), n,
                     a._replace(promised=tuple(sorted(a.promised + (j,)))))
         if len(a.promised) == len(a.answers):
             yield f"continue with {a.epoch}", lambda n=n: go_on(s, n, case)
+
+
+def promise(s, j, epoch, case):
+    m = s.members[j]
+    s = put(s, j, promises=tuple(sorted(m.promises + (epoch,))))
+    if m.before and not active(group(s, m.epoch)) and case != "broken-unstarted-group-counts":
+        s = put(s, j, epoch=m.before[0], log=m.before[1], before=None)
+    return s
 
 
 def go_on(s, n, case):
@@ -236,7 +253,7 @@ def go_on(s, n, case):
         return withdraw(s, n, case)
     members = tuple(x[0] for x in a.answers)
     mark = f"removal {a.epoch}"
-    s = put(s, chosen, epoch=a.epoch, promises=(), log=log + (mark,))
+    s = put(s, chosen, epoch=a.epoch, promises=(), log=log + (mark,), before=(m.epoch, m.log))
     joined = members if case == "broken-group-starts-at-once" else (chosen,)
     new = (a.epoch, (chosen,), members, joined, a.safe)
     s = set_attempt(s, n, a._replace(state="ended"))._replace(groups=s.groups + (new,))
@@ -246,7 +263,7 @@ def go_on(s, n, case):
 def run(case):
     limits = CASES[case]
     count, voters = limits[:2]
-    first = State(tuple(Member(True, (), OLD, (), False, ()) for _ in range(count)),
+    first = State(tuple(Member(True, (), OLD, (), False, (), None) for _ in range(count)),
                   ((OLD, tuple(range(voters)), tuple(range(count)), tuple(range(count)), False),), (), (), 0, 0, 0)
     seen, stack, began, failure = {hash(first)}, [(first, None)], time.time(), None
     while stack and failure is None:

@@ -220,24 +220,26 @@ stateDiagram-v2
 
 **Damage reports.** A replica that could not write its mark tells every node it reaches (DES-007 step 3). Each writes the report to `node/reports` and syncs it before it answers. The leader moves it into the records as soon as it can. A report is dropped when the replica counts again, or no longer exists.
 
-**Start number.** Each start of a node raises it by one in its identity file. Before it serves, the node writes the new number to its member record. A node that lost its directory gets the number from the records with its join answer, and goes on above it. Connections carry it, so others recognise messages from before the restart (DES-010). Numbers therefore never repeat for a member, and neither do the ids of audit events built from them.
+**Start number.** Each start of a node raises it by one in its identity file. Before it serves, the node writes the new number to its member record. A node that lost its directory gets the number from the records with its join answer, and goes on above it. Connections carry it, so others recognise messages from before the restart (DES-010). Numbers therefore never repeat for a member while the records have a majority. A node may start without one, so ids of audit events also hold a random number of the start.
 
 ### Removing nodes without a majority
 
 When the records group has a majority, removing a node is a normal change, and DES-008 settles its shards. Without a majority, the node that gets `RemoveNode` does this itself (REQ-012 AC12):
 
 1. **Ask.** It asks every member for its copy of the records: term and last position of its log, mark, records epoch, and the same for its replicas of every shard. A member that does not answer within 5 s counts as not up (proposed).
+   - A member whose records belong to a group that never started (step 6) answers with the records it had before. A group that never started therefore never counts as the newest records.
    - Only answers of members that the newest records among the answers list are used. The others were removed, and are told so.
 2. **Judge.** It decides with the rule of DES-007 whether the records, or any shard, could lose a write. If so, and the request has no matching `confirmation`, it refuses with the list (UX-002). Nothing has changed.
    - The `confirmation` is a hash of the records epoch, the nodes to remove, the shards at risk and the other nodes that are down. Any change in these gives another value.
 3. **Promise.** It picks a new records epoch: one above the highest it heard, with its own member number as the second part. Every member that answered syncs a promise for this number in its identity file, and reports its state again as in step 1.
    - A member accepts these messages only from a current member in its own copy (ADR-011). It promises only when it has itself had no lease for 10 s. A member whose group works therefore refuses, and neither a stranger nor a mistaken operator can stop a healthy cluster.
    - A member keeps every promise that is still open, and takes part only in the epoch of its highest one. It refuses to promise a lower number.
-   - If one member does not promise, or any state differs from step 1, the removal stops. The node writes down that it will never use this number, and tells the others. Each drops this one promise and keeps the rest. The operator gets `NotAllAnswered` and tries again.
+   - A member that holds the records of a group that never started drops them when it promises, and goes back to its records before.
+   - If one member does not promise, or any state differs from step 1, the removal stops. The node writes down that it will never use this number, and tells the others. Each drops this one promise and keeps the rest. Only the node whose member number is the second part of the epoch may withdraw it. The operator gets `NotAllAnswered` and tries again.
    - A promise that has not led to working records within 60 s runs out (proposed). The member refuses that epoch from then on, and never takes over its records. A slow request can therefore not start a group later, because step 6 needs every member that promised.
-4. **Continue.** The copy with the most complete log continues as the only voter, by `continueFrom` of DES-007. All members that are up are asked, because learners have copies too. `damaged` and `new` copies are never chosen.
+4. **Continue.** The asking node first checks that every promise is still open. The copy with the most complete log continues as the only voter, by `continueFrom` of DES-007. All members that are up are asked, because learners have copies too. `damaged` and `new` copies are never chosen.
 5. **Write.** Its first command removes the nodes and gives up their copies of the listed shards. It names for each shard the replica to continue from, and contains the audit event.
-6. **Take over.** Every member that promised takes over these records, unless it has promised a higher epoch since. The new group confirms nothing else, and the removal does not report success, before all of them have. Voters are added again after that.
+6. **Take over.** Every member that promised takes over these records, unless it has promised a higher epoch since. A member never takes over records that lack an entry of its own log. The new group confirms nothing else, and the removal does not report success, before all of them have. Voters are added again after that.
 
 **Two requests at the same time** have different epochs. Step 6 decides between them: a member that took over one group can no longer serve the other, and a group that a member refused never starts. The program below checks this, also for requests that saw different members.
 
@@ -246,12 +248,12 @@ When the records group has a majority, removing a node is a normal change, and D
 | Case | Requests, stops, returns | States | Result |
 |---|---|---|---|
 | `two-members` | 3, 4, 4 | 76,612, all | No failure |
-| `three-members` | 3, 4, 2 | 3,800,691, all | No failure |
-| `three-members-two-voters` | 2, 3, 2 | 1,380,624, all | No failure |
-| `four-members-three-voters` | 2, 4, 2 | 11,700,405, all | No failure |
+| `three-members` | 3, 4, 2 | 4,266,078, all | No failure |
+| `three-members-two-voters` | 2, 3, 2 | 1,489,820, all | No failure |
+| `four-members-three-voters` | 2, 3, 2 | 5,814,535, all | No failure |
 
-- Five cases named `broken-...` each leave out one rule of the steps above, and the program finds a failure in every one.
-- The program found three faults in an earlier version of these steps: promises that ran out without being refused, a withdrawn request that erased older promises, and a group that started before its members had joined it.
+- Six cases named `broken-...` each leave out one rule of the steps above, and the program finds a failure in every one.
+- The program found four faults in earlier versions of these steps. One was a group that never started and still counted as the newest records, which review round 2 found and the program then showed. The others were promises that ran out without being refused, a withdrawn request that erased older promises, and a group that started before its members had joined it.
 - **Not covered:** damaged, new and unproven copies, shards, leases, timeouts, lost directories and the confirmation. Answers arrive all at once, a crash falls between two steps, and Raft is only "a majority of voters is up". The simulator of ADR-006 covers these with the real code. The program checks safety, not that a removal finishes, so it does not test two rules that keep removals going: a member of a working group refuses to promise, and only members of the newest records answer.
 - States are told apart by a 64-bit number, so two could be mistaken for one. With 12 million states the chance is about 1 in 270,000.
 
@@ -281,10 +283,10 @@ ADR-019 decides the method. Administration by a cluster admin uses no allowance 
 | Limit | Given | Kept in |
 |---|---|---|
 | Requests per second | For 1 s, counted from the question. The leader divides the limit among the nodes that ask, by what each used in the last second. Shares are whole requests and add up to at most the limit; a node that gets none waits 1 s. A new leader proves that it leads and waits 1 s before it gives any (ADR-019) | Memory of the leader |
-| Requests per day | 1% of the quota, at least one. The command names the day by cluster time, and a day before the recorded one is refused | The records |
+| Requests per day | 1% of the quota, at least one. The command names the day by cluster time. Applying it takes the recorded day when the named one is earlier, and at most the recorded day plus one when it is later. What is handed out on one day never passes the quota | The records |
 | Storage | What the shard asks for, or 1% of the quota up to 64 MiB, whichever is more (proposed). In records or in bytes, as the quota is set (REQ-019 AC2) | The records, then the shard's log |
 
-**Cluster time** is the middle value of the clocks of the day that the voters report with their answers, the leader's included. It names the day of daily quotas and the age of old audit events. One wrong clock therefore changes neither. Lease answers carry it, so every node knows it.
+**Cluster time** is the middle value of the clocks of the day that the voters report with their answers, the leader's included. Only answers younger than 5 s count (proposed). With an even number the lower middle counts. With fewer answers than a majority, cluster time goes on from its last value by the leader's steady clock. It names the day of daily quotas and the age of old audit events. One wrong clock therefore changes neither. Lease answers carry it, so every node knows it.
 
 - **Requests per second:** in any period of T seconds, at most T + 1 seconds' worth of requests pass. An allowance may be used just before the next one.
 - **Storage:** the leader first writes what it gives to the records, then the shard writes `AllowanceGranted`. When the second step is lost, the shard asks again with the same id and gets the same answer.
@@ -294,15 +296,15 @@ ADR-019 decides the method. Administration by a cluster admin uses no allowance 
 
 ### Audit events
 
-**Content of an event:** time, node, identity, client address, operation, target, outcome and count (UX-002). `storage` keeps it as an entry of kind `event` (DES-013). Its order is the time in milliseconds, and its key is the event id.
+**Content of an event:** time, node, identity, client address, operation, target, outcome and count (UX-002). The time is cluster time as the node last learnt it, plus its steady clock since. An event older than the oldest audit range is stored at its lower end. `storage` keeps it as an entry of kind `event` (DES-013). Its order is the time in milliseconds, and its key is the event id.
 
 | Event | Id | Way to the audit shard |
 |---|---|---|
 | A change | Records epoch and position of its command | In the same command as the change. The leader copies it and then drops it from the records |
-| A denial or failed login | Member number, start number, and a counter | Written to `audit/` and synced before the client gets its answer. A background task sends it and then deletes it |
+| A denial or failed login | Member number, start number, a random 64-bit number of the start, and a counter | Written to `audit/` and synced before the client gets its answer. A background task sends it and then deletes it |
 
 - An id never repeats, so an event that is sent twice is stored once.
-- **Combining floods** (REQ-020 AC4): in each minute, the first 100 denials and failed logins become events one by one. Further ones are counted by client address and operation, in at most 100 events, and one more event counts the rest. These become events within 1 s after the minute ends.
+- **Combining floods** (REQ-020 AC4): on each node and in each minute, the first 100 denials, failed logins and refused administration requests become events one by one. Further ones are counted by client address and operation, in at most 100 events, and one more event counts the rest. These become events within 1 s after the minute ends. A node that fails loses the counts of its current minute, as REQ-020 AC8 allows.
 - **Changes** reach the audit shard within 1 s while it is available (REQ-020 AC7). The leader copies them as soon as they are committed.
 - **When `audit/` cannot be written,** the request gets `UNAVAILABLE` instead of its denial. A denial is therefore never answered without its event.
 - **Local file:** up to 256 MiB in files of 16 MiB (proposed), each with the group format of DES-005. Beyond that, the node counts in one event for each operation.
@@ -310,7 +312,7 @@ ADR-019 decides the method. Administration by a cluster admin uses no allowance 
 
 **Audit shards** are ordinary shards of an internal collection that no client can name. Each covers a range of time instead of hashes. When the newest passes the split threshold, `cluster` ends its range at the current time and adds a shard for later events (DES-006). An event that arrives late goes to the shard of its time.
 
-**Removing old events:** once an hour (proposed), the leader of each audit shard adds an entry. It raises the lower end of the range to 90 days before cluster time, or the configured age. Applying it refuses a lower end that moves back, or more than 1 day (proposed) past the previous one. A wrong clock can therefore never remove recent events in one step. A shard whose range ends before that is removed from the records.
+**Removing old events:** once an hour (proposed), the leader of each audit shard adds an entry. It raises the lower end of the range to 90 days before cluster time, or the configured age. The first lower end is the time the cluster was formed. The leader moves it by no more than its steady clock has measured since the last entry, plus 1 hour (proposed). Applying it refuses a lower end that moves back, or more than 1 day (proposed) past the previous one. A wrong clock can therefore never remove recent events in one step. A shard whose range ends before that is removed from the records.
 
 **Reading** asks the leaders of all audit shards that overlap the window. It adds the events that still wait in the records, and merges by time and id. The cursor holds the last time and id.
 
@@ -340,10 +342,10 @@ ADR-019 decides the method. Administration by a cluster admin uses no allowance 
 | Two changes meet | One is applied, the other gets `Conflict` and is repeated | Nothing, or the refusal |
 | Damaged copy on one node | It is filled again from the leader (DES-007) | `UNAVAILABLE` from that node until then |
 | All copies damaged | The cluster stays offline | `UNAVAILABLE` |
-| A clock of the day is wrong | Cluster time and the limits on applying keep the day and the audit range | Nothing |
+| A clock of the day is wrong | Cluster time and the limits on applying keep the day and the audit range. With one voter, or one of two, a wrong clock moves the day by at most one day for each command | Nothing with three or more voters. Otherwise quotas may reset early |
 | Audit shard unavailable | Events wait in the records and in local files | `UNAVAILABLE` for changes after 10,000 events |
 | The node with the forming cluster fails before others join | It has its identity and goes on after its restart. The others keep asking | Not ready: `seeds unreachable` |
-| The asking node fails during a removal | Before step 4 nothing has changed, but the members wait. After it, the new records epoch counts. Repeating the request on any node finishes the rest | `NotAllAnswered`, shown as `UNAVAILABLE`; or success after a repeat |
+| The asking node fails during a removal | Before step 4 nothing has changed, but the members wait. After it, the new records epoch counts once every member has taken it over. Repeating the request on any node finishes the rest, and drops a group that can no longer start | `NotAllAnswered`, shown as `UNAVAILABLE`; or success after a repeat |
 
 Every command can be repeated: versions, ids and names make the second one change nothing.
 
@@ -380,6 +382,7 @@ Every command can be repeated: versions, ids and names make the second one chang
 - (smari) A member that lost its data directory gets its member number back and is filled again, with no operator action (proposed). Or should the operator remove it first?
 - (smari) Confirm the numbers for the records (proposed): a limit of 48 MiB, and texts cut to 256 bytes.
 - (smari) Confirm the times for leases and removals (proposed): a lease of 9 s on the node, and 60 s until a promise runs out.
+- (smari) Confirm the numbers for cluster time and old events (proposed): answers younger than 5 s, and 1 hour more than the steady clock.
 - (smari) Confirm also (proposed): 1 day as the largest step of the audit range, a lease question and a question to seeds each second, 5 s for answers to a removal, and removal of old events each hour.
 - (smari) Confirm the storage allowance of 1% up to 64 MiB, and files of 16 MiB for local audit events (proposed).
 - (smari) Confirm the performance budgets (proposed).

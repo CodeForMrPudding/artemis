@@ -10,7 +10,7 @@ pipeline: PIPE-001
 entry_stage: product
 entry_step:
 stage: pre-development
-handoff:
+handoff: smari
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027, REQ-028]
   decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019, ADR-020]
@@ -382,6 +382,11 @@ Written at pre-development.
 | 1 | pre-development, design | requirement-fit, architecture-standards | D4-A3 to A13: magnitudes in codes; L of a dot product graph; memory for building; measured and unmeasured numbers; budgets; several graphs and ADR-009; criteria for floods, quotas and results; what the checker leaves out; exceptions; module boundaries; manhattan codes | review report, round 1 | advisory | Fixed, not yet reviewed |
 | 1 | pre-development, design | reliability, security | D9-B5 to B14: lease margin; order of forming; member numbers; limits of the checker; failing audit file; voters of the records group; building memory; zero vectors; checks of index files; ties | review report, round 1 | advisory | Fixed, not yet reviewed |
 | — | pre-development, design | — | While fixing D9-B3, the checker found a schedule in which a promise ran out. The check had been made too early, when the request went on, not when its members joined | DES-009 | — | Checker corrected |
+| 2 | pre-development, design | all | DES-004 and DES-009 round-1 fixes verified by two fresh reviewers: resolved, or partly where the findings below continue | review.md step 4 | — | Recorded |
+| 2 | pre-development, design | reliability | D9-2-B1: a removal whose group never started counts as the newest records. A repeated request then calls itself safe and loses a change of the old group | REQ-012 AC9, AC10, AC14 | blocking | Fixed, not yet reviewed: such a member answers with its records before. The checker could not reach the schedule, because it treated such a group as working; corrected, it finds the fault and passes the fix |
+| 2 | pre-development, design | reliability | D9-2-B2: the day of daily quotas could jump far ahead and block every quota for years; cluster time had no rule for few answers | REQ-019 AC1, AC3 | blocking | Fixed, not yet reviewed: one day at most per command, answers younger than 5 s, lower middle |
+| 2 | pre-development, design | requirement-fit, architecture-standards | D4-2-A1 to A4: floods per node with refused administration requests; checked exceptions in DES-004; manhattan graphs after a merge; links to designs not yet written | review report, round 2 | advisory | Fixed, except A4: DES-002, DES-003, DES-006, DES-008 and DES-010 do not exist yet, so the links follow when they are written |
+| 2 | pre-development, design | reliability, security | D9-2-B3 to B12: start numbers without a majority; times of events; first lower end; quota cap and ADR-019; lost counts; who withdraws; ties without end; magnitudes that overflow; levels of links; age of clock answers | review report, round 2 | advisory | Fixed, not yet reviewed |
 
 ## Approvals
 
@@ -391,7 +396,14 @@ Written at pre-development.
 
 ## Hand-off
 
-Nothing is open. History, newest first:
+**2026-12-17, to smari, after round 2 of DES-004 and DES-009.** Two blocking findings, D9-2-B1 and D9-2-B2, so the two-round limit applies. Both are fixed on branch `cr-002-artemis-v1-design-pre-development`, with the advisories, and no reviewer has seen these fixes. The requirement-fit and architecture-standards reviewer passed round 2.
+
+Asked of smari:
+
+1. **Review.** The reviewers of the next designs check these fixes too (recommended), or a separate review first?
+2. **Next designs.** DES-007 depends on DES-010 (messages between nodes) and DES-008 (cluster), which also settle the open points of DES-009. Write DES-010 and DES-008 next (recommended), or another order?
+
+History, newest first:
 
 **2026-12-17, to smari, after round 2 of DES-005 and DES-013.** Four blocking findings, S2-A1 and S2-B1 to B3, so the two-round limit applies. All are fixed on branch `cr-002-artemis-v1-design-pre-development`, with the advisories, and no reviewer has seen these fixes. Two of them are about flush and split after a crash. A new program, `tools/storage-model/storage_model.py`, now tries every order of those steps and found no failure in the corrected design.
 

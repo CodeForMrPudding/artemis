@@ -6,9 +6,9 @@ status: draft
 owner: smari
 created: 2026-12-17
 links:
-  requirements: [REQ-004, REQ-005, REQ-006, REQ-009, REQ-011, REQ-012, REQ-013, REQ-015, REQ-021]
+  requirements: [REQ-004, REQ-005, REQ-006, REQ-008, REQ-009, REQ-011, REQ-012, REQ-013, REQ-015, REQ-021]
   decisions: [ADR-009, ADR-011, ADR-014, ADR-017]
-  designs: [ARCH-001, DES-005, DES-013]
+  designs: [ARCH-001, DES-005, DES-007, DES-013]
   standards: [STD-003]
   plans: []
   test_specs: []
@@ -74,6 +74,8 @@ flowchart LR
 | `IndexBuilder.mayCompact` | Shard, segments of the job | Yes or no | — |
 | `IndexBuilder.waiting` | Shard | Number of visible rows without a graph, and jobs in the queue | — |
 
+The errors are expected outcomes, so they are checked exceptions, as in DES-007.
+
 `query` has checked the request before: dimension, finite components, k, and a query that is not all zeros under cosine (DES-002).
 
 ### Index files
@@ -91,6 +93,7 @@ flowchart LR
 - For cosine, dot and l2, the scale is the largest absolute component of that vector, divided by 127. The dot product of two codes, times both scales, is close to the dot product of the vectors. The distances follow from it and from the two magnitudes, which `codes` holds as float32.
 - Manhattan needs the same scale for all rows of a file. It is the value that 99.9% of the absolute components stay below (proposed), and larger ones are cut off. A merge therefore makes the codes again from the full vectors, and builds the graph from nothing.
 - A vector of zeros has scale 0 and codes of 0.
+- A magnitude is computed in float64. One that is too large for float32 is stored as the largest float32; the final scores use the exact one (DES-013).
 
 A code only finds candidates. **Every score that leaves this module comes from the full vectors,** so scores and their order are exact for the records that were found (REQ-005 AC5).
 
@@ -106,7 +109,7 @@ A segment normally has one graph. When the memory for building is too small for 
 2. With a filter, it finds the matching rows of each segment first (see Filters).
 3. It makes tasks that each compare at most about 10,000 vectors (proposed), and runs them on the search threads.
 4. Each task keeps its best candidates by their distances from the full vectors. It also keeps every record whose score equals that of its last one, so no tie is cut off.
-5. The searcher merges all candidates and returns the best k. Equal scores are ordered by key (REQ-004 AC6). Keys are read only for records whose score equals another one's, also at the k-th place.
+5. The searcher merges all candidates and returns the best k. Equal scores are ordered by key (REQ-004 AC6). Keys are read only for records that tie at the k-th place. These reads also check the deadline, and a tie of more than 10,000 records (proposed) is cut by row number first, before keys are read.
 
 | Part of the shard | Approximate search | Exact search |
 |---|---|---|
@@ -166,7 +169,7 @@ Rows that are not visible count as not matching. The same rule therefore covers 
 1. It takes out the rows that are gone. A row that lost a link chooses again among the links of the lost neighbour.
 2. It gives the other rows their new numbers, and inserts the rows of the other segments.
 
-Otherwise it builds the graph from nothing. A dot product graph is also built from nothing when any row to be inserted has a larger magnitude than its L.
+Otherwise it builds the graph from nothing. It always does so for manhattan, whose codes change with every merge. A dot product graph is also built from nothing when any row to be inserted has a larger magnitude than its L.
 
 **Inserting a row** follows the published HNSW method. The row gets a random top level, and walks to its place with `ef_construction` candidates on each level. It links to those candidates that are not closer to a neighbour it already chose. All distances come from codes. Rows are inserted by several threads, and a short lock on each row protects its links.
 
@@ -218,7 +221,7 @@ With the last setting:
 - **Files from other nodes:** `check` verifies a file before it is used:
   - `codes`: size is rows × (8 + dimension), every scale and magnitude is finite and not negative;
   - `filters`: pairs sorted and unique, each list ascending and inside the file, every row below the number of rows;
-  - `graph`: range of rows, entry row and levels in bounds, each count at most its slots, each link below the number of rows.
+  - `graph`: range of rows, entry row and levels in bounds, each count at most its slots. Each link points to a row inside the graph's range that is present on that level.
 
   `check` does not compare filter lists with the metadata. A leader sends only files that it searches with itself (ADR-011).
 - **Limits:** a walk has a limit on comparisons, and `ef` is at most 3,000, which the largest k at the highest effort needs. Memory for a search follows from `ef` and the number of rows, never from the request alone.
@@ -271,7 +274,8 @@ The trial reached 1,945 rows per second on each thread, or about 15,600 on 8 thr
 | Vectors of zeros | REQ-005 AC4 | Cosine never returns them; the other metrics do |
 | Graph after merges | REQ-021 AC1 | Ten merges in a row with up to 30% of the rows gone; recall stays within 0.01 of a graph built from nothing |
 | Dot product and manhattan | REQ-004 AC8 | Recall with vectors whose magnitudes differ by a factor of 100, and with single very large components |
-| Damaged or wrong files | REQ-009 AC3; ARCH-001 Security | Flip bytes; one refused file for each check |
+| Damaged or wrong files | REQ-009 AC3; ARCH-001 Security | Flip bytes; one refused file for each check, also a link to a row that is not on its level |
+| Many equal vectors | REQ-004 AC6; REQ-008 AC5 | A million identical vectors and a query equal to them: the deadline holds |
 | Steady load | REQ-021 AC3; ADR-017 | 5,000 puts per second for 30 minutes: rows without a graph stay below 200,000 |
 | Budgets | REQ-021 AC2 | 100 searches per second on the reference cluster, on the virtual machine and in a native image |
 
@@ -282,4 +286,4 @@ The trial reached 1,945 rows per second on each thread, or about 15,600 on 8 thr
 - (smari) Confirm the numbers for filters (proposed): the estimate of 11 × `ef` ÷ share, and the limit of 4 times that.
 - (smari) Confirm the numbers for building (proposed): 60 s wait after a flush, 30% of rows gone, and 10 minutes until a job goes first.
 - (smari) Confirm the limits (proposed): 10,000 comparisons in a task, 10,000 waiting tasks, a check of the time each 1,000 comparisons, and 100 ms to stop a build.
-- (smari) Confirm 99.9% for the scale under manhattan, and the performance budgets (proposed).
+- (smari) Confirm 99.9% for the scale under manhattan, 10,000 records of one tie, and the performance budgets (proposed).

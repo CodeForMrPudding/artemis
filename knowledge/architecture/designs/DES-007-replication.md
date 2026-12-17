@@ -9,7 +9,7 @@ links:
   ux: [UX-001]
   requirements: [REQ-002, REQ-004, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-018, REQ-019, REQ-021, REQ-028]
   decisions: [ADR-003, ADR-005, ADR-006, ADR-007, ADR-011, ADR-016, ADR-017, ADR-018, ADR-019]
-  designs: [ARCH-001, DES-005, DES-009, DES-013]
+  designs: [ARCH-001, DES-004, DES-005, DES-009, DES-013]
   standards: [STD-003]
   plans: []
   test_specs: []
