@@ -92,8 +92,8 @@ Unit cases run against the model `Disk` of the crash simulator unless they say o
 | U-24 | Views | One thread applies; others compare each view with the map at its position, during flush, compaction and split | Each view equals the map at its position, also for deleted and replaced records |
 | U-25 | Lifetimes | A view open during a flush and a compaction; then closed; a snapshot reader open; a view open for 61 s | Memory and files stay while a view or reader holds them, and go after; one warning for the old view |
 | U-26 | Readers without locks | 16 reader threads and one applying thread for 10 million entries, on x86 and on ARM | No reader ever sees a record in part, or a position before its links |
-| U-27a | Cache of log entries | Followers nearly up to date read from memory; others from files | Hits and misses of the log-entry cache counted |
 | U-27 | Block cache | Many readers and few blocks; many readers of one missing block; 8 held blocks and a 9th; all held at the deadline; both halves after a split | One read for the waiters; the 9th waits for one to be released; `Overloaded` at the deadline; one copy of a shared block; hits and misses counted by type of file |
+| U-27a | Cache of log entries | Followers nearly up to date read from memory; others from files | Hits and misses of the log-entry cache counted |
 | U-28 | Memory | Memtables that fill the supply; the log entries kept in memory, 8 MiB for each shard | `apply` waits for a flush instead of passing the supply; the shares follow DES-005 |
 | U-29 | Open files | 4,001 files in use | The least recently used is closed and opened again when needed |
 | U-30 | Check in the background | Damage in a block that no request reads | Found within one pass, read past the cache, at no more than 20 MiB per second |

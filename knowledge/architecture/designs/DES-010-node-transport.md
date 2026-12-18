@@ -257,5 +257,5 @@ All budgets are proposed, on the reference cluster of REQ-021.
 - (smari) Confirm also (proposed): bulk streams closed after 30 s, 10 s before the delay starts again, and a log line at most once a minute.
 - (smari) Confirm the sizes (proposed): the largest size of each message, 4 MiB of window for bulk streams, and a nesting of 100.
 - (smari) Confirm the limits on calls and queues (proposed): 1 call and 4 connections for strangers, with 10 s for their calls; 16 and 4 calls for members, 256 and 1 GiB for the node; and the queue sizes.
-- (smari) Confirm the limits before `Hello` (proposed): 4 KiB within 5 s, 16 connections and 2 for each address, 32 handshakes at once, and fetches of records once a minute.
+- (smari) Confirm the limits before `Hello` (proposed): 4 KiB within 5 s, 16 connections and 2 for each address, 16 handshakes at once, and fetches of records once a minute.
 - (smari) Confirm the deadlines and retries (proposed): 5 ms for the way back, 10 ms as the least, two repeats after 10 ms and 100 ms, and the performance budgets.

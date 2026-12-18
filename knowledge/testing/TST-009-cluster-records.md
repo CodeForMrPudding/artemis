@@ -8,7 +8,7 @@ created: 2026-12-18
 links:
   requirements: [REQ-001, REQ-009, REQ-012, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020]
   designs: [DES-009]
-  ux: [UX-002]
+  ux: [UX-001, UX-002]
   changes: [CR-002]
   tests: []
 ---
@@ -18,6 +18,8 @@ links:
 The `metadata` module of DES-009: the records group and every node's copy, commands and their rules, changes that every node must know, the serving lease, voters, forming and joining, removing nodes without a majority, credential records, allowances and audit events. The records, the shard map and the removal protocol are protected areas (AGENTS.md).
 
 `tools/records-model/records_model.py` checks the removal protocol as a model; the simulator of ADR-006 runs the real code. How `security` compares secrets is in TST-012; which node to remove is in TST-008.
+
+Values that the design marks (proposed) stay proposed here, and change with it.
 
 ## Coverage
 
@@ -32,14 +34,14 @@ The `metadata` module of DES-009: the records group and every node's copy, comma
 | REQ-001 AC7 | U-1 |
 | REQ-001 AC8 | U-4 |
 | REQ-001 AC9 | U-9 |
-| REQ-001 AC10 | U-1 |
+| REQ-001 AC10 | U-2 |
 | REQ-009 AC4 | U-8 |
 | REQ-012 AC2 | U-8 |
-| REQ-012 AC9 | U-7, I-1 |
+| REQ-012 AC9 | U-7, U-16, I-1 |
 | REQ-012 AC10 | U-7, I-1 |
 | REQ-012 AC11 | U-7, I-1 |
 | REQ-012 AC12 | U-5, F-3 |
-| REQ-012 AC14 | U-7, I-1 |
+| REQ-012 AC14 | U-7, U-16, I-1 |
 | REQ-012 AC15 | U-7 |
 | REQ-014 AC1 | U-6 |
 | REQ-014 AC2 | U-6 |
@@ -48,18 +50,18 @@ The `metadata` module of DES-009: the records group and every node's copy, comma
 | REQ-014 AC8 | U-2 |
 | REQ-014 AC9 | U-2 |
 | REQ-015 AC4 | U-5 |
-| REQ-015 AC6 | U-5 |
+| REQ-015 AC6 | U-5, U-18 |
 | REQ-016 AC1 | U-9 |
-| REQ-016 AC2 | U-5, U-9 |
+| REQ-016 AC2 | U-5, U-9, F-2 |
 | REQ-016 AC3 | S-1 |
 | REQ-016 AC4 | U-9 |
 | REQ-016 AC5 | U-1, U-9 |
 | REQ-016 AC6 | U-9 |
 | REQ-016 AC7 | U-1, U-9 |
-| REQ-016 AC8 | U-5 |
+| REQ-016 AC8 | U-5, U-18 |
 | REQ-016 AC9 | U-9, F-3 |
 | REQ-017 AC1 | U-9 |
-| REQ-017 AC2 | U-5 |
+| REQ-017 AC2 | U-5, F-2 |
 | REQ-017 AC3 | U-9 |
 | REQ-017 AC4 | U-11 |
 | REQ-017 AC5 | U-9, U-11 |
@@ -70,7 +72,7 @@ The `metadata` module of DES-009: the records group and every node's copy, comma
 | REQ-017 AC10 | U-9 |
 | REQ-017 AC11 | U-9 |
 | REQ-017 AC12 | U-9 |
-| REQ-018 AC5 | U-6 |
+| REQ-018 AC5 | Not tested here: TST-001 U-16 and TST-012 U-11 |
 | REQ-018 AC7 | U-6, S-2 |
 | REQ-019 AC1 | U-10 |
 | REQ-019 AC2 | U-10 |
@@ -82,7 +84,7 @@ The `metadata` module of DES-009: the records group and every node's copy, comma
 | REQ-020 AC4 | U-11 |
 | REQ-020 AC5 | U-11, I-2 |
 | REQ-020 AC6 | U-12 |
-| REQ-020 AC7 | U-12, P-4 |
+| REQ-020 AC7 | P-5 |
 | REQ-020 AC8 | I-2 |
 | REQ-020 AC9 | U-12 |
 | REQ-020 AC10 | U-11 |
@@ -92,7 +94,7 @@ The `metadata` module of DES-009: the records group and every node's copy, comma
 | Case | Component | Checks | Expected |
 |---|---|---|---|
 | U-1 | Rules of each command | Each command against copies in memory, and pairs of commands in both orders: create a collection twice, with another dimension, with bad names and dimensions; drop and drop again; the first and the recovery credential; revoking the last cluster admin, also twice at once | One applied and the other refused, with the codes of UX-001 and UX-002; the last cluster admin is never revoked |
-| U-2 | What the records hold | Members, collections, shards and their state after changes; status with more than 1,000 shards counted | Each record as DES-009 lists; status names up to 1,000 shards and says when there are more |
+| U-2 | What the records hold | Members, collections, shards and their state after changes; describing a collection; status with more than 1,000 shards counted | Each record as DES-009 lists; a description with name, dimension, metric, index settings, the caller's permissions and record count; status names up to 1,000 shards and says when there are more |
 | U-3 | Same result everywhere | Random commands from a seed on three copies, one of them started again from a manifest | The copies are equal at each version |
 | U-4 | Changes every node must know | Create, drop and create again, with one node cut off at each moment | No node serves the old state after success; old permissions never apply to the new collection |
 | U-5 | Serving lease | Simulated clocks that stand still, jump and drift; a leader change at each step | A node without a lease serves nothing but status and removal; revocations and permission changes hold within 10 s; readiness reports `not serving` |
@@ -106,6 +108,11 @@ The `metadata` module of DES-009: the records group and every node's copy, comma
 | U-13 | Failures of the records group | The leader fails during lookups and during a change; two changes based on the same version; a damaged copy on one node; every copy damaged | Lookups go on and a new leader within 5 s; the change waits or ends `OutcomeUnknown`; one applied and the other gets `Conflict`; the copy filled again from the leader; the cluster stays offline with `UNAVAILABLE` |
 | U-14 | Wrong clocks of the day | One voter, one of two, and one of three with a clock a day off | With three or more voters nothing changes; otherwise the day moves by at most one day for each command |
 | U-15 | Interrupted removal | The asking node fails before and after step 4 of a removal; the request repeated on another node | Before: nothing changed. After: the new records epoch counts once every member took it; the repeat finishes, and drops a group that can no longer start |
+| U-16 | Removal: rules of the real code | The simulator of ADR-006, one check for each: (a) a member whose group works, with a lease within 10 s, is asked to promise; (b) a promise 60 s old; (c) a withdrawal by a member that is not the second part of the epoch, and by the one that is; (d) a lower promise after a higher one; (e) the chosen member of a group that never started is asked, also after a restart; (f) a member asked to take over records that lack an entry of its own log, or after a higher promise; (g) a node not asked meets the new epoch, listed and not listed; (h) no copy `whole` or `unproven`; (i) answers from a member the newest records do not list; (j) a member silent for 5 s | (a) refuses; (b) runs out and is refused for good; (c) refused, then only that promise dropped; (d) refused; (e) answers with its records before, and the fact survives the restart; (f) refuses; (g) takes over, or writes `removed`, syncs it and refuses to start; (h) the removal refused; (i) ignored and told it was removed; (j) counted as not up. Cases (b), (c), (d), (e) and (i) match the broken cases `promise-runs-out`, `all-promises-forgotten`, `lower-promise-accepted`, `unstarted-group-counts` and `old-answers-used`; step 6 matches `group-starts-at-once` |
+| U-17 | `RightToServe.check` | One row for each row of the table of DES-009: no lease; an unknown shard; a higher epoch; the same epoch, listed and not; a lower epoch with the same and with fewer forced removals | Refused, refused, refused, allowed and refused, allowed, refused; the two parts of the epoch compared in order |
+| U-18 | Serving lease, exact times | Lease 9 s from the question; the steady clock stands still at 8.9 s and at 9.1 s of the day clock; a day clock set forward; a request that begins before and ends after the end; a new leader's first answer; `changeEverywhere` with a member silent for 10 s; a new leader counting from its election | Ends at 9 s by either clock; ends early when set forward; the second check refuses the answer; no answer before the first entry commits; stops waiting after 10 s and that member serves nobody; 10 s from the election |
+| U-19 | Audit range and cluster time | The leader's day clock jumps forward by years, and back; a lower end moved by exactly 1 day and by 1 day and 1 ms; the first lower end; answers older than 5 s; an even number of answers | No event younger than the retention is removed; 1 day accepted and more refused; the first lower end is the formation time; cluster time never goes back and takes the lower middle of answers under 5 s |
+| U-20 | More rules of the records | 48 MiB of records; a voter marked down; an 11th operator secret; a new storage quota on a collection with data; a node that lost its directory while its id still answers; a removed id that joins; a node without seeds called by a member of another cluster; damage reports; errors of `AuditLog.read` and `Allowances.take` | New collections and credentials refused as `UNAVAILABLE` and logged; the voter replaced from the domain with fewest voters; "Recovery refused"; each shard first gets what it uses; `node id in use`; a new member number; the node stops with the message of UX-002; reports kept in `node/reports`; `NoMajority` and `DeadlinePassed` |
 
 ## Functional
 
@@ -119,9 +126,10 @@ The `metadata` module of DES-009: the records group and every node's copy, comma
 
 | Case | Components or systems | Checks | Expected |
 |---|---|---|---|
-| I-1 | The records checker | `tools/records-model/records_model.py` with its cases `two-members`, `three-members`, `three-members-two-voters` and `four-members-three-voters`, and its six broken cases | No failure in the cases; a failure in every broken case. It runs after every change to the removal steps |
+| I-1 | The records checker | `python tools/records-model/records_model.py <case>`, one case at a time within 3 GB, with its cases `two-members`, `three-members`, `three-members-two-voters` and `four-members-three-voters`, and its six broken cases | No failure in the cases; a failure in every broken case. It runs after every change to the removal steps |
 | I-2 | Crash simulator of TST-005, `metadata` and the audit shard | Crashes between copying events to the audit shard and dropping them; between a change and its event | No event of a change is lost; a node that never returns loses at most what REQ-020 AC8 allows |
 | I-3 | `metadata` and `replication` | The records group as shard 0, with leader changes and snapshots | The same rules as TST-007 hold |
+| I-4 | Crash points | The crash simulator of TST-005 stops before and after each write of DES-009: (a) the identity at forming; (b) a promise before the answer; (c) "group not started" before the answer, and the last step: committed seen, identity synced without the records, old records deleted; (d) a raised start number before the member record; (e) `removed` before stopping; (f) `node/reports` before the answer | (a) a node that can start: without identity it forms or asks again, with identity it has its group; (b) a promise given is never forgotten; (c) the fact survives until the first entry is committed, and the records are never lost in between; (d) start numbers never repeat; (e) the node refuses to start; (f) the report survives |
 
 ## Security
 
@@ -142,6 +150,7 @@ Budgets of DES-009 (proposed), with 100,000 shards and 10,000 credentials.
 | P-2 | A change committed and applied in 20 ms at p95; creating a collection in 200 ms at p95, 10 s just after a node failed | Changes on a three-node cluster | Within the budgets |
 | P-3 | 100 questions per second on the leader for 100 nodes | Simulated nodes | Within the budget, with one proof for those that arrive together |
 | P-4 | A denial in the local file in 5 ms at p95 | A flood of denials | Within the budget; events that arrive together share one sync |
+| P-5 | Audit events stored within 1 s; a combined event within 1 s after its minute ends | Changes and floods with the audit shard available | Within the budgets (REQ-020 AC7) |
 
 ## Use cases
 

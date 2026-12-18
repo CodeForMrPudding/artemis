@@ -19,6 +19,8 @@ The membership and placement part of the `cluster` module of DES-008: states of 
 
 Splits are in TST-006. Whether a removal can lose a write is decided in `replication` (TST-007) and recorded in `metadata` (TST-009); this specification tests how `cluster` uses those answers.
 
+Values that the design marks (proposed) stay proposed here, and change with it.
+
 ## Coverage
 
 | Acceptance criterion | Cases |
@@ -27,11 +29,11 @@ Splits are in TST-006. Whether a removal can lose a write is decided in `replica
 | REQ-011 AC8 | U-2 |
 | REQ-011 AC9 | U-2 |
 | REQ-011 AC10 | U-3, F-2 |
-| REQ-012 AC1 | F-2 |
+| REQ-012 AC1 | U-5a, F-2 |
 | REQ-012 AC2 | U-4, F-1, U-12 |
 | REQ-012 AC3 | U-6, F-3 |
-| REQ-012 AC4 | F-2 |
-| REQ-012 AC5 | F-2, P-3 |
+| REQ-012 AC4 | F-2, P-3 |
+| REQ-012 AC5 | F-2 |
 | REQ-012 AC6 | U-5 |
 | REQ-012 AC7 | F-2, F-3 |
 | REQ-012 AC8 | U-6 |
@@ -39,9 +41,9 @@ Splits are in TST-006. Whether a removal can lose a write is decided in `replica
 | REQ-012 AC10 | U-7, I-1 |
 | REQ-012 AC12 | U-9, I-1 |
 | REQ-012 AC13 | U-6 |
-| REQ-012 AC14 | U-7, I-1 |
-| REQ-012 AC15 | U-7, I-1 |
-| REQ-014 AC3 | U-1 |
+| REQ-012 AC14 | U-7, U-7a, U-7d, I-1 |
+| REQ-012 AC15 | U-7, U-7a, U-7c, I-1 |
+| REQ-014 AC3 | UC-4; joining itself is in TST-009 U-6 and TST-010 F-2 |
 | REQ-014 AC4 | U-1, U-8 |
 | REQ-014 AC5 | U-6 |
 | REQ-014 AC8 | U-8 |
@@ -57,14 +59,19 @@ Splits are in TST-006. Whether a removal can lose a write is decided in `replica
 | U-1 | States of a member | Every transition of the state diagram of DES-008: joining, up, down, leaving; a node marked down that still serves; a node that returns during a plan | Each state as UX-002 shows it; `joining` becomes `up` once every replica is ready or reported offline |
 | U-2 | Number of replicas | Clusters of 1 to 5 nodes with 3 configured, nodes joining and failing | The smaller of configured and members, counting down members; replicas added as nodes join, with no request waiting for a copy |
 | U-3 | Placement in domains | Domains with equal and unequal numbers of nodes; fewer domains than replicas | Spread as evenly as possible over domains; `shards_sharing_domain` reports the shards that share one |
-| U-4 | Nodes that fail | Stop a node; with and without a free node | Marked down after 30 s; plans written within 10 s of that; under-replicated and "No re-replication target" logged every 10 minutes when no node is free |
+| U-4 | Nodes that fail | Stop a node; with and without a free node; with fewer than a majority of voters hearing nothing | Marked down after 30 s only when a majority of voters heard nothing; plans written within 10 s of that; under-replicated and "No re-replication target" logged every 10 minutes when no node is free |
 | U-5 | Settling | Imbalances that last 4 and 6 minutes with `settle-minutes` 5 | The first moves nothing; the second starts moves |
-| U-6 | Decommissioning | Too few other nodes up; progress; cancel at each step; the node goes down while leaving | `DECOMMISSION_WOULD_UNDER_REPLICATE` with both numbers; `replicas_remaining` falls; cancel makes it `up` again; no shard ever has fewer replicas than before |
-| U-7 | Removing a dead node | The simulator of ADR-006 with every rule of DES-007: clusters of 2 and 3, replicas behind, interval sync, several dead nodes, removals one after another | Safe removals go ahead; others are refused with the shards at risk; a forced removal settles every listed shard, which accepts writes again |
+| U-5a | Rebalancing rules | Nodes with 9 and 10 replicas; data 10% and 11% above the mean; failure domains with equal and unequal numbers of nodes; a node at 6% and at 5% of the mean; many plans at once; leaders spread unevenly | No moves under 10 replicas; a move only above 10%, until within 5%; groups by domain only when domains differ in size; at most 2 moves and 4 snapshots for each node; the replica whose size brings both closest to the mean; at most one handover per second |
+| U-6 | Decommissioning | Too few other nodes up; progress; cancel at each step; the node goes down while leaving; an unknown node; a node that is not `up` | `DECOMMISSION_WOULD_UNDER_REPLICATE` with both numbers; `replicas_remaining` falls; cancel makes it `up` again; no shard ever has fewer replicas than before; `NODE_NOT_FOUND`; `NODE_NOT_UP` |
+| U-7 | Removing a dead node | The simulator of ADR-006 with every rule of DES-007: clusters of 2 and 3, replicas behind, interval sync, several dead nodes, removals one after another; a node that is not `down`; an unknown node; a repeat after success | Safe removals go ahead; others are refused with `REMOVAL_WOULD_LOSE_DATA` and the shards at risk; a forced removal settles every listed shard, which accepts writes again; `NODE_NOT_DOWN`; `NODE_NOT_FOUND`; `NODE_NOT_FOUND` |
+| U-7a | Removal step 4, the wait | `continueFrom` called before 10 s on the steady clock since the command was seen committed, or since the coordinator's election; a coordinator elected at each point; a new coordinator after a crash | A call at 9.9 s fails the test; the coordinator waits both 10 s; a new coordinator waits again |
+| U-7b | Removal step 2, versions | The versions named in the command move; plans of shards that kept a majority change | The call starts again from step 1 in the first case only |
+| U-7c | A shard that starts empty | No healthy replica is left | It starts empty and gets a new replica at once |
+| U-7d | The chosen replica | Replicas `whole`, `unproven`, `damaged` and `new` with logs of different length | The most complete among `whole` and `unproven`; never `damaged` or `new` |
 | U-8 | Status | Each count against a known cluster; more than 1,000 problem shards | Every member with state, replica count and data size; the counts of under-replicated, unavailable and damaged shards; up to 1,000 named and a note when there are more |
 | U-9 | Status without a majority | On a voter and on another node | `no_majority` and the last known numbers |
 | U-10 | Audit | Decommission, cancel, removal and forced removal | Each writes its event in the same command, with the confirmation and without the list of shards |
-| U-11 | Confirmation | The list changes between two removal calls | `WouldLoseData` with the new list; the old confirmation does not work |
+| U-11 | Confirmation | The list changes between two removal calls | `REMOVAL_WOULD_LOSE_DATA` with the new list; the old confirmation does not work |
 | U-12 | Failures that last | More than half the nodes fail in one fault and stay down | No one is marked down during the first 30 s of a new coordinator, nor for 5 minutes during the hold; after that they are marked down and can be removed |
 | U-13 | Plans | A target fails; a source fails before the joint change; a target's disk becomes `LOW` | The plan picks another target, becomes a replacement, or stops new moves to that node |
 | U-14 | Plans that cannot go on | A shard without a majority with a plan; a replica that does not answer during removal; the node of a chosen replica fails after the removal command | The plan waits and status shows the shard unavailable; the replica counts as down, which may give `WouldLoseData`; the shard waits, and removing that node too chooses again |
@@ -74,7 +81,7 @@ Splits are in TST-006. Whether a removal can lose a write is decided in `replica
 | Case | Acceptance criterion | Steps | Expected |
 |---|---|---|---|
 | F-1 | REQ-012 AC2 | Stop one node of five under load | Marked down after 30 s; each of its shards starts getting a new replica within 1 minute |
-| F-2 | REQ-012 AC1, AC4, AC5, AC7; REQ-011 AC10 | Add a node under load, with failure domains | Data within 10% of the mean in the time of REQ-012 AC1; the rate held; p99 within twice its steady value; no failed request; never two replicas of a shard in one domain |
+| F-2 | REQ-012 AC1, AC4, AC5, AC7; REQ-011 AC10 | Add a node under load, with failure domains, where every node starts with at least 10 replicas | Data within 10% of the mean in the time of REQ-012 AC1; the rate held; p99 within twice its steady value; no failed request; never two replicas of a shard in one domain |
 | F-3 | REQ-012 AC3, AC7 | Decommission a node under load until it is safe to remove | No request fails; no shard has fewer replicas during the move |
 
 ## Integration
@@ -111,6 +118,8 @@ Budgets of DES-008 (proposed).
 | UC-1 | UX-002 O4 Check cluster health | Status with nodes down, shards under-replicated and damaged | The numbers and names that UX-002 shows |
 | UC-2 | UX-002 O6 A node goes down | Stop a node and wait | Its replicas are rebuilt; `under_replicated_shards` falls to 0 |
 | UC-3 | UX-002 O14 Remove a dead node | Remove a dead node that can lose nothing; then one that can, without and with confirmation | The first goes; the second is refused with the shards at risk, then goes with confirmation and is audited |
+| UC-4 | UX-002 O3 Add a node | Start a node with the address of one member under load | It joins without other nodes restarting; data moves to it |
+| UC-5 | UX-002 O5 Decommission a node | Decommission, follow `replicas_remaining`, cancel, decommission again until safe to remove | The states and codes of O5 |
 
 ## Test data and environments
 

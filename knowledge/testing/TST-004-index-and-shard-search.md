@@ -64,8 +64,8 @@ Merging results of several shards is in TST-002; distances themselves are in TST
 | U-8 | Records that change | Search while records are written, flushed, compacted and split | Each visible record is found by an exact search, and no other |
 | U-9 | Effort | Each effort from 1 to 10; large k | `ef` as the table of DES-004, and at least `k × (1 + effort ÷ 5)` |
 | U-10 | Walk or scan | Filtered searches around the estimate of `11 × ef ÷ share`, and walks that reach the limit | The choice and the limit of DES-004; when a walk stops, the scan answers |
-| U-11a | Large magnitudes | A stored vector whose magnitude is too large for float32 | `codes` holds the largest float32; the score uses the exact magnitude |
 | U-11 | Building | Codes and filter lists at once; a graph after a flush that waits for a merge, and after 60 s alone; after a compaction with 0%, 30% and 31% of rows gone; manhattan; dot with a larger magnitude | Published in the order of DES-004; built from an old graph or from nothing as it says |
+| U-11a | Large magnitudes | A stored vector whose magnitude is too large for float32 | `codes` holds the largest float32; the score uses the exact magnitude |
 | U-12 | Graphs after merges | Ten merges in a row with up to 30% of the rows gone | Recall stays within 0.01 of a graph built from nothing |
 | U-13 | `IndexBuilder.check` | One file refused for each check of DES-004, also a link to a row that is not on its level; a valid file at its largest sizes | `CorruptRecordException` for each broken one; the valid one is accepted |
 | U-14 | Memory and limits | A segment larger than the memory for building; `ef` at 3,000; 10,000 waiting tasks | Several graphs, each walked with the full `ef`; no more memory than DES-004 allows; the next search gets `Overloaded` |
