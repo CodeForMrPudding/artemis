@@ -13,7 +13,7 @@ stage: intake
 handoff:
 links:
   requirements: []
-  decisions: [ADR-004, ADR-010, ADR-014, ADR-015]
+  decisions: [ADR-001, ADR-004, ADR-010, ADR-014, ADR-015, ADR-020]
   designs: [DES-005, DES-010]
   ux: []
   test_specs: []
@@ -38,7 +38,7 @@ smari, 2026-12-18, after merging CR-002: "Merged continue". The next step of the
 | ADR-014 | Proved or reopened: the Vector API in a native image, and its speed against the Java virtual machine |
 | ADR-015 | Proved or reopened: Micrometer with the Prometheus registry, OpenTelemetry with OTLP over HTTP, and Logback with a JSON encoder, in a native image |
 | ADR-010, DES-010 | Proved or reopened: micronaut-grpc in a native image, and whether the server refuses an oversized message from its length before reading the rest |
-| DES-005, ADR-004 | Measured: CRC32C speed for a block of 64 KiB in a native image, against the 21 GB/s of the virtual machine |
+| DES-005, ADR-020, ADR-004 | Measured: CRC32C speed for a block of 64 KiB, and the cost of finding and holding a block in a cache of the DES-005 form, in a native image against the virtual machine |
 | `node/build.gradle.kts` | The native image drops `-H:+SharedArenaSupport` and turns on the Vector API, as ADR-004 and ADR-014 decide. No code uses shared arenas today |
 | `settings.gradle.kts`, `tools/native-trial/` | A trial program, which traces to this CR (AGENTS.md) |
 
@@ -54,29 +54,39 @@ None. CR-002 merged into `master` on 2026-12-18, and this branch starts from it.
 
 ## Implementation plan
 
-1. **Build options of `node`.** Remove `-H:+SharedArenaSupport`; add `-H:+VectorAPISupport` and `--add-modules=jdk.incubator.vector` (ADR-004, ADR-014). Verify: `gradlew.bat build`, and `gradlew.bat :node:nativeCompile` still builds and starts.
+1. **Build options of `node`.** Remove `-H:+SharedArenaSupport`; add `-H:+VectorAPISupport` and `--add-modules=jdk.incubator.vector` (ADR-004, ADR-014). Verify: `gradlew.bat build` passes, and the image of `gradlew.bat :node:nativeCompile` starts, logs that its start-up completed, and ends cleanly on a stop signal.
 2. **The trial.** A Gradle project `tools/native-trial`, a Micronaut application with four modes. Each prints its numbers and exits with 0 only when its checks pass.
 
    | Mode | What it does | Passes when |
    |---|---|---|
    | `vector` | The distance kernels of `tools/math-trial`: every register width against the plain version, then the speed of one comparison at 768 dimensions | Same bits as the plain version; the speed is printed beside the virtual machine's |
-   | `crc` | CRC32C of 64 KiB blocks, repeated | The checksum equals a known value; the speed is printed |
+   | `crc` | CRC32C of 64 KiB blocks, repeated; then many threads read blocks through a small cache of the DES-005 form: off-heap blocks from `Arena.global`, a checksum checked on each miss, held while read, a clock pointer that frees blocks not held | Every checksum equals a known value; every read gives the right bytes; no held block is ever freed. The speed of a checksum and of finding and holding a cached block are printed |
    | `observability` | A Prometheus scrape with a counter and a histogram; one span sent by OTLP over HTTP to a receiver inside the trial; one log line through a JSON encoder | The scrape holds the metrics, the receiver gets the span, the line parses as JSON |
-   | `grpc` | A micronaut-grpc server with a limit of 16 MiB on received messages. A raw HTTP/2 client sends the header of a message that claims 17 MiB, then stops sending | The server answers `RESOURCE_EXHAUSTED` before the body arrives, and the handler never runs |
+   | `grpc` | A micronaut-grpc server with a limit of 16 MiB on received messages, the limit of requests in DES-010. A raw HTTP/2 client sends only the 5-byte header of a message that claims 17 MiB and a few bytes of it, and keeps the stream open | The server answers `RESOURCE_EXHAUSTED` while the stream is still open, the handler never runs, and the server's memory does not grow by the claimed size |
 
-3. **Run** each mode on the Java virtual machine and in a native image, one at a time, within 3 GB of memory and 6 cores. A native build that needs more stops, and smari is asked first.
-4. **Record** the results under Outcome, with what each means for its decision.
+3. **Run** each mode on the Java virtual machine and in a native image, one at a time, within 3 GB of memory and 6 cores in all:
+   - the Gradle daemon with `-Dorg.gradle.jvmargs=-Xmx768m` and `--max-workers=2`;
+   - the image build with `-J-Xmx2g` and `--parallelism=6`;
+   - each run with `-Xmx1g` on the virtual machine, and `-Xmx1g` for the image.
+
+   A native build that needs more stops, and smari is asked first.
+4. **Speed rule.** A speed in the image of at least 70% of the virtual machine's on the same machine passes (proposed). A slower one is recorded as a failure of that proof, and goes to smari with the decision it reopens.
+5. **Record** the results under Outcome, with what each means for its decision.
 
 Production runs on Linux (ADR-001), and this machine is Windows without WSL. The proofs here show that the libraries work in a native image, and give speeds relative to the virtual machine on the same machine. Linux numbers come with the first CI, or a Linux machine (see Open questions).
 
 ## Open questions
 
 - (smari) The proofs run on Windows. Is that enough for step 0, with the Linux numbers measured when CI or a Linux machine exists (proposed)?
+- (smari) Confirm the speed rule: at least 70% of the virtual machine's speed in the image (proposed).
 
 ## Reviews
 
 | Round | Stage | Lens | Finding | Cites | Severity | Decision |
 |---|---|---|---|---|---|---|
+| 1 | intake | requirement-fit | I1-1: PLAN-001 step 0 asks for the block cache in a native image too; the CR planned only CRC32C | PLAN-001 step 0; ADR-020; DES-005 | blocking | Fixed, not yet reviewed: the `crc` mode reads through a cache of the DES-005 form |
+| 1 | intake | requirement-fit | I1-2: the speed proofs had no rule that could fail | PLAN-001 step 0; ADR-014 | blocking | Fixed, not yet reviewed: 70% of the virtual machine (proposed), asked of smari |
+| 1 | intake | requirement-fit | I1-3 to I1-6: links to ADR-001 and ADR-020; what the gRPC client sends; how the limits are enforced; what "starts" means | review report, round 1 | advisory | Fixed, not yet reviewed |
 
 ## Approvals
 
