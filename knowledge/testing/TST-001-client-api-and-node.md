@@ -2,7 +2,7 @@
 id: TST-001
 type: test-spec
 title: Client API and the node — test specification
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-18
 links:
@@ -111,7 +111,7 @@ Unit cases run `api` and `node` against fakes of the lower modules, with a setta
 
 | Case | Threat or control | Checks | Expected |
 |---|---|---|---|
-| S-1 | Nothing about a collection leaks | Steps 2 to 7 for a caller without access to an existing collection, and for a missing name, also with the audit file unwritable | The same code, message and fields. The time is measured with 100,000 comparisons of each class, interleaved in random order on one idle core; the medians differ by less than 1% (smari, 2026-12-18) and reported; only the code, message and fields decide pass or fail until smari sets a limit (DES-001 Open questions) |
+| S-1 | Nothing about a collection leaks | Steps 2 to 7 for a caller without access to an existing collection, and for a missing name, also with the audit file unwritable | The same code, message and fields, which decide pass or fail. The time is measured with 100,000 comparisons of each class, interleaved in random order on one idle core, and reported against the 1% threshold that smari set for the method on 2026-12-18. It does not decide, because DES-001 expects a denial to take longer while it writes its audit event (DES-001 Open questions) |
 | S-2 | Floods from one address | Many large slow bodies from one credential; 64 stalled handshakes from one address; idle and slow connections, rapid resets and pings from one address | A client from another address still gets through |
 | S-3 | Secrets and request text | Run every case with marker secrets and marker bytes in headers and bodies | No log line, error, metric or audit event holds a secret, a header or a body |
 | S-4 | Memory from a request | Lengths of bodies and headers at their limits and past them, with allocated bytes counted as in TST-013 S-3 | Valid ones accepted; others refused before the body is read |

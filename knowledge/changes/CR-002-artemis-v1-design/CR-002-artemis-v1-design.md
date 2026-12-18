@@ -17,7 +17,7 @@ links:
   designs: [ARCH-001, DES-001, DES-002, DES-003, DES-004, DES-005, DES-006, DES-007, DES-008, DES-009, DES-010, DES-011, DES-012, DES-013, PRD-001]
   ux: [UX-001, UX-002]
   test_specs: [TST-001, TST-002, TST-003, TST-004, TST-005, TST-006, TST-007, TST-008, TST-009, TST-010, TST-011, TST-012, TST-013, TST-014]
-  guides: []
+  guides: [GUIDE-001]
   standards: [STD-003]
   plans: []
   pipelines: []
@@ -542,6 +542,8 @@ Written at pre-development.
 | 2 | pre-development, test specifications | all | Round-1 fixes of TST-011 and TST-014 verified by a fresh reviewer: all resolved | review.md step 4 | — | Recorded |
 | 2 | pre-development, test specifications | reliability, requirement-fit | W2-C1: TST-014 I-3 killed the leader during a split yet expected no failed request, which a correct build would fail | REQ-010 AC3; REQ-011 AC4 | blocking | Fixed, not reviewed: I-3 without a kill, I-3a with one |
 | 2 | pre-development, test specifications | all | W2-C2 to C9: interval sync in H-5; rebuilt replicas; REQ-010 AC1; more steps of flows; values at the limit; 431; the log queue at its limits; text in settings | review report, round 2 | advisory | Fixed, not reviewed |
+| 3 | pre-development, test specifications | all | Round-2 fixes and the further advisories of groups 2, 3 and 4 checked by one reviewer for each group on the changes only, as smari allowed: all resolved, no blocking findings | review.md step 4 | — | Recorded |
+| 3 | pre-development, test specifications | all | X3-A1 to A7: a message for a certificate that names no node; DES-012 names the message of each check; DES-011 says how a bad metric name is refused; the timing case of TST-001 reports and does not decide; coverage rows of REQ-009 AC4 and REQ-021 AC3; a fragment in TST-007 S-1 | review reports, round 3 | advisory | Fixed. UX-002 gains "Certificate names no node". All fourteen test specifications are `proposed` |
 | 1 | pre-development, test specifications | all | W1-A1 to A10 of the second reviewer and W1-A3 to A12: limits at and past their values, invalid text, the trust store, the port's order at start and stop, exact counts, spans of writes and reads, families without a trigger, design rules without a case, links | review reports, round 1 | advisory | Fixed, not yet reviewed |
 
 ## Approvals

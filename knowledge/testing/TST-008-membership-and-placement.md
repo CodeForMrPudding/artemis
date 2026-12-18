@@ -2,7 +2,7 @@
 id: TST-008
 type: test-spec
 title: Membership, placement and node removal — test specification
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-18
 links:
@@ -25,7 +25,7 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 
 | Acceptance criterion | Cases |
 |---|---|
-| REQ-009 AC4 | U-1 |
+| REQ-009 AC4 | U-8, for an offline damaged shard in status; recovery in TST-007 U-9 |
 | REQ-011 AC1 | U-2 |
 | REQ-011 AC8 | U-2 |
 | REQ-011 AC9 | U-2 |

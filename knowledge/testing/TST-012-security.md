@@ -2,7 +2,7 @@
 id: TST-012
 type: test-spec
 title: Credentials, permissions and certificates — test specification
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-18
 links:
@@ -65,7 +65,7 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | U-7 | `Permissions.check` | Every operation of UX-001 and UX-002 against every kind of caller: none, read, write, admin on the collection or another, cluster admin; collections created later | The order of DES-012: `PERMISSION_DENIED` naming `cluster_admin` before any name for class A; `COLLECTION_NOT_FOUND` without permission and `PERMISSION_DENIED` naming the one needed for class B; class C allowed. The inclusions of the table, also for later collections |
 | U-8 | The table in code | The table of operations in `Permissions` against the table of DES-001 and UX-001 and UX-002 | Equal |
 | U-9 | Lookup | On a simulated clock: without a lease; in limited mode; a lease 8.9 s and 9 s old; a credential revoked and a permission changed, checked 9.9 s and 10 s later on every node | `UNAVAILABLE` without a lease and at 9 s, except limited mode; served at 8.9 s; at 10 s the change works on every node |
-| U-10 | Certificate checks at start | Files that cannot be read; a key not in PKCS#8; a certificate of another authority, expired, not yet valid, without `urn:artemis:node:<id>`, naming another node id; a key that does not match | Each stops start-up with its message of UX-002: "Certificate unreadable at start" for unreadable files and a key not in PKCS#8; "Certificate of another authority"; "Certificate expired at start"; "Certificate not yet valid"; "Node id does not match" for a missing node name and for another node id; "Key does not match" |
+| U-10 | Certificate checks at start | Files that cannot be read; a key not in PKCS#8; a certificate of another authority, expired, not yet valid, without `urn:artemis:node:<id>`, naming another node id; a key that does not match | Each stops start-up with its message of UX-002: "Certificate unreadable at start" for unreadable files and a key not in PKCS#8; "Certificate of another authority"; "Certificate expired at start"; "Certificate not yet valid"; "Certificate names no node" for a missing node name; "Node id does not match" for another node id; "Key does not match" |
 | U-11 | Missing files | Each of the three settings missing, outside development mode and in it | "Certificate setting missing", except the one case of DES-001 |
 | U-12 | Reload | A file replaced, noticed within 10 s; a file copied slowly; a handshake during the change; an authority file that drops a valid authority | Used once the same in two reads 1 s apart; no handshake mixes old and new; "Certificate reloaded"; the dropped authority is used and warned with "Authority dropped" |
 | U-12a | Reload that fails | Each check of U-10 failing at reload; the same failure at 59 and 60 minutes; another failure | The current set stays; "Certificate reload failed" at once, again only after an hour, and at once for a different failure |

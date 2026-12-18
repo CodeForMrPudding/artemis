@@ -2,7 +2,7 @@
 id: TST-011
 type: test-spec
 title: Metrics, logs, traces and health endpoints — test specification
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-18
 links:

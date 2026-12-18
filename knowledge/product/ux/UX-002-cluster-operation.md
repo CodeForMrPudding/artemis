@@ -215,6 +215,7 @@ Every administration operation can also return the common errors of UX-001. A ca
 | Certificate not yet valid | `The node certificate in {file} is valid only from {date}. Check this machine's clock or the certificate, then restart.` |
 | Certificate of another authority | `The node certificate in {file} is not signed by an authority in artemis.tls.ca. Use a certificate of the cluster authority, then restart.` |
 | Key does not match | `The private key in {file} does not belong to the certificate in {certificate}. Supply the matching key, then restart.` |
+| Certificate names no node | `The node certificate in {file} names no node: it has no name urn:artemis:node:<id>. Add the name for this node, then restart.` |
 | Certificate reloaded | `Loaded new certificate from {file}; valid until {date}.` |
 | Certificate reload failed | `Could not load the new certificate from {file}: {reason}. The node keeps its current certificate; fix the file and it is read again.` Logged at most once an hour while the same failure lasts |
 | Authority dropped | `The new authority file {file} no longer holds the authority {subject}, which is still valid. It is used; if the file was cut short, copy it again.` |

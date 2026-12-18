@@ -2,7 +2,7 @@
 id: TST-010
 type: test-spec
 title: Messages between nodes — test specification
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-18
 links:
@@ -28,7 +28,6 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | REQ-008 AC4 | U-6, S-3 |
 | REQ-008 AC5 | U-7, U-8 |
 | REQ-008 AC7 | U-6 |
-| REQ-021 AC3 | P-3 |
 | REQ-008 AC8 | U-8 |
 | REQ-011 AC4 | U-2, U-9, I-1, I-2, P-2 |
 | REQ-012 AC4 | U-10 |
@@ -41,6 +40,7 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | REQ-018 AC4 | U-11 |
 | REQ-018 AC6 | U-1, U-3d |
 | REQ-018 AC7 | U-3, U-4, U-4b, F-1 |
+| REQ-021 AC3 | P-3 |
 
 ## Unit
 

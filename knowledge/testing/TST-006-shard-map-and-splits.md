@@ -2,7 +2,7 @@
 id: TST-006
 type: test-spec
 title: Shard map and splits — test specification
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-18
 links:

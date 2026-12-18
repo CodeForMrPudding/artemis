@@ -2,7 +2,7 @@
 id: TST-007
 type: test-spec
 title: Replication — test specification
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-18
 links:
@@ -165,7 +165,7 @@ The crash simulator of TST-005 stops the real code before and after each sync an
 
 | Case | Threat or control | Checks | Expected |
 |---|---|---|---|
-| S-1 | Sender and membership | One refused message for each check under Security of DES-007: a replica of another node; a replica not in the group's set; a group at another epoch; an election request from a replica that is not the leader, or naming another target; one bad group among many in a heartbeat; an election request from the leader of an older term | Refused and counted; the valid groups of the heartbeat are handled; nothing else changes; refused |
+| S-1 | Sender and membership | One refused message for each check under Security of DES-007: a replica of another node; a replica not in the group's set; a group at another epoch; an election request from a replica that is not the leader, or naming another target; one bad group among many in a heartbeat; an election request from the leader of an older term | Refused and counted; the valid groups of the heartbeat are handled; nothing else changes; the request from the older term's leader is refused and counted |
 | S-2 | Bounds | Terms, positions and loss numbers at 2⁶² and above 2⁶²; heartbeats for 10,000 and 10,001 groups; counts larger than the bytes left; allocated bytes counted as in TST-013 S-3 | The largest valid values are accepted; the others refused before memory is allocated |
 | S-3 | Data in logs, errors and metrics | Logs, errors and metric labels of the cases above with marker bytes in records | No key, vector, metadata or payload |
 

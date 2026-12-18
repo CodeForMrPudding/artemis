@@ -118,9 +118,10 @@ A dropped collection takes its permissions with it, and a new one has another id
 
 **Checks at start and at each reload:**
 
-- The files can be read and parsed, and the key belongs to the certificate.
-- The certificate is valid now and is signed by one of the authorities.
-- It names the node in a Subject Alternative Name `urn:artemis:node:<node id>` (DES-010), and that id equals `artemis.cluster.node-id`. Otherwise start-up stops with the message "Node id does not match" of UX-002 (REQ-018 AC6).
+- The files can be read and parsed ("Certificate unreadable at start"), and the key belongs to the certificate ("Key does not match").
+- The certificate is valid now ("Certificate expired at start", "Certificate not yet valid") and is signed by one of the authorities ("Certificate of another authority").
+- It names the node in a Subject Alternative Name `urn:artemis:node:<node id>` (DES-010) ("Certificate names no node"), and that id equals `artemis.cluster.node-id` ("Node id does not match", REQ-018 AC6).
+- At start, a failed check stops start-up with its message of UX-002. At a reload, the current certificate stays and "Certificate reload failed" names the reason.
 - For clients, the certificate also needs the DNS names or addresses that clients use, as usual for TLS. GUIDE-002 says how to make such a certificate.
 
 A missing file stops start-up with the message "Certificate setting missing", except in the one case of development mode that DES-001 names (REQ-018 AC5).

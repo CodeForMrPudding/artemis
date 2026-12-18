@@ -51,7 +51,7 @@ flowchart LR
 
 | Interface | Job |
 |---|---|
-| `Meters` | Gives a counter, a gauge or a histogram for a name of the catalogue below, with its labels. Modules never name a metric that the catalogue lacks |
+| `Meters` | Gives a counter, a gauge or a histogram for a name of the catalogue below, with its labels. Modules never name a metric that the catalogue lacks; a name or label value outside it throws `IllegalArgumentException` (STD-003 rule 3) |
 | `Spans` | Starts and ends spans, and writes or reads the trace context in gRPC metadata |
 | `RequestContext` | Holds request id and trace context, and carries them when work moves to another thread |
 | `RareLog` | Logs one kind of event at most once in a period, with the number of events it held back |
