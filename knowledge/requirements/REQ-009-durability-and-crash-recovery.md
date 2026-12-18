@@ -15,7 +15,7 @@ links:
   test_specs: [TST-001, TST-002, TST-004, TST-005, TST-007, TST-008, TST-009, TST-011, TST-013, TST-014]
   guides: [GUIDE-001, GUIDE-002]
   standards: []
-  plans: []
+  plans: [PLAN-001]
   pipelines: []
   changes: [CR-002]
   code: [storage/src/main/java/io/artemis/storage/StorageEngine.java, storage/src/main/java/io/artemis/storage/RecordCodec.java, storage/src/main/java/io/artemis/storage/CorruptRecordException.java, storage/src/main/java/io/artemis/storage/StorageConfiguration.java]

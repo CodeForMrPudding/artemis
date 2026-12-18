@@ -19,7 +19,7 @@ links:
   test_specs: [TST-001, TST-002, TST-003, TST-004, TST-005, TST-006, TST-007, TST-008, TST-009, TST-010, TST-011, TST-012, TST-013, TST-014]
   guides: [GUIDE-001, GUIDE-002]
   standards: [STD-003]
-  plans: []
+  plans: [PLAN-001]
   pipelines: []
   changes: [CR-001]
   code: [tools/index-trial/IndexTrial.java, tools/log-model/log_model.py, tools/math-trial/MathTrial.java, tools/records-model/records_model.py, tools/recovery-model/RecoveryModel.java, tools/storage-model/storage_model.py]
@@ -299,7 +299,37 @@ None open. CR-001 (adopt the knowledge loop) merged into `master` on 2026-12-15,
 
 ## Implementation plan
 
-Written at pre-development.
+This CR writes no product code. Development builds v1 in the order of PLAN-001, each step as its own CR under PIPE-002 (AGENTS.md). Each development CR is one or more commits with one review, implements the whole test specification named, cites each case in its tests (`// TST-005 C-3, REQ-009 AC2`), and adds its paths to the requirements' `links.code`.
+
+| Step | Development CR | Files touched | Test cases | How to verify locally |
+|---|---|---|---|---|
+| 0 | Proofs in a native image | A trial under `tools/`, and `node/build.gradle.kts` (Vector API on, shared arenas off, ADR-004) | The measurements of ADR-014, ADR-015, DES-005 and DES-010 | `gradlew.bat nativeCompile`, then the trial in the image |
+| 1a | Record format | `storage`: `RecordCodec`, `RecordView`, `Payload`, `VectorRecord`; the disabled `RecordCodecTest` enabled | TST-013, all cases | `gradlew.bat :storage:test` |
+| 1b | Distances | New module `math` | TST-003, all cases | `gradlew.bat :math:test`, with `--add-modules jdk.incubator.vector` |
+| 2 | Storage | `storage`: `Storage`, `ShardLog`, `ShardStore`, views, block cache, crash simulator; `StorageEngine` replaced | TST-005, all cases, and I-4 and I-5 with the two checkers | `gradlew.bat :storage:test`; the checkers one case at a time |
+| 3 | Index | New module `index` | TST-004, all cases | `gradlew.bat :index:test` |
+| 4a | Observability | New module `observability`; `node`'s `logback.xml` | TST-011, all cases | `gradlew.bat :observability:test` |
+| 4b | Security | New module `security` | TST-012, all cases | `gradlew.bat :security:test` |
+| 5 | Transport | New module `transport` | TST-010, all cases | `gradlew.bat :transport:test` |
+| 6 | Replication | New module `replication`, with the simulator of ADR-006 | TST-007, all cases, and I-1 with `RecoveryModel.java` | `gradlew.bat :replication:test`; the checker one case at a time |
+| 7 | Cluster records | New module `metadata` | TST-009, all cases, and I-1 with `records_model.py` | `gradlew.bat :metadata:test` |
+| 8a, 8b | Shard map; membership | New module `cluster` | TST-006 and TST-008, all cases | `gradlew.bat :cluster:test` |
+| 9 | Queries | New module `query` | TST-002, all cases | `gradlew.bat :query:test` |
+| 10 | Client API and node | New module `api`; `node` | TST-001, all cases | `gradlew.bat build`, and the native image |
+| 11 | The whole cluster | Test harness for clusters, history checker, benchmarks | TST-014, all cases | The test cluster, then the reference cluster |
+
+Every case of TST-001 to TST-014 belongs to exactly one step: the step that builds its design, and step 11 for TST-014.
+
+**Risky steps and their rollback:**
+
+| Step | Risk | Rollback |
+|---|---|---|
+| 0 | A proof fails | No module depends on it yet; reopen the ADR before step 1b or 4a |
+| 2 | The on-disk format is wrong | No data exists before v1; change the format version and rebuild (ARCH-001) |
+| 6, 7 | Replication or the records lose a write in the simulator | Fix before merge; the merge waits for the checkers and the simulator to pass |
+| 10 | The native image of the whole node fails | Keep the virtual machine build working; fix the image before checkpoint C |
+
+**Out of this plan:** the later features REQ-023 to REQ-028, each scheduled by its own CR, and releases, which have no process yet (AGENTS.md).
 
 ## Reviews
 

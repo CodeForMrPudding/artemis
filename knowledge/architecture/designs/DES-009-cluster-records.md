@@ -11,7 +11,7 @@ links:
   decisions: [ADR-006, ADR-007, ADR-008, ADR-010, ADR-011, ADR-012, ADR-013, ADR-018, ADR-019]
   designs: [ARCH-001, DES-001, DES-005, DES-006, DES-007, DES-008, DES-010, DES-011, DES-012, DES-013]
   standards: [STD-003]
-  plans: []
+  plans: [PLAN-001]
   test_specs: [TST-009]
   changes: [CR-002]
   code: [tools/records-model/records_model.py]

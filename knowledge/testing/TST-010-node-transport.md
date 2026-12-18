@@ -6,6 +6,7 @@ status: proposed
 owner: smari
 created: 2026-12-18
 links:
+  plans: [PLAN-001]
   requirements: [REQ-008, REQ-011, REQ-012, REQ-014, REQ-018, REQ-021]
   designs: [DES-010]
   ux: [UX-002]

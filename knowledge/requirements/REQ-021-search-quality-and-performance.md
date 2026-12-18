@@ -15,7 +15,7 @@ links:
   test_specs: [TST-003, TST-004, TST-005, TST-006, TST-007, TST-010, TST-011, TST-014]
   guides: [GUIDE-001]
   standards: []
-  plans: []
+  plans: [PLAN-001]
   pipelines: []
   changes: [CR-002]
   code: []

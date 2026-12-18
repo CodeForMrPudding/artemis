@@ -15,7 +15,7 @@ links:
   test_specs: [TST-001, TST-008, TST-009, TST-010, TST-011, TST-012, TST-014]
   guides: [GUIDE-002]
   standards: []
-  plans: []
+  plans: [PLAN-001]
   pipelines: []
   changes: [CR-002]
   code: [node/src/main/java/io/artemis/node/Application.java, node/src/main/resources/application.yml, storage/src/main/java/io/artemis/storage/StorageConfiguration.java]

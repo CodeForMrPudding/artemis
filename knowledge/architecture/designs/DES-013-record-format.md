@@ -11,7 +11,7 @@ links:
   decisions: [ADR-003, ADR-004, ADR-008, ADR-011, ADR-014, ADR-018]
   designs: [ARCH-001, DES-002, DES-003, DES-004, DES-005, DES-006, DES-007, DES-009, DES-010]
   standards: [STD-003]
-  plans: []
+  plans: [PLAN-001]
   test_specs: [TST-013]
   changes: [CR-002]
   code: []

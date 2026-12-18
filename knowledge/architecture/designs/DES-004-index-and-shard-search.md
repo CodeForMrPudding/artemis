@@ -10,7 +10,7 @@ links:
   decisions: [ADR-009, ADR-011, ADR-014, ADR-017]
   designs: [ARCH-001, DES-002, DES-003, DES-005, DES-007, DES-010, DES-011, DES-013]
   standards: [STD-003]
-  plans: []
+  plans: [PLAN-001]
   test_specs: [TST-004]
   changes: [CR-002]
   code: [tools/index-trial/IndexTrial.java]
