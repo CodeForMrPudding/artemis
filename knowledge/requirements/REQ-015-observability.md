@@ -13,7 +13,7 @@ links:
   designs: [ARCH-001, DES-001, DES-004, DES-005, DES-006, DES-008, DES-009, DES-011, PRD-001]
   ux: [UX-002]
   test_specs: [TST-001, TST-004, TST-005, TST-008, TST-009, TST-011, TST-014]
-  guides: []
+  guides: [GUIDE-002]
   standards: []
   plans: []
   pipelines: []

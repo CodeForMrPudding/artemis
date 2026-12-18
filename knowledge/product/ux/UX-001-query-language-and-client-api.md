@@ -23,7 +23,7 @@ The developer meets Artemis through two equivalent surfaces (REQ-007 AC5):
 - **Statements:** one-line text in the query language, sent to a collection.
 - **Structured requests:** the same operations as typed fields, sent through the client API (REQ-008).
 
-The wire protocol that carries both (gRPC, HTTP+JSON or both) is an architecture decision planned in CR-002. This specification fixes the operations, fields, states and words, not the encoding. Operation names, field names, grammar additions and error codes in this document are proposed; once approved they are a stable contract.
+Both travel over gRPC, which ADR-010 chose; DES-001 maps them onto it. This specification fixes the operations, fields, states and words, not the encoding. Operation names, field names, grammar additions and error codes in this document are proposed; once approved they are a stable contract.
 
 ## Flows
 

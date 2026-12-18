@@ -10,7 +10,7 @@ links:
   requirements: [REQ-002, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021]
   designs: [ARCH-001, DES-001, DES-003, DES-005, DES-008, DES-009, DES-010, DES-011, DES-012, PRD-001]
   test_specs: [TST-001, TST-003, TST-005, TST-006, TST-007, TST-008, TST-009, TST-010, TST-011, TST-012, TST-014]
-  guides: []
+  guides: [GUIDE-002]
   changes: [CR-002]
 ---
 
@@ -252,7 +252,7 @@ Every administration operation can also return the common errors of UX-001. A ca
 | `TIMEOUT` on `CreateCredential` | no | The request passed its deadline of {deadline_ms} ms, and the credential may exist. List the credentials, revoke the one named '{name}' if it is there, then create it again. | `outcome_unknown` |
 | `INVALID_PERMISSION` | no | Permission '{permission}' is invalid. Give a collection with read, write or admin, or cluster_admin, but not both. | |
 
-`CreateCredential` returns `secret` only once. The operator guide (GUIDE-002, planned) tells the operator to copy it at once, because Artemis stores only a hash.
+`CreateCredential` returns `secret` only once. The operator guide (GUIDE-002) tells the operator to copy it at once, because Artemis stores only a hash.
 
 ## Accessibility
 
