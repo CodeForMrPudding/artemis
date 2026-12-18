@@ -73,20 +73,22 @@ Log levels use Micronaut's `logger.levels`, which `node` does not check (UX-002)
 
 Micronaut's HTTP server listens on `artemis.monitoring.port` and serves three paths. Every other path gets 404, and every method but `GET` gets 405. The client port is gRPC and does not use this server (ADR-010).
 
-| Path | Answer |
+| Path | Answer (UX-002) |
 |---|---|
 | `/health/live` | 200 with `{"status":"live"}` while the process runs |
 | `/health/ready` | 200 with `{"status":"ready","offline_shards":[…]}`, or 503 with `{"status":"not ready","reason":"…"}`. The reasons are those of DES-001 and UX-002 |
 | `/metrics` | Prometheus text format 0.0.4 |
 
 - **Readiness** reads one immutable answer, which `node` replaces when its state changes. The request therefore never waits for a lock or a remote call. `offline_shards` lists shard ids only (REQ-015 AC5).
+- **Health first:** `/health/live` and `/health/ready` answer on the server's own threads from that answer. `/metrics` renders on a thread of its own, so a slow render never delays a probe.
 - **Liveness** answers 200 whenever the server can answer. A node that is stuck in some other way stays live; readiness and the metrics show it.
-- **Limits** (proposed): 64 connections at a time, 8 KiB of headers, no body, and 10 s for a request. `/metrics` is rendered at most once per second; scrapes within that second get the same text.
+- **Limits** (proposed): 64 connections at a time and 8 from one address, 8 KiB of headers and no body. A request must arrive within 2 s, and a connection idle for 2 s closes. One host therefore cannot hold every connection and starve the probes. `/metrics` is rendered at most once per second; scrapes within that second get the same text.
+- **Address:** the server listens on every interface at the port. UX-002 has no setting for the address (see Open questions).
 - The port opens before the node joins, as DES-001 says, and closes last at shutdown.
 
 ### Metrics
 
-Names follow Prometheus: the prefix `artemis_`, units in the name, `_total` for counters. Label values come only from fixed lists in the code, or are node ids or shard ids. A label never holds a collection name, a key, a credential id, an address or any text from a client.
+Names follow Prometheus: the prefix `artemis_`, units in the name, `_total` for counters. A gauge reads a value that its owner publishes in a volatile field or an atomic; it never reads a file or takes a lock. Free disk space, for example, is the value that `storage` measures for DES-005. Label values come only from fixed lists in the code, or are node ids or shard ids. A label never holds a collection name, a key, a credential id, an address or any text from a client.
 
 **The catalogue.** REQ-015 AC1 lists the first seven families; the others serve the designs named.
 
@@ -95,17 +97,17 @@ Names follow Prometheus: the prefix `artemis_`, units in the name, `_total` for 
 | `artemis_requests_total` | counter | `operation`, `code` | Requests ended, by operation of UX-001 and UX-002 and by their code; `OK` on success | REQ-015 AC1: count, errors by code |
 | `artemis_request_duration_seconds` | histogram | `operation` | Time from arrival to answer | REQ-015 AC1: latency |
 | `artemis_requests_in_flight` | gauge | — | Requests under way (DES-001 limit) | REQ-008 AC8 |
-| `artemis_replicas` | gauge | `role`, `state` | Replicas on this node; role `leader`, `follower` or `learner`; state `serving`, `recovering`, `damaged` or `offline` | REQ-015 AC1: shard count, Raft leaders |
+| `artemis_replicas` | gauge | `role`, `state` | Replicas on this node; role `leader`, `follower` or `learner`. State: `opening` until the replica is open, then its mark of DES-007, `whole`, `unproven`, `new` or `damaged`; `offline` once it is reported offline (REQ-009 AC4) | REQ-015 AC1: shard count, Raft leaders |
 | `artemis_replica_bytes` | gauge | `shard` | Bytes on disk of the replica | REQ-015 AC1: shard size |
 | `artemis_replica_rows` | gauge | `shard` | Visible records of the replica | REQ-015 AC1: shard size |
 | `artemis_replication_lag_entries` | gauge | `shard` | On a leader: entries between its last one and its slowest follower | REQ-015 AC1: lag |
 | `artemis_replication_apply_lag_seconds` | gauge | `shard` | On any replica: age of the oldest committed entry not yet applied | REQ-015 AC1: lag; REQ-013 AC3 |
-| `artemis_rebalance_moves` | gauge | `kind` | On the node that leads the cluster records: moves under way; kind `add_replica`, `remove_replica`, `leader`, `split` (DES-006, DES-008) | REQ-015 AC1: rebalancing |
+| `artemis_rebalance_moves` | gauge | `kind` | On the node that leads the cluster records: plans under way, by their kind of DES-008: `replace`, `move`, `add`, `remove`, `continue`, `split`. Handovers of leaders are not plans and are not counted | REQ-015 AC1: rebalancing |
 | `artemis_index_jobs_waiting` | gauge | — | Build jobs in the queue (DES-004) | REQ-015 AC1: build queue |
 | `artemis_index_rows_without_graph` | gauge | `shard` | Visible rows that no graph covers (ADR-017) | REQ-015 AC1: build queue |
 | `artemis_cache_requests_total` | counter | `cache`, `file`, `result` | Lookups in the block cache by type of file, and in the last log entries (`cache="log"`, `file="log"`); result `hit` or `miss` (DES-005) | REQ-015 AC1: hit rates |
 | `artemis_cache_bytes` | gauge | `cache` | Bytes held by each cache | DES-005 |
-| `artemis_memory_bytes` | gauge | `pool` | Storage memory by its parts of DES-005: `memtables`, `log`, `index_build`, `block_cache`; and `heap` | DES-005 |
+| `artemis_memory_bytes` | gauge | `pool` | Storage memory by its parts of DES-005: `memtables`, `log`, `index_build`, `block_cache`; and `heap` and `log_queue` | DES-005 |
 | `artemis_disk_free_bytes` | gauge | — | Free space on the data directory's disk | DES-005 |
 | `artemis_disk_state` | gauge | `state` | 1 for the current state: `ok`, `low` or `full` (DES-005) | DES-005 |
 | `artemis_log_sync_duration_seconds` | histogram | — | Time of one sync of a shard's log | REQ-009 |
@@ -113,7 +115,7 @@ Names follow Prometheus: the prefix `artemis_`, units in the name, `_total` for 
 | `artemis_lease_valid` | gauge | — | 1 while the node holds its serving lease (DES-009) | REQ-015 AC6 |
 | `artemis_node_ready` | gauge | — | 1 while readiness answers 200 | REQ-015 AC4 |
 | `artemis_cluster_shards` | gauge | `state` | On the node that leads the cluster records: shards `healthy`, `under_replicated`, `unavailable`, `damaged` | UX-002 O4 |
-| `artemis_cluster_members` | gauge | `state` | On the same node: members `up`, `down`, `decommissioning` | UX-002 O4 |
+| `artemis_cluster_members` | gauge | `state` | On the same node: members by their state of DES-008 and UX-002, `joining`, `up`, `down`, `leaving` | UX-002 O4 |
 | `artemis_peer_messages_refused_total` | counter | `kind`, `reason` | Messages between nodes refused or dropped by a check (DES-007, DES-010) | DES-007, DES-010 |
 | `artemis_peer_connections` | gauge | `kind` | Connections to other nodes by kind: `control`, `entries`, `requests`, `bulk` (DES-010) | DES-010 |
 | `artemis_client_connections` | gauge | — | Open client connections (DES-001) | DES-001 |
@@ -121,14 +123,15 @@ Names follow Prometheus: the prefix `artemis_`, units in the name, `_total` for 
 | `artemis_audit_events_counted_total` | counter | `reason` | Failures counted instead of written: `combined` (REQ-020 AC4), `storage_unavailable` (AC6), `file_unwritable` (AC10) | REQ-020 |
 | `artemis_certificate_expiry_timestamp_seconds` | gauge | — | When the node's certificate ends, in Unix seconds (DES-012) | DES-012 |
 | `artemis_math_kernel` | gauge | `width` | 1 for the implementation in use: `512`, `256`, `128` or `plain` (DES-003) | DES-003 |
-| `artemis_log_lines_dropped_total` | counter | `level` | Log lines dropped because the queue was full | This design |
+| `artemis_math_fallbacks_total` | counter | — | Scores computed again in float64 (DES-003) | DES-003 |
+| `artemis_log_lines_dropped_total` | counter | `level`, `reason` | Log lines dropped; reason `lines` or `bytes`, for the limit of the queue that was reached | This design |
 | `artemis_trace_spans_dropped_total` | counter | — | Spans dropped because the queue was full or the endpoint failed | This design |
 
 Micrometer's own meters for the process add CPU, threads, memory and garbage collection, where the native image supports them.
 
 **Histograms** have fixed buckets in seconds: 0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 30, 60 and 600 (proposed). Each fits the 20 ms budget of ARCH-001 and the longest deadline of DES-001.
 
-**How many series.** Without `shard`, a node has at most about 2,000 series: 40 operations, 40 codes and the buckets. The families with `shard` add five series for each replica on the node, and no design limits replicas per node. Above 5,000 replicas on a node (proposed), they are left out, and the node logs that once a day. The totals without `shard` remain.
+**How many series.** UX-001 and UX-002 have about 30 operations and 35 error codes. Each operation ends with only some codes, so `artemis_requests_total` stays well below 30 × 36. With 30 histograms of 20 series and the other families, a node has about 2,000 series without `shard`. The families with `shard` add five series for each replica, and no design limits replicas per node. Above 5,000 replicas on a node (proposed), they are left out, and the node logs that once a day (proposed). The totals without `shard` remain, so a node has at most about 27,000 series.
 
 **Cluster families** appear only on the node that leads the cluster records, so a sum over the nodes counts each shard once. Monitoring should take the maximum over all nodes, which GUIDE-002 says.
 
@@ -140,7 +143,7 @@ Every event is one line of JSON on standard output. The service manager or conta
 |---|---|---|
 | `time` | UTC, RFC 3339 with milliseconds | Yes |
 | `level` | `ERROR`, `WARN`, `INFO`, `DEBUG` or `TRACE` | Yes |
-| `node` | Node id | Yes, once it is known |
+| `node` | Node id | Yes. Only a start-up failure before the settings are read lacks it |
 | `module` | `storage`, `math`, …, or `library` for code outside `io.artemis` | Yes |
 | `logger` | Name of the logger | Yes |
 | `event` | The event of UX-002 "Log messages", such as `Node ready` | When the line is one of them |
@@ -148,11 +151,12 @@ Every event is one line of JSON on standard output. The service manager or conta
 | `request_id` | Request id of DES-001 | Within a request |
 | `trace_id`, `span_id` | Of a sampled request | When sampled |
 | `fields` | An object of named values, such as `shard`, `file`, `offset`, `count` | When there are any |
-| `error` | Class, message and stack of an exception | When there is one |
+| `error` | Class and stack of an exception; the message only for exceptions of `io.artemis`, whose messages hold only allowed data (STD-003 rule 3) | When there is one |
 | `thread` | Thread name | Yes |
 
-- **Encoding:** the encoder of `observability` writes the fields in this order. It escapes text by RFC 8259, so a line never breaks. A message is cut at 8 KiB and a stack at 64 KiB (proposed), with `…` and the number of bytes left out.
-- **Never blocked:** lines go through a queue of 8,192 (proposed) to a writer thread. When the queue is 80% full, `DEBUG` and `TRACE` lines are dropped; when it is full, every line is dropped and counted. A slow disk or pipe never stops a request or a replica.
+- **Encoding:** the encoder of `observability` writes the fields in this order. It escapes text by RFC 8259, so a line never breaks. A message is cut at 8 KiB, a stack at 64 KiB and `fields` at 4 KiB (proposed), with `…` and the number of bytes left out. A line is therefore at most about 80 KiB.
+- **Never blocked:** lines go through a queue to a writer thread. The queue holds at most 8,192 lines and 16 MiB (proposed), counted in the Java heap as the pool `log_queue`. When it is 80% full (proposed), `DEBUG` and `TRACE` lines are dropped; when either limit is reached, every line is dropped and counted. A slow disk or pipe never stops a request or a replica.
+- **Before the end:** on a start-up failure and at shutdown, the queue is written out, waiting at most 2 s (proposed). Until `observability` is bound, `node` writes start-up failures directly to standard error, in the same format, so the message the operator needs is never lost.
 - **Floods:** messages that can repeat use `RareLog`, with the periods each design gives, such as once a minute in DES-010. Failed logins and denials go to the audit log, not to this log (REQ-020).
 - **`logback.xml`** of `node` changes to this encoder and queue. Its pattern for the console stays only for tests.
 
@@ -162,7 +166,7 @@ Every event is one line of JSON on standard output. The service manager or conta
 
 - When work moves to another thread, such as a search on each shard (DES-002), `RequestContext.run` takes the context along.
 - Between nodes, the request id travels in the gRPC metadata key `artemis-request-id`, and the trace context in `traceparent` (W3C Trace Context). Both travel for every request, sampled or not, so logs on other nodes carry the request id.
-- A receiving node accepts these keys only on the node port, from members (DES-010). On the client port, a client's `traceparent` is ignored (proposed). A client therefore cannot force every request to be traced.
+- A receiving node accepts these keys only on the node port, from members (DES-010). A value of the wrong form or length is dropped, and the call goes on without it. On the client port, a client's `traceparent` is ignored (proposed). A client therefore cannot force every request to be traced.
 
 ### Traces
 
@@ -181,11 +185,13 @@ OpenTelemetry records spans and sends them by OTLP over HTTP to `artemis.observa
 
 Together they cover the receiving node, planning and each shard contacted, across nodes (REQ-015 AC3).
 
-**Export:** spans wait in a queue of 2,048 (proposed) and go out in batches every 5 s, each with a timeout of 10 s. A full queue or a failed export drops spans, counts them, and logs it at most once a minute. An `https` endpoint is checked against the runtime's default trust store.
+**Export:** spans wait in a queue of 2,048 and go out in batches every 5 s, each with a timeout of 10 s (all proposed). A full queue or a failed export drops spans, counts them, and logs it at most once a minute (proposed). An `https` endpoint is checked against the runtime's default trust store. An `http` endpoint sends ids without encryption, so start-up logs a warning for it. The endpoint is logged without any user name, password or query.
 
 ### Readiness
 
 `node` implements `Readiness` from the states of DES-001. It replaces the answer when the state changes, and `artemis_node_ready` follows it. A change between ready and not ready is logged once, with the reason.
+
+One state depends only on the clock: `certificate expired`. Each time `security` loads a certificate, `node` sets a timer for its end, which replaces the answer then (DES-012).
 
 ## Constraints
 
@@ -198,7 +204,8 @@ Together they cover the receiving node, planning and each shard contacted, acros
 ## Security
 
 - **The monitoring port** has no credential and no TLS (REQ-015 AC5; UX-002). It shows node ids, shard ids, counts and times. ARCH-001 and GUIDE-002 tell operators to keep it off public networks.
-- **What never appears** in metrics, logs or traces: collection names in metrics, and anywhere keys, vectors, metadata values, payloads, filter values, statement text, secrets, hashes, salts or private keys (REQ-015 AC5; REQ-016 AC3; REQ-020 AC2). Logs and traces name a collection by its id (ADR-015).
+- **What never appears:** collection names in metrics. Nor, anywhere, keys, vectors, metadata values, payloads, filter values or statement text (REQ-015 AC5). Nor secrets, hashes, salts or private keys (REQ-016 AC3; REQ-020 AC2). Logs and traces name a collection by its id (ADR-015).
+- **Messages of exceptions** from libraries, such as gRPC or a parser, may quote what they read. The `error` field therefore keeps only their class and stack.
 - **Request text:** no handler logs headers or bodies (DES-001, DES-012). An error from parsing names the position, not the text around it.
 - **Cost of the port:** its limits and the cached `/metrics` keep a flood of scrapes from costing more than one render each second.
 - **Traces** leave the node only to the endpoint the operator sets.
@@ -211,8 +218,9 @@ Together they cover the receiving node, planning and each shard contacted, acros
 | The monitoring port cannot be bound | Start-up stops | "Invalid setting value" naming the port (DES-001) |
 | Standard output is slow or blocked | Lines wait in the queue, then are dropped | `artemis_log_lines_dropped_total` rises |
 | The trace endpoint fails or is slow | Spans are dropped after the queue fills | `artemis_trace_spans_dropped_total`; a log line once a minute |
-| A gauge's source throws | That series is left out of this render | Logged with `RareLog`, once an hour |
+| A gauge's source throws | That series is left out of this render | Logged with `RareLog`, once an hour (proposed) |
 | More replicas than the limit of series | Per-shard series left out | Logged once a day; totals remain |
+| The process ends | The log queue is written out for at most 2 s | The last lines, also of a failed start |
 
 Nothing in this module retries a request or holds a lock across I/O. Metrics and logs are lost when the process dies; the audit log, not this module, keeps what must not be lost (REQ-020).
 
@@ -227,7 +235,7 @@ Budgets on the reference machine (proposed):
 | All observability work of a request that is not sampled | 5 µs |
 | The same, sampled | 100 µs, not counting the export |
 | A log line on the calling thread | 2 µs |
-| Rendering `/metrics` with 20,000 series | 50 ms, at most once per second |
+| Rendering `/metrics` with 27,000 series, the most there can be | 80 ms, at most once per second |
 | `/health/ready` | 1 ms |
 
 At 100 searches per second (REQ-021 AC2), 5 µs is 0.025% of the 20 ms budget.
@@ -237,18 +245,21 @@ At 100 searches per second (REQ-021 AC2), 5 µs is 0.025% of the 20 ms budget.
 | What | Criteria | How |
 |---|---|---|
 | Families | REQ-015 AC1 | Scrape after puts, searches, a split, a move, a build and cache use. Each family of the catalogue appears with values that the test caused |
-| Log lines | REQ-015 AC2; REQ-008 AC2 | Every line parses as JSON with the fields of the table; the lines of one request carry its id on every node it touched; long messages and stacks are cut |
+| Log lines | REQ-015 AC2; REQ-008 AC2 | Every line parses as JSON with the fields of the table; the lines of one request carry its id on every node it touched; long messages, stacks and fields are cut. A failed start prints its message, also before `observability` is bound |
 | Traces | REQ-015 AC3 | A sampled search over three nodes gives the spans of the table under one trace; at rate 0 none, at 1 all; a client's `traceparent` changes nothing |
-| Liveness and readiness | REQ-015 AC4, AC6 | Each state of DES-001 gives its status and reason, also while the cluster records have no majority |
-| Nothing secret or private | REQ-015 AC5; REQ-016 AC3; REQ-020 AC2 | Search the scrapes, logs and spans of a full test run for every collection name, key, vector value, metadata value, payload and secret used |
-| Never blocked | Reliability lens | Block standard output: requests and replicas go on, and the dropped lines are counted. Stop the trace endpoint: the same for spans |
-| Limits of the port | Security lens | 1,000 scrapes in one second cost one render; the 65th connection is refused; a body is refused |
-| Series | REQ-015 AC1 | 5,001 replicas on one node: per-shard series left out and logged once |
+| Liveness and readiness | REQ-015 AC4, AC6 | Each state of DES-001 gives its status and reason, also while the cluster records have no majority. A certificate that ends while the node runs turns readiness to 503 at that moment |
+| Context from peers | ADR-015 | A request id or `traceparent` of the wrong form or length is dropped |
+| Nothing secret or private | REQ-015 AC5; REQ-016 AC3; REQ-020 AC2 | Search the scrapes, logs and spans of a full test run for every collection name, key, vector value, metadata value, payload and secret used. A library exception whose message holds a key: the key is not logged |
+| Never blocked | Reliability lens | Block standard output: requests and replicas go on, the queue stays within 16 MiB, and the dropped lines are counted by reason. Stop the trace endpoint: the same for spans. A slow gauge does not delay `/health/live` |
+| Limits of the port | Security lens | 1,000 scrapes in one second cost one render; the 65th connection, and the 9th from one address, are refused; a body is refused; an idle connection closes |
+| Series | REQ-015 AC1 | 5,000 replicas on one node: the render stays within its budget. 5,001: per-shard series left out and logged once |
 | Native image | ADR-015 | All of the above against the native image |
 | Budgets | REQ-021 AC2 | The table above on the reference machine |
 
 ## Open questions
 
 - (smari) Confirm that a client's `traceparent` is ignored on the client port (proposed). Using it would let a client link its own traces with ours, and force sampling.
-- (smari) Confirm the numbers (proposed): the limits of the monitoring port and the histogram buckets. Also 5,000 replicas before per-shard series stop, the queues of 8,192 lines and 2,048 spans, and the cuts at 8 KiB and 64 KiB.
+- (smari) Confirm the numbers (proposed): the limits of the monitoring port and the histogram buckets. Also 5,000 replicas before per-shard series stop, and the log queue of 8,192 lines, 16 MiB and 80%. Also the cuts at 8, 64 and 4 KiB, and the 2 s to write the queue out.
+- (smari) Confirm the numbers of traces and rare logs (proposed): 2,048 spans, batches every 5 s with a timeout of 10 s, and logs once a minute, once an hour and once a day.
+- (smari) The monitoring port listens on every interface. Should UX-002 get a setting for its address, such as `artemis.monitoring.address`? It is not proposed here.
 - (smari) Confirm the performance budgets (proposed).

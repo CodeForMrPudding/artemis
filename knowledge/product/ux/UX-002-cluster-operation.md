@@ -8,7 +8,7 @@ created: 2026-12-15
 links:
   decisions: [ADR-010, ADR-011, ADR-012, ADR-013, ADR-020]
   requirements: [REQ-002, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021]
-  designs: [ARCH-001, DES-001, DES-005, DES-008, DES-009, DES-010, DES-011, DES-012, PRD-001]
+  designs: [ARCH-001, DES-001, DES-003, DES-005, DES-008, DES-009, DES-010, DES-011, DES-012, PRD-001]
   test_specs: []
   guides: []
   changes: [CR-002]
@@ -147,11 +147,11 @@ Audit `operation` values: `collection.create`, `collection.drop`, `node.join`, `
 
 | Endpoint | Returns |
 |---|---|
-| `/health/live` | 200 while the process runs (REQ-015 AC4) |
-| `/health/ready` | 200 once the node has joined and each of its shards is recovered or reported offline; 503 with the reason before that, and while the node cannot confirm the cluster's records (REQ-015 AC4, AC6) |
+| `/health/live` | 200 with `{"status":"live"}` while the process runs (REQ-015 AC4) |
+| `/health/ready` | 200 once the node has joined and each of its shards is recovered or reported offline, with `{"status":"ready","offline_shards":[…]}`. Before that, and while the node cannot confirm the cluster's records, 503 with `{"status":"not ready","reason":"…"}` (REQ-015 AC4, AC6) |
 | `/metrics` | Metrics in Prometheus text format, with the families REQ-015 AC1 lists; metric names and log field names are set in DES-011 |
 
-The endpoints listen on `artemis.monitoring.port`, need no credential and use no TLS. They show shard ids but never collection names, keys or data (REQ-015 AC5).
+Every other path answers 404, and every method but `GET` 405. The endpoints listen on `artemis.monitoring.port`, need no credential and use no TLS. They show shard ids but never collection names, keys or data (REQ-015 AC5).
 
 ## States
 
@@ -212,7 +212,11 @@ Every administration operation can also return the common errors of UX-001. A ca
 | Join failed | `Could not join the cluster through {address}: {reason}. Retrying. Check the address and that this node's certificate is signed by the cluster authority.` |
 | Certificate unreadable at start | `Cannot read {setting} at {file}: {reason}. Fix the path or file permissions, then restart.` |
 | Certificate reloaded | `Loaded new certificate from {file}; valid until {date}.` |
-| Certificate reload failed | `Could not load the new certificate from {file}: {reason}. The node keeps its current certificate; fix the file and it is read again.` |
+| Certificate reload failed | `Could not load the new certificate from {file}: {reason}. The node keeps its current certificate; fix the file and it is read again.` Logged at most once an hour while the same failure lasts |
+| Authority dropped | `The new authority file {file} no longer holds the authority {subject}, which is still valid. It is used; if the file was cut short, copy it again.` |
+| Certificate expires soon | `The node certificate in {file} ends on {date}, in {days} days. Replace the file; the node reads it without a restart.` Logged once a day from 30 days before the end |
+| Certificate expired | `The node certificate in {file} ended on {date}. Peers and clients refuse it, and the node reports not ready. Replace the file.` Logged once a minute |
+| Distance check failed | `The distance functions gave wrong results on this machine: {detail}. Check the processor and the Java runtime, then restart.` |
 | Node down | `Node {id} unreachable for {seconds} s; marked down. Re-replicating {n} shards. Restart the node, or remove it if it will not return.` |
 | No re-replication target | `No node can take replicas of {n} shards; they stay under-replicated. Add a node.` |
 | Node removed (logged by the cluster) | `Node {id} was removed from the cluster; {n} shards may have lost acknowledged writes.` (the second part only when forced) |

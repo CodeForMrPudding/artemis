@@ -9,7 +9,7 @@ links:
   requirements: [REQ-001, REQ-004, REQ-005, REQ-021, REQ-026]
   decisions: [ADR-001, ADR-004, ADR-009, ADR-014, ADR-020]
   designs: [ARCH-001, DES-001, DES-002, DES-004, DES-005, DES-011, DES-013]
-  ux: [UX-001]
+  ux: [UX-001, UX-002]
   standards: [STD-003]
   plans: []
   test_specs: []
@@ -111,15 +111,18 @@ Register k of width W holds lanes k·W to k·W + W − 1. The steps of the tree 
 
 ### Choosing the implementation at start
 
-`math` takes the widest width that the processor offers (`FloatVector.SPECIES_PREFERRED`), among 512, 256 and 128 bits. It then compares that implementation with the plain one on 64 fixed pairs of vectors (proposed), and logs its choice.
+`math` takes the widest width that the processor offers (`FloatVector.SPECIES_PREFERRED`), among 512, 256 and 128 bits. A processor with wider registers, such as ARM SVE, gets the 512-bit version.
+
+**Known answers.** The build stores the bits that the plain version gives on 64 fixed pairs of vectors (proposed). The pairs cover all four metrics and every remainder from 0 to 31 after the last full group of 32. Some have products below the smallest normal float32. At start `math` runs the chosen implementation and the plain one on them and compares both with the stored bits. A processor or library that flushes small numbers to zero is found this way, because both versions would differ from the stored bits.
 
 | Case | What `math` does |
 |---|---|
 | The Vector API is missing: a virtual machine without `--add-modules jdk.incubator.vector`, or a native image without `-H:+VectorAPISupport` | Uses the plain version and logs a warning |
-| The comparison differs | Uses the plain version and logs an error |
+| The chosen implementation differs from the stored bits | Uses the plain version and logs an error |
+| The plain version differs from the stored bits | Start-up stops with "Distance check failed" of UX-002. This node would score differently from the others (REQ-004 AC6) |
 | A width below 128 bits | Uses the plain version |
 
-The metric `artemis_math_kernel` names the choice (DES-011). Results stay correct in every case, because every implementation gives the same bits. The plain version is only slower.
+The metric `artemis_math_kernel` names the choice (DES-011). Whenever the node runs, its results are the same as on other nodes, because every implementation it uses gave the stored bits. The plain version is only slower.
 
 The build of `node` turns on both options (ADR-014). Only `math` uses `jdk.incubator.vector`.
 
@@ -135,19 +138,19 @@ A float32 sum can overflow, and products below the smallest normal float32 lose 
 
 **Why 2⁻¹⁰⁰.** A product or square below the smallest float32 loses at most 2⁻¹⁵⁰. Over 4,096 components that is at most 2⁻¹³⁸, which is 3.6 × 10⁻¹² of a reference at 2⁻¹⁰⁰. A difference of two float32 numbers that is that small is exact, so `manhattan` needs no lower limit.
 
-The fallback is rare for embeddings: the trial found none in Gaussian and uniform data. Equal vectors under `l2` always fall back, because their sum is 0. A query equal to many stored vectors therefore costs more, and the deadline of DES-004 still holds.
+The fallback is rare for embeddings: the trial found none in Gaussian and uniform data. Equal vectors under `l2` always fall back, because their sum is 0. A query can cause it too: one with tiny components makes every product of magnitudes small, and one equal to many stored rows makes their `l2` sums 0. `artemis_math_fallbacks_total` counts fallbacks (DES-011).
 
 ### Error bound
 
 ADR-014 asks this design to show that the rounding error stays below the 1e-5 of REQ-005 AC5. Let u = 2⁻²⁴, and γₖ = k·u ÷ (1 − k·u). This is the bound for sums of Higham, *Accuracy and Stability of Numerical Algorithms*, 2nd edition, section 3.1.
 
-With n components, each lane adds m = ⌈n ÷ 32⌉ terms. Each term passes through at most m + 5 roundings: its own, m − 1 in its lane, and 5 in the tree. The first addition, to +0.0, is exact. A term of `l2` has one more, for the difference before the square.
+With n components, each lane adds m = ⌈n ÷ 32⌉ terms. Each term passes through at most m + 5 roundings: its own, m − 1 in its lane, and 5 in the tree. The first addition, to +0.0, is exact. A term of `l2` has two more, because the rounded difference is squared, so its error counts twice.
 
 | Metric | Bound, as REQ-005 AC5 measures it | n = 768 | n = 4,096 |
 |---|---|---|---|
 | `dot` | γ₍ₘ₊₅₎ · Σ\|aᵢbᵢ\|, which is at most γ₍ₘ₊₅₎ · ‖a‖ · ‖b‖ (Cauchy–Schwarz); relative to ‖a‖ · ‖b‖ | 1.73e-6 | 7.93e-6 |
 | `cosine` | The bound of `dot` divided by ‖a‖ · ‖b‖, and one float64 division; absolute | 1.73e-6 | 7.93e-6 |
-| `l2` | Every term is at least 0, so the sum has γ₍ₘ₊₆₎. The square root halves it; one rounding is added for safety. Relative | 9.54e-7 | 4.05e-6 |
+| `l2` | Every term is at least 0, so the sum has γ₍ₘ₊₇₎. The square root halves it, and is rounded once in float64. Relative | 9.24e-7 | 4.02e-6 |
 | `manhattan` | γ₍ₘ₊₅₎, every term at least 0; relative | 1.73e-6 | 7.93e-6 |
 
 The reference adds in float64, in order, with an error below 4,096 × 2⁻⁵³ ≈ 4.5 × 10⁻¹³. The magnitudes add less than 10⁻¹². The fallback has the same shape in float64, so its bound is about 1.5 × 10⁻¹⁴. Every bound is therefore below 1e-5 for every dimension up to 4,096 (REQ-001 AC4).
@@ -169,9 +172,9 @@ No error passed its bound. Real errors grow about with the square root of n, so 
 
 DES-004 builds and walks graphs on codes. `math` makes them and compares them:
 
-- **Scale** for `cosine`, `dot` and `l2`: the largest absolute component divided by 127, in float32. A vector of zeros has scale 0.
+- **Scale** for `cosine`, `dot` and `l2`: the largest absolute component divided by 127, in float32. A vector of zeros has scale 0. Any other vector gets at least the smallest positive float32, so tiny components still get codes.
 - **Code:** each component is divided by the scale in float32 and rounded, with ties to even. The result is kept within −127 to 127. With scale 0, every code is 0.
-- **Scale for `manhattan`,** one for each file: a histogram of the absolute components in 65,536 buckets, by the top 16 bits of their float32 bits. The scale is the upper edge of the bucket where the count reaches 99.9% (DES-004), divided by 127. It takes one pass, and the edge is within 1/128 of the true value.
+- **Scale for `manhattan`,** one for each file: a histogram of the absolute components in 65,536 buckets, by the top 16 bits of their float32 bits. The scale is the upper edge of the bucket where the count reaches 99.9% (DES-004), divided by 127. An edge above the largest float32 is taken as the largest float32. It takes one pass, and the edge is within 1/128 of the true value.
 - **Whole numbers:** Σcᵢdᵢ and Σ\|cᵢ − dᵢ\| in int32. Their largest values, 4,096 × 127² and 4,096 × 254, cannot overflow. Any order gives the same result, so these kernels need no fixed shape.
 
 An estimate only finds candidates; every score that leaves `index` comes from full vectors (DES-004). With C = Σcᵢdᵢ, s the scales and ‖x‖ the magnitudes that the `codes` file holds:
@@ -188,7 +191,7 @@ The code of a query follows the same rules. Under `manhattan` it uses the scale 
 
 ### Exact top-k
 
-`TopK` keeps the best k distances with their row numbers. It also keeps every entry whose distance equals the k-th, up to a limit of ties (10,000 in DES-004). Past the limit, ties are cut by row number, as DES-004 step 5 says.
+`TopK` keeps the best k distances with their row numbers. It also keeps every entry whose distance equals the k-th, up to a limit of ties (10,000 in DES-004). Past the limit, ties are cut by row number, as DES-004 step 5 says. That is the one case where equal scores are not ordered by key, outside REQ-004 AC6 and AC10; DES-002 names it, and DES-004 asks smari to confirm the limit.
 
 - A heap holds the best k, and a list holds the entries equal to the k-th. When the k-th improves, the list is cleared. Each offer costs O(log k).
 - Merging several `TopK` gives the same result as one over all entries, in any order. So the number of tasks and threads never changes a result.
@@ -216,7 +219,7 @@ The code of a query follows the same rules. Under `manhattan` it uses the scale 
 
 - **Data:** vectors pass through memory only. `math` logs no vector, component, code or score; it logs only its choice at start.
 - **Input:** dimensions and finite components are checked before `math` sees them (DES-002, DES-013). The Vector API checks the bounds of every load, so a wrong offset fails instead of reading other memory.
-- **Cost:** one comparison reads at most 4,096 components. Callers bound the number of comparisons and check the deadline (DES-004). A client that stores vectors with huge components can make every score fall back, about five times slower. The limits of DES-004 and the limits for each credential (DES-001) still hold.
+- **Cost:** one comparison reads at most 4,096 components. Callers bound the number of comparisons and check the deadline (DES-004). A client can make every score fall back: with stored vectors of huge components, or with a query as Fallback says. A fallback is about six times slower from memory, and up to 23 times in cache. An exact search over 1 million rows that all fall back then takes about 2 s of thread time instead of 0.32 s. The deadline, the limits of DES-004 and the limits for each credential (DES-001) still hold.
 - Access checks and audit happen in `api`.
 
 ## Failure handling
@@ -241,15 +244,15 @@ The code of a query follows the same rules. Under `manhattan` it uses the scale 
 | Fallback in float64, plain | 1,642 ns | 1,578 ns |
 | Codes, whole numbers | 103 ns | 127 ns |
 
-Reading memory sets the speed: a vector of 768 components is 3 KiB, so 319 ns is 9.6 GB per second. A version for each width is 20% faster in cache, so Artemis has one for each.
+Reading memory sets the speed: a vector of 768 components is 3 KiB, so 319 ns is 9.6 GB per second. On 256 bits, a version written for the width is 20% faster in cache, so Artemis has one for each width. The other widths are not measured.
 
 Budgets for one comparison at 768 dimensions (proposed):
 
 | Calculation | Budget |
 |---|---|
-| Full vector, from memory | 320 ns, which DES-004 relies on |
+| Full vector, from memory | 400 ns. DES-004 estimates with the 318 ns that the trials measured |
 | Full vector, in cache | 80 ns |
-| Code | 130 ns, which DES-004 relies on |
+| Code | 160 ns. DES-004 estimates with the 123 ns measured |
 | Plain version | 700 ns |
 | Fallback | 2 µs |
 | Comparison at start | 1 ms in total |
@@ -262,18 +265,21 @@ Budgets for one comparison at 768 dimensions (proposed):
 |---|---|---|
 | The same bits | REQ-004 AC6, AC10; ADR-014 | Each implementation against the plain one: dimensions from 1 to 4,096 with every remainder after 32, six kinds of data. On x86 with 256 and 512 bits and on ARM, on the virtual machine and in a native image |
 | Error bound | REQ-005 AC5 | Against the float64 reference at 1, 768 and 4,096 dimensions, with the six kinds of data of the trial. Each error is below its bound in the table |
-| Fallback | REQ-005 AC5 | Both sides of each limit: overflow in a product and in a sum; ‖a‖ · ‖b‖ just above and below 2⁻¹⁰⁰; equal vectors under `l2` |
+| Fallback | REQ-005 AC5 | Both sides of each limit: overflow in a product and in a sum; for `dot` and `cosine` ‖a‖ · ‖b‖ just above and below 2⁻¹⁰⁰; for `l2` the sum of squares just above and below 2⁻¹⁰⁰, and equal vectors |
 | Scores and order | REQ-005 AC1, AC2 | Each metric on small vectors with scores worked out by hand; better is higher or lower as the table says; −0.0 equals 0.0 |
 | Vectors of zeros | REQ-005 AC4 | A magnitude of 0 under cosine is refused |
 | Magnitude | DES-013 | `Magnitude.of` gives the same bits as the codec on the same vectors |
 | Codes | DES-004 | Ties to even, values kept within ±127, scale 0; the histogram against a sorted list, within 1/128; whole numbers against plain loops at their largest values |
 | `TopK` | REQ-004 AC6, AC10 | Against sorting all entries: many ties at the k-th place, the limit of ties, and merges in every order |
-| Choice at start | ADR-014 | Without the module, and with a comparison made to differ: the plain version, the log and the metric |
+| Choice at start | ADR-014 | Without the module, and with the chosen implementation made to differ: the plain version, the log and the metric. With the plain version made to differ: start-up stops |
+| Names of metrics | REQ-005 AC1; UX-001 | `Metric.parse` in any case; an unknown name gives empty |
+| Broken preconditions | STD-003 rule 3 | Different dimensions, magnitude 0 under cosine, a distance that is not a number: `IllegalArgumentException`; an offset past the segment: `IndexOutOfBoundsException` |
+| Estimates | DES-004 | Each formula of `Codes.estimate`, also the added component of `dot`, against the same distance from vectors whose components are whole multiples of the scale |
 | Budgets | REQ-021 AC2, AC3 | The table above, on the virtual machine and in a native image |
 
 ## Open questions
 
 - (smari) Confirm scores as float64 to clients and between nodes (proposed). With float32, a score too large for it would be infinite.
-- (smari) Confirm the limit of 2⁻¹⁰⁰ for the fallback and the 64 pairs compared at start (proposed).
+- (smari) Confirm the limit of 2⁻¹⁰⁰ for the fallback and the 64 pairs of known answers (proposed).
 - (smari) Confirm the performance budgets (proposed).
 - (smari) Where do the tests run on 512-bit hardware and on ARM? It is related to the open question of ARCH-001 on the reference cluster.

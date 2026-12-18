@@ -31,7 +31,7 @@ The `metadata` module keeps the cluster's own records: members, collections, sha
 | REQ-017 AC1 to AC12 | Credentials: permissions |
 | REQ-012 AC9 to AC12, AC14, AC15 | Removing nodes without a majority |
 | REQ-019 AC1 to AC4 | Allowances |
-| REQ-020 AC1 to AC9 | Audit events |
+| REQ-020 AC1 to AC10 | Audit events |
 | REQ-015 AC4, AC6 | Serving lease |
 
 **Words used here:**
@@ -376,7 +376,7 @@ Every command can be repeated: versions, ids and names make the second one chang
 | Removal without a majority | REQ-012 AC9 to AC12, AC14, AC15 | The simulator of ADR-006: 2 to 5 nodes, two removals at once, a crash after each step, nodes that return one by one and together |
 | Credentials | REQ-016 AC1 to AC4, AC6, AC9; REQ-017 AC1 to AC6, AC9 to AC12 | Each permission against each operation; timing of right and wrong secrets; search for secrets in logs and files |
 | Allowances | REQ-019 AC1 to AC4 | Many nodes against one limit, with leader changes; the sum never passes the limit as stated above |
-| Audit | REQ-020 AC1 to AC9; REQ-017 AC4 | Each operation gives its event; floods; a full local file; crashes between copying and dropping; removal by age |
+| Audit | REQ-020 AC1 to AC10; REQ-017 AC4 | Each operation gives its event; floods; a full local file; crashes between copying and dropping; removal by age. With `audit/` unwritable, a caller without access gets `COLLECTION_NOT_FOUND`, the same as for a missing name, and the refusal is counted |
 | Budgets | — | Benchmarks with 100,000 shards and 10,000 credentials |
 
 ## Open questions

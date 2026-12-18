@@ -159,6 +159,7 @@ A piece of a snapshot whose checksum fails ends the transfer, and the receiver s
 
 ### Deadlines and retries
 
+- A call carries the request id and the trace context of DES-011 in the gRPC metadata keys `artemis-request-id` and `traceparent`. The receiver accepts a request id of 26 base32 characters and a `traceparent` of the W3C form, 55 characters; another value is dropped and the call goes on.
 - A call carries a deadline. It is the caller's deadline less 5 ms for the way back (proposed). A call with less than 10 ms left is not sent and fails with `DeadlinePassed`.
 - `transport` tells the caller which of two things happened. `NotSent`: no connection existed, so nothing left the node. `AnswerLost`: the call was sent, and the connection broke or the deadline passed before an answer came.
 - Only calls marked "repeated" in the table are sent again, and only after `NotSent` or `AnswerLost`. They are sent at most twice more, after 10 ms and 100 ms (proposed). A call to a node with no open connection fails with `NotSent` at once, so the caller can try another node.

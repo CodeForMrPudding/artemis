@@ -189,6 +189,7 @@ flowchart TB
 | Data directory | "Data directory in use", "No hard links", "Unknown file version", "Node id does not match" (the data directory names another node) |
 | Identity | "Former member returns" (the node was removed, DES-009) |
 | Ports | "Invalid setting value", naming the address that could not be bound |
+| Distances | "Distance check failed", when the plain distance functions differ from their known answers (DES-003) |
 | Memory | "Invalid setting value" for `artemis.storage.memory-mib`, when it is not below the machine's memory or above the limit of direct memory (ADR-004) |
 
 - **Identity never waits for a majority.** A node that knows its identity goes on to the node port and the client port at once. Asking the members (DES-009) goes on in the background; until it ends the node has no lease.

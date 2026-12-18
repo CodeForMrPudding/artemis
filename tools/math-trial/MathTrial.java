@@ -248,8 +248,9 @@ public final class MathTrial {
         String[] metrics = {"dot (to |a||b|)", "l2 (relative)", "manhattan (relative)", "cosine (absolute)"};
         for (int dim : new int[] {768, 4096}) {
             int m = (dim + 31) / 32;
-            // Roundings each term can pass through: its own, m - 1 in its lane, 5 in the tree; l2 adds the square.
-            double gDot = gamma(m + 5), gL1 = gamma(m + 5), gL2 = gamma(m + 6) / 2 + Math.scalb(1.0, -24);
+            // Roundings each term can pass through: its own, m - 1 in its lane, 5 in the tree. In l2 the rounded
+            // difference is squared, so it counts twice; the square root halves the error and rounds once in float64.
+            double gDot = gamma(m + 5), gL1 = gamma(m + 5), gL2 = gamma(m + 7) / 2 + Math.scalb(1.0, -53);
             double[] bound = {gDot, gL2, gL1, gDot + Math.scalb(1.0, -52)};
             System.out.printf("dimension %d: bounds dot %.2e, l2 %.2e, manhattan %.2e, cosine %.2e%n", dim, bound[0], bound[1], bound[2], bound[3]);
             float[] a = new float[dim], b = new float[dim];
