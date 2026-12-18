@@ -22,16 +22,16 @@ UX-002 is the full contract: every setting, operation, state and message. This g
 ### Plan the nodes
 
 1. **Operating system:** run production on Linux (ADR-001). Windows and macOS are for development only, because they do not sync a directory after a rename.
-2. **Disk:** give each node one data directory on a local disk, such as NVMe, with a file system that has hard links, such as ext4 or XFS. Only the user that runs Artemis may read it. Keep at least 120 GiB, so the reserve for compaction fits.
-3. **Memory:** set `artemis.storage.memory-mib`, at least 1,024. By default it is half of the machine's memory; the Java heap and waiting writes come on top. The recommended total will be set from measurements of the first builds.
-4. **Nodes:** run at least 3 nodes for 3 replicas, the default. Give each node a `artemis.cluster.failure-domain` label, such as its zone, when you have several. Use the same number of nodes in each domain, or the smallest domain limits capacity.
+2. **Disk:** give each node one data directory on a local disk, such as NVMe, with a file system that has hard links, such as ext4 or XFS. Only the user that runs Artemis may read it. Keep at least 120 GiB, so the reserve for compaction fits. Data on disk is not encrypted in v1; use disk encryption where you need it.
+3. **Memory:** set `artemis.storage.memory-mib`, at least 1,024. By default it is half of the machine's memory; the Java heap and waiting writes come on top.
+4. **Nodes:** run at least 3 nodes for 3 replicas, the default. Set `artemis.cluster.replication-factor` before the cluster forms: it is read once then and never changes. Give each node a `artemis.cluster.failure-domain` label, such as its zone, when you have several. Use the same number of nodes in each domain, or the smallest domain limits capacity.
 5. **Network:** open three ports on each node:
 
    | Port | Default | Who may reach it |
    |---|---|---|
    | Client, `artemis.client.address` | 7700 | Applications and operators |
    | Node, `artemis.cluster.address` | 7701 | Other nodes only |
-   | Monitoring, `artemis.monitoring.port` | 9090 | Your monitoring hosts only. It has no credential and no TLS |
+   | Monitoring, `artemis.monitoring.port` | 9090 | Your monitoring hosts and load balancers only. It has no credential and no TLS, and shows node ids, shard ids and counts; keep it on a private network |
 
 6. **Floods:** a node limits connections and handshakes from each address, but many addresses together can still fill it. Put the client port behind a firewall or load balancer that limits them, and keep a path for operators that bypasses it.
 
@@ -39,7 +39,7 @@ UX-002 is the full contract: every setting, operation, state and message. This g
 
 1. Create a certificate authority for the cluster. Keep its private key off the nodes.
 2. For each node, issue a certificate that names it in a Subject Alternative Name `urn:artemis:node:<node id>`. Add the DNS names or addresses that clients use, as usual for TLS.
-3. Give each node its certificate with the chain to the authority, its private key in PKCS#8, and the authority file:
+3. Give each node its certificate with the chain to the authority, its private key in PKCS#8, and the authority file. Only the user that runs Artemis may read the key and the configuration files, which also hold secrets:
 
    ```yaml
    artemis:
@@ -64,11 +64,12 @@ UX-002 is the full contract: every setting, operation, state and message. This g
 
 1. Generate a random secret of 32 to 256 printable ASCII bytes, without spaces, not starting with `artemis_`. For example: `openssl rand -base64 48`.
 2. Put the same secret in `artemis.security.initial-admin-secret` on every node that forms the cluster.
-3. List all of them in `artemis.cluster.seeds` on each node, with their node port addresses.
+3. On each node, set `artemis.cluster.node-id` to the id in its certificate, and list all the nodes in `artemis.cluster.seeds`, with their node port addresses. Set `artemis.cluster.advertised-address` when other nodes reach this one at another address than its host name.
 4. Start the nodes, in any order.
 5. Connect with the secret as your API key. It is the credential `initial-admin`, holding cluster admin.
-6. Call `CreateCredential` with `cluster_admin: true` for yourself. **Copy `secret` at once:** it is shown only once, and Artemis keeps only a hash.
-7. Revoke `initial-admin` with `RevokeCredential`, and remove the setting from every node.
+6. Call `CreateCredential` with `cluster_admin: true` for yourself. **Copy `secret` at once:** it is shown only once, and Artemis keeps only a hash. On `TIMEOUT`, follow the `CreateCredential` row of "When something fails".
+7. Check the new credential with `GetMyPermissions`.
+8. Revoke `initial-admin` with `RevokeCredential`. Remove the setting from every node, and from shell history and deployment tools.
 
 **Result:** `GetClusterStatus` lists every node `up`. With 3 or more nodes, no shard is under-replicated.
 
@@ -76,7 +77,7 @@ A node with no seeds forms a cluster of its own. Give every node seeds once the 
 
 ### Add a node
 
-1. Issue its certificate, and start it with the address of any member in `artemis.cluster.seeds`.
+1. Issue its certificate, set `artemis.cluster.node-id` to its id, and start it with the address of any member in `artemis.cluster.seeds`.
 
 **Result:** it goes `joining`, then `up`. Data moves to it until each node holds within 10% of the mean, at most `artemis.rebalance.max-rate-mib-per-s` per node, 50 MiB/s by default. Imbalances shorter than `artemis.rebalance.settle-minutes`, 5 by default, move nothing.
 
@@ -88,7 +89,7 @@ A node with no seeds forms a cluster of its own. Give every node seeds once the 
 
 ### Monitor and trace
 
-1. Scrape `/metrics` on the monitoring port of every node, in Prometheus format. The metrics are listed in DES-011.
+1. Scrape `/metrics` on the monitoring port of every node, in Prometheus format. Watch at least `artemis_requests_total` and `artemis_request_duration_seconds` by operation and code, `artemis_replicas` by state, `artemis_disk_state`, `artemis_lease_valid` and `artemis_node_ready`. DES-011 lists every metric.
 2. Point load balancers and orchestrators at `/health/ready` for readiness, and `/health/live` for liveness.
 3. Collect each node's standard output: one JSON line per event, with `request_id` on every line of a request.
 4. To trace, set `artemis.observability.trace-endpoint` to an OTLP collector over `https`, and `artemis.observability.trace-sample-rate`, 0.01 by default.
@@ -118,7 +119,9 @@ A node with no seeds forms a cluster of its own. Give every node seeds once the 
 1. Keep `artemis.storage.sync-policy: per-write`, the default, unless you accept losing data on a power loss.
 2. With `interval`, `artemis.storage.sync-interval-ms` sets the interval, 10 ms by default, from 1 to 1,000.
 
-**Result:** "Node ready" names the policy. Under `interval`, a process crash loses nothing, but **a power loss can lose up to one interval of acknowledged writes on that node** (REQ-009 AC7). A write is lost only when every replica that held it loses power within that interval. Spread replicas over failure domains with separate power to make that unlikely.
+**Result:** "Node ready" names the policy. Under `interval`, a process crash loses nothing, but **a single-node power loss can lose at most the writes that node acknowledged during the last sync interval** (REQ-009 AC7). Spread replicas over failure domains with separate power.
+
+After a power loss under `interval`, a replica cannot prove its log is whole and does not count until it catches up (ADR-016). When many nodes lose power at once, a shard may wait until all its replicas return; remove a node that never returns, as in "Remove a dead node".
 
 ### Decommission a node
 
@@ -126,7 +129,7 @@ A node with no seeds forms a cluster of its own. Give every node seeds once the 
 2. Call it again to follow `replicas_remaining`, until `safe_to_remove: true` and the log says "Decommission done".
 3. Stop the node, and clear its data directory before it is used again.
 
-**Result:** no shard has fewer replicas during the move. `CancelDecommission` stops it while the node is `leaving`. With too few other nodes up, it is refused with `DECOMMISSION_WOULD_UNDER_REPLICATE`.
+**Result:** no shard has fewer replicas during the move. `CancelDecommission` stops it while the node is `leaving`. With too few other nodes up, it is refused with `DECOMMISSION_WOULD_UNDER_REPLICATE`. When `waiting_reason` is set, no node can take the rest: bring up or add a node, or cancel. A node that goes down while leaving returns `up`, with "Decommission cancelled by an outage"; request it again.
 
 ### Ride out a node failure
 
@@ -140,8 +143,9 @@ Nothing is needed at first. Shards whose leader was on the node accept writes ag
 1. Make sure the node is really off and will not come back. A network fault can make a running node look `down`; removing nodes on both sides of a split network leaves two clusters.
 2. Call `RemoveNode` with its id. When no acknowledged write can be lost, it is removed and its shards accept writes again.
 3. Otherwise you get `REMOVAL_WOULD_LOSE_DATA` with the shards at risk and a `confirmation`. Bringing back one of the listed down nodes is better than going on.
-4. To go on anyway, call `RemoveNode` again with that `confirmation`. Each listed shard continues from its most complete healthy replica, or starts empty.
-5. Keep every removed node off, or clear its data directory before it starts. One that reaches the cluster stops by itself, with "Former member returns".
+4. To go on anyway, call `RemoveNode` again with that `confirmation`. Each listed shard continues from its most complete healthy replica, or starts empty. Its copies on every `down` node are given up, also on nodes not removed yet. If the list has changed meanwhile, the call is refused again with the new list. `cluster_records_at_risk` says when the cluster's own records may lose changes too.
+5. Repeat for each other dead node.
+6. Keep every removed node off, or clear its data directory before it starts. One that reaches the cluster stops by itself, with "Former member returns". Several removed nodes that return together and cannot reach the cluster may serve their old data.
 
 Without a majority of the cluster's records, `GetClusterStatus` and `RemoveNode` still work on a node you reach directly, with a cluster admin or the recovery secret.
 
@@ -155,18 +159,42 @@ Without a majority of the cluster's records, `GetClusterStatus` and `RemoveNode`
 
 ### Rotate certificates
 
-1. To change the authority, first add the new authority to `artemis.tls.ca` on every node, keeping the old one.
-2. Replace each node's certificate and key files. The node reads them within 10 s, without a restart, and logs "Certificate reloaded".
-3. Once every node uses a certificate of the new authority, remove the old authority from the file.
+To renew certificates from the same authority, replace each node's certificate and key files. The node reads them within 10 s, without a restart, and logs "Certificate reloaded".
 
-**Result:** no request fails. The log warns once a day from 30 days before a certificate ends; after it ends the node reports not ready.
+To change the authority:
+
+1. Make every client trust both the old and the new authority.
+2. Add the new authority to `artemis.tls.ca` on every node, keeping the old one. Wait until every node has logged "Certificate reloaded", and none "Certificate reload failed".
+3. Replace the certificate and key of one node at a time, with ones from the new authority. Wait for "Certificate reloaded" on each before the next.
+4. When every node uses the new authority, wait at least 1 hour, then remove the old authority from the file on every node and from the clients.
+
+**Result:** no restart. New connections use the new certificate at once; an open client connection keeps the old one until it closes, at most 1 hour later. Removing the old authority closes every connection that still depends on it. The log warns once a day from 30 days before a certificate ends; after it ends the node reports not ready.
+
+### Replace the authority after a stolen certificate
+
+A stolen node certificate and key can join the cluster as a new member, also after you removed that node and cleared its data. Only a new authority stops them.
+
+1. Make a new authority and new certificates for every node.
+2. Change to them as in "Rotate certificates".
+3. Remove the old authority as soon as every node uses the new one.
+4. Read `node.join` events with `ReadAuditLog` to see whether the stolen certificate joined, and remove any such node.
+
+### Replace a failing disk
+
+A disk that reports write or sync errors, or I/O errors, is replaced, not reused. If it failed so badly that a replica could not record its damage, and later works again, Artemis would trust that replica (ADR-016).
+
+1. Stop the node.
+2. Replace the disk, and give the node an empty data directory.
+3. Start the node with the same node id and certificate.
+
+**Result:** the node rejoins under its id. Its replicas count as damaged and are rebuilt from the other replicas.
 
 ### Review the audit log
 
 1. Call `ReadAuditLog` with `since` and `until`, and optionally `identity` and `operation`.
 2. Follow `next_cursor` for more.
 
-**Result:** who changed what, failed logins and refusals, kept for 90 days (`artemis.audit.retention-days`). Floods appear as combined events with a `count`.
+**Result:** who changed what, failed logins and refusals, kept for 90 days (`artemis.audit.retention-days`). Floods appear as combined events with a `count`. Look for `auth.failed` and `permission.denied`; a request answered `COLLECTION_NOT_FOUND` because of missing access is recorded as `permission.denied`. UX-002 lists every `operation` value.
 
 ### Restart after a crash
 
@@ -178,7 +206,7 @@ Without a majority of the cluster's records, `GetClusterStatus` and `RemoveNode`
 
 If no copy of the cluster's own records is whole, a removal is refused and the cluster cannot go on.
 
-1. Keep the old data directories as they are.
+1. Stop every old node, and keep its data directory as it is. Never start an old node again while the new cluster runs.
 2. Form a new cluster with new data directories, as above.
 3. Load the data into it again from your source of truth.
 
@@ -189,6 +217,8 @@ Every message of UX-002 names its fix. The ones below need more than the message
 | Message or code | What it means | What to do |
 |---|---|---|
 | Unknown setting, Invalid setting value, Invalid secret, Node id missing | A setting is wrong; the node does not start | Fix the named setting and restart |
+| No first credential | Every request gets `UNAUTHENTICATED` | Set `artemis.security.initial-admin-secret` and restart a node |
+| Replication factor differs | The node's setting differs from the cluster's, which is fixed | Make the setting match; the cluster's value is used |
 | Certificate setting missing, Certificate unreadable at start, Certificate expired at start, Certificate not yet valid, Certificate of another authority, Key does not match, Certificate names no node, Node id does not match | The node's certificate files are wrong | Fix the named file, as in "Make certificates", and restart |
 | Data directory in use | Another process holds the directory | Stop it, or use another directory |
 | No hard links | The file system cannot split shards | Use ext4, XFS or another with hard links |
@@ -211,6 +241,10 @@ Every message of UX-002 names its fix. The ones below need more than the message
 | Shard metrics left out | More than 5,000 replicas on one node | Totals still work; add nodes to spread replicas |
 | `NODE_NOT_DOWN` | The node is not `down` | Wait 30 s after it stopped, or decommission a running node |
 | `NODE_NOT_UP` | The node is not `up` | Wait until a joining node is up; remove a down one |
+| Decommission cancelled by an outage | The node went down while leaving and came back | Request the decommission again |
+| Node removed | A removal finished; a forced one names the shards that may have lost writes | Check those collections against your source of truth |
+| `NODE_NOT_FOUND`, `CREDENTIAL_NOT_FOUND`, `CREDENTIAL_EXISTS`, `INVALID_PERMISSION` | A wrong node id, credential id, name or permission | Check it with `GetClusterStatus` or `ListCredentials` |
+| Write or sync errors, I/O errors of a disk | The disk is failing | Replace it, as in "Replace a failing disk" |
 | `DECOMMISSION_WOULD_UNDER_REPLICATE` | Too few other nodes are up | Bring up or add nodes first |
 | `REMOVAL_WOULD_LOSE_DATA` | Removing could lose acknowledged writes | Bring back a listed node; or confirm, as in "Remove a dead node" |
 | `LAST_CLUSTER_ADMIN` | No cluster admin would remain | Give another credential cluster admin first |

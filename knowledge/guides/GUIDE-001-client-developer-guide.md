@@ -32,12 +32,15 @@ Artemis speaks gRPC over TLS 1.3, in the package `artemis.v1` (ADR-010). Every o
    authorization: artemis_<credential id>_<secret>
    ```
 
-3. Set a deadline on each call with `deadline_ms`, or rely on the default of 30 s. A gRPC deadline alone also works: the node then ends the request 100 ms before it.
-4. Call `GetMyPermissions`.
+3. Raise your gRPC client's maximum size of a received message to 64 MiB. Client libraries refuse more than 4 MiB by default, while a search answer may be up to 64 MiB.
+4. Set a deadline on each call with `deadline_ms`, or rely on the default of 30 s. A gRPC deadline alone also works: the node then ends the request 100 ms before it.
+5. Call `GetMyPermissions`.
 
 **Result:** your `credential_id`, whether you hold cluster admin, and your permissions on each collection. Every response carries a `request_id`; keep it when you report a problem.
 
 Only a node in development mode accepts plaintext connections. Never use it in production; a production node closes a plaintext connection before any request.
+
+**Keep the key secret.** Read it from a secret store or the environment, never from source code. Never log it, put it in a URL, or turn off the check of the server's certificate. Over a plaintext connection in development mode, the key travels in clear.
 
 ### Create a collection
 
@@ -48,7 +51,7 @@ You need cluster admin. Ask an operator if you do not hold it.
 3. Choose the default metric: `cosine`, `l2`, `dot` or `manhattan`. Use the one your embedding model was trained for.
 4. Call `CreateCollection` with `name`, `dimension`, `metric`, and optionally `search_effort` from 1 to 10 (default 5).
 
-**Result:** the collection's description, with `record_count: 0`. Every node knows it when the call returns.
+**Result:** the collection's description, with `record_count: 0`. Every node that serves requests knows it when the call returns.
 
 ### Write, read and delete records
 
@@ -60,7 +63,7 @@ You need cluster admin. Ask an operator if you do not hold it.
 2. Call `Get` with `collection` and `key`.
 3. Call `Delete` with `collection` and `key`.
 
-**Result:** `Put` returns once a majority of the shard's replicas hold the record durably. A `Put` to an existing key replaces the whole record. `Get` returns `found: true` with the record exactly as written, every float bit for bit, or `found: false`. `Delete` succeeds also for a key that does not exist.
+**Result:** `Put` returns once a majority of the shard's replicas hold the record durably under the cluster's sync policy. Under `per-write`, the default, that survives a power loss; under `interval`, a power loss can lose up to one interval of writes. Ask your operator which policy runs. A `Put` to an existing key replaces the whole record. `Get` returns `found: true` with the record exactly as written, every float bit for bit, or `found: false`. `Delete` succeeds also for a key that does not exist.
 
 A key read always sees every write acknowledged before it began, and says `consistency: strong`.
 
@@ -128,9 +131,11 @@ GET [0.12, 0.98, -0.31] WITH BOUNDED, EFFORT 8
 
 Read `code` and `retryable` from the error, never the message text. `request_id` identifies the request in the node's logs.
 
-**Retry only what is retryable.** Wait with exponential backoff from about 100 ms, with some randomness, and stop at your own deadline. Where an error gives `retry_after_ms`, wait that long.
+**Retry only what is retryable.** Wait with exponential backoff and some randomness, starting at about 100 ms as a suggestion, and stop at your own deadline. Where an error gives `retry_after_ms`, wait that long.
 
-**Writes are safe to repeat.** A put or delete applied twice gives the same state, so retry after `TIMEOUT` or a lost connection. `CreateCollection` and `DropCollection` may answer `COLLECTION_EXISTS` or `COLLECTION_NOT_FOUND` on the retry when the first attempt succeeded; describe the collection to check.
+**Writes are safe to repeat.** A put or delete applied twice gives the same state, so retry after `TIMEOUT` or a lost connection. A write whose outcome is unknown may still be applied later, so repeat it until it succeeds before you send a newer write to the same key; otherwise the old value can come back.
+
+`CreateCollection` and `DropCollection` may answer `COLLECTION_EXISTS` or `COLLECTION_NOT_FOUND` on the retry when the first attempt succeeded. Another client may also have created the collection, so describe it and check its settings before using it.
 
 | Code | Retry? | What it means | What to do |
 |---|---|---|---|
@@ -148,11 +153,13 @@ Read `code` and `retryable` from the error, never the message text. `request_id`
 | `RATE_LIMITED`, `REQUEST_QUOTA_EXCEEDED` | Yes | Your credential's rate or daily quota | Wait `retry_after_ms`; the daily quota resets at 00:00 UTC |
 | `OVERLOADED` | Yes | The node is too busy | Back off, or try another node |
 | `UNAVAILABLE` | Yes | Named shards cannot serve now, or the node cannot confirm the cluster's records | Retry; for a search, `allow_partial` returns what the other shards found |
-| `TIMEOUT` | Yes | The deadline passed. With `outcome_unknown: true`, a write may have been applied | Retry; a repeated put or delete is safe |
+| `TIMEOUT` | Yes, except for `CreateCredential` (GUIDE-002) | The deadline passed. With `outcome_unknown: true`, a write may have been applied | Retry; a repeated put or delete is safe |
 | `INTERNAL` | No | An error in Artemis | Report the `request_id` to your operator |
 
 **A lost connection** during a write leaves its outcome unknown, as `TIMEOUT` does. Send the write again.
 
 **A failed TLS handshake** usually means a plaintext client, or a client that does not trust the cluster's authority.
+
+**A client error about message size** below 64 MiB comes from the client's own limit; raise it as in "Connect".
 
 **Searches that miss recent writes** use `bounded` consistency, which may lag by up to 1 s. Use `strong` when a search must see every acknowledged write.
