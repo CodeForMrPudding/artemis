@@ -6,7 +6,7 @@ status: draft
 owner: smari
 created: 2026-12-18
 links:
-  requirements: [REQ-011, REQ-012, REQ-014, REQ-015, REQ-020]
+  requirements: [REQ-009, REQ-011, REQ-012, REQ-014, REQ-015, REQ-020]
   designs: [DES-008]
   ux: [UX-002]
   changes: [CR-002]
@@ -25,6 +25,7 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 
 | Acceptance criterion | Cases |
 |---|---|
+| REQ-009 AC4 | U-1 |
 | REQ-011 AC1 | U-2 |
 | REQ-011 AC8 | U-2 |
 | REQ-011 AC9 | U-2 |
@@ -46,6 +47,7 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | REQ-014 AC3 | UC-4; joining itself is in TST-009 U-6 and TST-010 F-2 |
 | REQ-014 AC4 | U-1, U-8 |
 | REQ-014 AC5 | U-6 |
+| REQ-014 AC6 | S-1 |
 | REQ-014 AC8 | U-8 |
 | REQ-014 AC9 | U-8 |
 | REQ-015 AC4 | U-1 |
@@ -64,14 +66,14 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | U-5a | Rebalancing rules | Nodes with 9 and 10 replicas; data 10% and 11% above the mean; failure domains with equal and unequal numbers of nodes; a node at 6% and at 5% of the mean; many plans at once; leaders spread unevenly | No moves under 10 replicas; a move only above 10%, until within 5%; groups by domain only when domains differ in size; at most 2 moves and 4 snapshots for each node; the replica whose size brings both closest to the mean; at most one handover per second |
 | U-6 | Decommissioning | Too few other nodes up; progress; cancel at each step; the node goes down while leaving; an unknown node; a node that is not `up` | `DECOMMISSION_WOULD_UNDER_REPLICATE` with both numbers; `replicas_remaining` falls; cancel makes it `up` again; no shard ever has fewer replicas than before; `NODE_NOT_FOUND`; `NODE_NOT_UP` |
 | U-7 | Removing a dead node | The simulator of ADR-006 with every rule of DES-007: clusters of 2 and 3, replicas behind, interval sync, several dead nodes, removals one after another; a node that is not `down`; an unknown node; a repeat after success | Safe removals go ahead; others are refused with `REMOVAL_WOULD_LOSE_DATA` and the shards at risk; a forced removal settles every listed shard, which accepts writes again; `NODE_NOT_DOWN`; `NODE_NOT_FOUND`; `NODE_NOT_FOUND` |
-| U-7a | Removal step 4, the wait | `continueFrom` called before 10 s on the steady clock since the command was seen committed, or since the coordinator's election; a coordinator elected at each point; a new coordinator after a crash | A call at 9.9 s fails the test; the coordinator waits both 10 s; a new coordinator waits again |
+| U-7a | Removal step 4, the wait | `continueFrom` at 9.9 s and 10 s on the steady clock since the command was seen committed, and since the coordinator's election; a coordinator elected at each point; a new coordinator after a crash | A call at 9.9 s fails the test; at 10 s after both it goes ahead; a new coordinator waits again |
 | U-7b | Removal step 2, versions | The versions named in the command move; plans of shards that kept a majority change | The call starts again from step 1 in the first case only |
 | U-7c | A shard that starts empty | No healthy replica is left | It starts empty and gets a new replica at once |
 | U-7d | The chosen replica | Replicas `whole`, `unproven`, `damaged` and `new` with logs of different length | The most complete among `whole` and `unproven`; never `damaged` or `new` |
 | U-8 | Status | Each count against a known cluster; more than 1,000 problem shards | Every member with state, replica count and data size; the counts of under-replicated, unavailable and damaged shards; up to 1,000 named and a note when there are more |
 | U-9 | Status without a majority | On a voter and on another node | `no_majority` and the last known numbers |
 | U-10 | Audit | Decommission, cancel, removal and forced removal | Each writes its event in the same command, with the confirmation and without the list of shards |
-| U-11 | Confirmation | The list changes between two removal calls | `REMOVAL_WOULD_LOSE_DATA` with the new list; the old confirmation does not work |
+| U-11 | Confirmation | Each part of the hash changed in turn between two removal calls: the node, the records epoch, the other down nodes, a shard's epoch, whether it starts empty, the replica it continues from; then a change elsewhere in the records | Each part gives `REMOVAL_WOULD_LOSE_DATA` with the new list, and the old confirmation does not work; the change elsewhere does not change it |
 | U-12 | Failures that last | More than half the nodes fail in one fault and stay down | No one is marked down during the first 30 s of a new coordinator, nor for 5 minutes during the hold; after that they are marked down and can be removed |
 | U-13 | Plans | A target fails; a source fails before the joint change; a target's disk becomes `LOW` | The plan picks another target, becomes a replacement, or stops new moves to that node |
 | U-14 | Plans that cannot go on | A shard without a majority with a plan; a replica that does not answer during removal; the node of a chosen replica fails after the removal command | The plan waits and status shows the shard unavailable; the replica counts as down, which may give `WouldLoseData`; the shard waits, and removing that node too chooses again |

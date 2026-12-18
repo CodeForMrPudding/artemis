@@ -33,9 +33,9 @@ Each flow lists its criteria in UX-001 and UX-002; the use case of a flow covers
 | REQ-009 AC6 | P-4 |
 | REQ-009 AC7 | I-2, UC-O8 |
 | REQ-009 AC8 | UC-O7 |
-| REQ-010 AC1 | UC-O3 |
+| REQ-010 AC1 | I-3 |
 | REQ-010 AC2 | P-5 |
-| REQ-010 AC3 | I-3 |
+| REQ-010 AC3 | I-3, I-3a |
 | REQ-010 AC5 | I-8 |
 | REQ-010 AC6 | I-8 |
 | REQ-011 AC2 | I-1 |
@@ -92,7 +92,7 @@ The checker states these rules and reports every history that breaks one:
 | H-2 Strong search | A strong search misses an eligible record acknowledged before it was sent, or returns one deleted before it was sent (REQ-013 AC2) |
 | H-3 Bounded search | A bounded search misses a record acknowledged at least 1 s before it was sent (REQ-013 AC3) |
 | H-4 Consistency named | A response does not name the consistency it was served at (REQ-013 AC4) |
-| H-5 Nothing lost | After the faults end and the cluster heals, a read of every key acknowledged in the run gives its last value, or one of the unknown outcomes after it |
+| H-5 Nothing lost | After the faults end and the cluster heals, a read of every key acknowledged in the run gives its last value, or one of the unknown outcomes after it. Under interval sync, a write may be missing only if every replica that held it lost power within one interval after confirming it |
 | H-6 One leader | Two replicas of one shard accepted writes, or served strong reads, in overlapping times for one epoch; nodes record each acceptance with term and epoch for this rule |
 
 Every fault schedule comes from a seed. A failure prints the seed and the schedule, and one command runs it again.
@@ -101,9 +101,10 @@ Every fault schedule comes from a seed. A failure prints the seed and the schedu
 
 | Case | Components or systems | Checks | Expected |
 |---|---|---|---|
-| I-1 | Five nodes, 3 replicas, clients writing and searching | Kill, and in another run stop gracefully, a node, a shard leader, and the leader of the records group, one at a time. Cut both followers of a shard off while a client writes to it | H-1 to H-6 hold. Every shard accepts writes again within 10 s. With both followers cut off, no write is acknowledged |
-| I-2 | Five nodes in virtual machines whose power can be cut | Kill processes and cut power of one, two and all nodes, under per-write and interval sync | Per-write: H-5 holds. Interval: a kill loses nothing; a power cut loses at most the writes each cut node confirmed in its last interval, and a write stays acknowledged only if a majority still holds it, unless every holder lost it to the cut |
-| I-3 | Three nodes | Load a collection past the split threshold while clients write, read and search; kill the shard leader during the split | It splits; H-1 to H-5 hold; no request fails, or waits over 1 s longer than its p99 before the split |
+| I-1 | Five nodes, 3 replicas, clients writing and searching | Kill, and in another run stop gracefully, a node, a shard leader, and the leader of the records group, one at a time. Cut both followers of a shard off while a client writes to it. Damage a replica and let it rebuild while writes go on | H-1 to H-6 hold. Every shard accepts writes again within 10 s. With both followers cut off, no write is acknowledged. A rebuilding replica never counts towards a majority (TST-007 U-6e) |
+| I-2 | Five nodes in virtual machines whose power can be cut | Kill processes and cut power of one, two and all nodes, under per-write and under interval sync at 10 ms | Per-write: H-5 holds. Interval: a kill loses nothing; a power cut loses at most the writes each cut node confirmed in its last interval, and a write stays acknowledged only if a majority still holds it, unless every holder lost it to the cut |
+| I-3 | Three nodes | Load a collection past the split threshold while clients write, read and search | It splits, and its shards end on several nodes; H-1 to H-5 hold; no request fails, or waits over 1 s longer than its p99 before the split |
+| I-3a | Three nodes | The same, with the shard leader killed during the split | H-1 to H-5 hold; writes resume within 10 s; the split completes or resumes |
 | I-4 | Recorded histories under faults | From the seed: network cuts, one-way and partial partitions, leader changes, splits and moves, kills during a split and a move, one node's clock stepped by hours and drifting, and a process paused longer than its lease | H-1 to H-6 hold for every schedule |
 | I-5 | Removed nodes | Decommission and remove nodes; bring them back with their old data, under recorded histories | They serve nothing once they reach a member and cannot rejoin until their data is cleared; H-1 to H-6 hold |
 | I-6 | The crash simulator of TST-005 on every node of a test cluster | Every crash point of TST-005 C-1 to C-20 and TST-007 C-1 to C-13, on one node at a time while the others run | After catch-up, every replica of each shard has the same digest of records and counts, and H-5 holds |
@@ -143,23 +144,23 @@ Each case runs its flow through the public ports of a cluster of the native imag
 | UC-F2 | UX-001 F2 Put a record | Put with metadata and payload; each invalid input; past a storage quota; to a missing collection | Success after a majority holds it; `INVALID_KEY`, `DIMENSION_MISMATCH`, `NON_FINITE_COMPONENT`, `METADATA_TOO_LARGE`, `PAYLOAD_TOO_LARGE`; `STORAGE_QUOTA_EXCEEDED`; `COLLECTION_NOT_FOUND` |
 | UC-F3 | UX-001 F3 Read by key | Read existing, missing and deleted keys through every node; a missing collection | The record with `strong`; not found, distinct from an error; `COLLECTION_NOT_FOUND` |
 | UC-F4 | UX-001 F4 Delete a record | Delete existing and missing keys, twice | Success each time; a later read gives not found |
-| UC-F5 | UX-001 F5 Search | Each metric, exact and approximate, each effort, strong and bounded, with vectors and payloads; an unknown metric; an all-zero query under cosine; k of 0 and 1,001 | Results ordered, with metric, mode and consistency named; `UNKNOWN_METRIC` listing the metrics; `ZERO_VECTOR`; `INVALID_TOP_K` |
-| UC-F6 | UX-001 F6 Filtered search | One to five conditions, unknown fields, values that differ in case | Only matching records; an empty result for an unknown field |
-| UC-F7 | UX-001 F7 Write and send a statement | Each statement kind, valid and with syntax errors; a statement over 1 MiB | The same results as the structured requests; `SYNTAX_ERROR` with the offset; `STATEMENT_TOO_LARGE` |
-| UC-F8 | UX-001 F8 Handle an error and retry | Cause each retryable error: `RATE_LIMITED`, `REQUEST_QUOTA_EXCEEDED`, `OVERLOADED`, `UNAVAILABLE`, `TIMEOUT`; retry as the message says | Each retry succeeds once its cause is gone; `retry_after_ms` where UX-001 gives it |
+| UC-F5 | UX-001 F5 Search | Each metric, exact and approximate, each effort, strong and bounded, with vectors and payloads; an unknown metric; an all-zero query under cosine; k of 1, 1,000, 0 and 1,001 | Results ordered, with metric, mode and consistency named; `UNKNOWN_METRIC` listing the metrics; `ZERO_VECTOR`; `INVALID_TOP_K` |
+| UC-F6 | UX-001 F6 Filtered search | One to five conditions; 64 and 65 conditions; unknown fields; values that differ in case | Only matching records; 65 conditions give `INVALID_ARGUMENT` for `filter`; an empty result for an unknown field |
+| UC-F7 | UX-001 F7 Write and send a statement | Each statement kind, valid and with syntax errors; statements of exactly 1 MiB and one byte more | The same results as the structured requests; `SYNTAX_ERROR` with the offset; `STATEMENT_TOO_LARGE` |
+| UC-F8 | UX-001 F8 Handle an error and retry | Cause each retryable error: `RATE_LIMITED`, `REQUEST_QUOTA_EXCEEDED`, `OVERLOADED`, `UNAVAILABLE`, `TIMEOUT`; retry as the message says. Cause non-retryable ones, such as `REQUEST_TOO_LARGE` with a body over 16 MiB | Each retry succeeds once its cause is gone; `retry_after_ms` where UX-001 gives it; `retryable: false` on the others |
 | UC-F9 | UX-001 F9 See what I can access | Callers with no, some and full access list and describe | Each sees exactly its collections and permissions; a collection without access answers `COLLECTION_NOT_FOUND` |
 | UC-F10 | UX-001 F10 Drop a collection | Drop, then read, write and search it on every node; make one of the same name | `COLLECTION_NOT_FOUND` everywhere; the new one empty and without old permissions |
-| UC-O0 | UX-002 O0 Bootstrap the first credential | Start without the setting; then with it; revoke `initial-admin` before and after creating another cluster admin | `UNAUTHENTICATED` and "No first credential"; `initial-admin` works; `LAST_CLUSTER_ADMIN`, then the revocation succeeds |
-| UC-O1 | UX-002 O1 Start a one-node cluster | With certificates and in development mode | Ready and serving; "Plaintext enabled" in development mode |
+| UC-O0 | UX-002 O0 Bootstrap the first credential | Start without the setting; with a secret of 31 bytes; then with a valid one; revoke `initial-admin` before and after creating another cluster admin | `UNAUTHENTICATED` and "No first credential"; "Invalid secret" stops start-up; `initial-admin` works; `LAST_CLUSTER_ADMIN`, then the revocation succeeds |
+| UC-O1 | UX-002 O1 Start a one-node cluster | With certificates; without a certificate outside development mode; in development mode | Ready and serving; "Certificate setting missing" naming the setting; "Plaintext enabled" in development mode |
 | UC-O2 | UX-002 O2 Form a cluster | Start 3 nodes with each other's addresses, in every order, with failure domains | One cluster; status lists every member, the replicas spread over the domains, and `shards_sharing_domain` when domains are fewer than replicas |
-| UC-O3 | UX-002 O3 Add a node | Add a node with one address under load | It joins with no restarts; data within 10% of the mean within the time of REQ-012 AC1, at the throttled rate; no request fails because shards move |
+| UC-O3 | UX-002 O3 Add a node | Add a node with one address under load; an imbalance that lasts under 5 minutes | It joins with no restarts; data within 10% of the mean within the time of REQ-012 AC1, at the throttled rate; no request fails because shards move; the short imbalance moves nothing |
 | UC-O4 | UX-002 O4 Check cluster health | Status with a node down, shards under-replicated, and after deleting half the records of a collection | The member states and counts of O4; data sizes fall by 40% within 1 hour |
 | UC-O5 | UX-002 O5 Decommission a node | Decommission with too few nodes; then with enough; follow progress; cancel; decommission again until done; repeat | `DECOMMISSION_WOULD_UNDER_REPLICATE`; `safe_to_remove: false` with `replicas_remaining` falling; cancel makes the node `up`; `safe_to_remove: true`, also on the repeat |
-| UC-O6 | UX-002 O6 Ride out a node failure | Stop a node and wait | Writes resume within 10 s; the node `down` after 30 s; new replicas started within 1 minute; `under_replicated_shards` back to 0 |
+| UC-O6 | UX-002 O6 Ride out a node failure | Stop a node and wait; then stop one more where no node can take its replicas | Writes resume within 10 s; the node `down` after 30 s; new replicas started within 1 minute; `under_replicated_shards` back to 0; with no free node the shards stay under-replicated and "No re-replication target" is logged |
 | UC-O7 | UX-002 O7 Restart after a crash | Kill a node with damaged files, read the damaged records, and restart it | Reads served from a healthy replica; "Damage found, repairing", recovery from replicas, "Node ready" |
 | UC-O8 | UX-002 O8 Set durability | Run under per-write and interval | The policy named in "Node ready"; the loss bounds of I-2 |
 | UC-O9 | UX-002 O9 Manage access | Create, list and revoke credentials; grant and revoke permissions; revoke the last cluster admin | The secret shown once; `CREDENTIAL_EXISTS`, `CREDENTIAL_NOT_FOUND`, `LAST_CLUSTER_ADMIN`; changes in force within 10 s |
-| UC-O10 | UX-002 O10 Set limits | Rate limits, request quotas and storage quotas, read back; a cluster admin past them | Enforced with `RATE_LIMITED`, `REQUEST_QUOTA_EXCEEDED` and `STORAGE_QUOTA_EXCEEDED`; read back; never against a cluster admin's administration |
+| UC-O10 | UX-002 O10 Set limits | Rate limits, request quotas and storage quotas, read back; a quota across 00:00 UTC; a cluster admin past them | Enforced with `RATE_LIMITED`, `REQUEST_QUOTA_EXCEEDED` and `STORAGE_QUOTA_EXCEEDED`; read back; the daily quota resets at 00:00 UTC; never against a cluster admin's administration |
 | UC-O11 | UX-002 O11 Review the audit log | Read the events caused by the other use cases | Each event, in time order, with counts for combined ones |
 | UC-O12 | UX-002 O12 Monitor and trace | Scrape metrics; follow a request by its id; probe the endpoints during I-7 | The metrics, log lines and trace of that request; no collection names on the port; readiness 503 while the records cannot be confirmed |
 | UC-O13 | UX-002 O13 Rotate certificates | Replace certificates and the authority under load | No request fails; "Certificate reloaded"; connections renewed |

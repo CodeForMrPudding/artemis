@@ -28,6 +28,7 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | REQ-008 AC4 | U-6, S-3 |
 | REQ-008 AC5 | U-7, U-8 |
 | REQ-008 AC7 | U-6 |
+| REQ-021 AC3 | P-3 |
 | REQ-008 AC8 | U-8 |
 | REQ-011 AC4 | U-2, U-9, I-1, I-2, P-2 |
 | REQ-012 AC4 | U-10 |
@@ -38,7 +39,7 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | REQ-014 AC3 | U-3, F-2 |
 | REQ-018 AC3 | U-1, S-1, F-1 |
 | REQ-018 AC4 | U-11 |
-| REQ-018 AC6 | U-1 |
+| REQ-018 AC6 | U-1, U-3d |
 | REQ-018 AC7 | U-3, U-4, U-4b, F-1 |
 
 ## Unit
@@ -51,7 +52,8 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | U-3a | Limits before `Hello`, at the limit and past it | A `Hello` of 4,096 and 4,097 bytes; TLS and `Hello` done at 4.9 s and 5.1 s; a second stream before acceptance; 8 and 9 connections for one member; 16 and 17 from other addresses, 2 and 3 from one; 16 and 17 handshakes at once | The first of each pair works; the second is refused or closed; members still connect while strangers fill their slots |
 | U-3b | Calls of strangers | 4 and 5 connections without identity; a second call on one; a call asking for a deadline over 10 s | The 5th refused; the second call waits; the deadline is 10 s |
 | U-3c | Calls of members | 16 and 17 calls on Requests, 4 and 5 on Bulk; 256 from all members, with searches filling 224; 1 GiB of messages not handled | The 17th and 5th wait; `cluster` and `metadata` calls still go through the 32 kept for them; further calls wait and bulk data is not read |
-| U-4 | Membership | A removed node; a node of another cluster; an old start number; start numbers of 2⁶² and 2⁶² + 1; a higher start number; a member removed while connected | `NotMember` with the records epoch and whether it was removed; `WrongCluster`, and the connection closes; `OldStart`; accepted and `BadStart`; learnt, and older connections of that member closed with what waits on them dropped; its connections closed |
+| U-3d | `Hello` that names another node | A member's and a stranger's certificate for node A with a `Hello` naming B; after an accepted `Hello`, a message that names another node | Refused; nothing accepted on that connection; the later message refused |
+| U-4 | Membership | A removed node; a node of another cluster; an old start number; an equal start number; start numbers of 2⁶² and 2⁶² + 1; a higher start number; a member removed while connected | `NotMember` with the records epoch and whether it was removed; `WrongCluster`, and the connection closes; `OldStart`; the equal one accepted; accepted and `BadStart`; learnt, and older connections of that member closed with what waits on them dropped; its connections closed |
 | U-4a | Records epoch | An older epoch; a newer one that the sender's records prove; a forged newer one; epochs of 2⁶² and 2⁶² + 1; many newer epochs from one sender | `OldRecords` with the newer epoch; handled, and believed after the records are fetched and checked; handled, but nothing changes until checked; accepted and refused; one fetch at a time for each sender and one a minute |
 | U-4b | Nodes whose copy is not confirmed | A node with an unconfirmed copy; a node that has just joined | Only Raft messages of its own groups and `StartQuestion`, and removal steps from members; Raft messages only from the members its `Join` answer named |
 | U-5 | Restarted node | Messages that arrive late on the connection from before a restart (DES-007 step 4) | Dropped |
@@ -87,7 +89,7 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 |---|---|---|---|
 | S-1 | Encryption | Capture traffic between two nodes; a peer offering TLS 1.2, or an ALPN other than `h2`; a certificate with the wrong host name | Only TLS 1.3, no plaintext; the first two refused; host names not checked |
 | S-2 | Speaking for another | A message naming a replica of another node | Refused (DES-007) |
-| S-3 | Memory from strangers and members | A stranger sends 64 MiB on `Join` and opens many connections; Protocol Buffers nested 100 and 101 levels; each size field at its limit and past it; allocated bytes counted as in TST-013 S-3 | The node stays within the memory DES-010 states; the valid messages are accepted, the others refused before memory is taken from their sizes |
+| S-3 | Memory from strangers and members | A message of exactly 65 MiB and of 65 MiB + 1, refused from its length before the rest is read; a stranger sends 64 MiB on `Join` and opens many connections; Protocol Buffers nested 100 and 101 levels; each size field at its limit and past it; allocated bytes counted as in TST-013 S-3 | The node stays within the memory DES-010 states; the valid messages are accepted, the others refused before memory is taken from their sizes |
 | S-4 | Data in logs, errors and metrics | Refused messages with marker bytes in their content | Logs, errors and metric labels name node ids, addresses and message types, never content |
 
 ## Performance

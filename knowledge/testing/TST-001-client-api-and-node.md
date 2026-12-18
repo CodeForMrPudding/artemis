@@ -19,6 +19,8 @@ The `api` and `node` modules of DES-001: the gRPC service with every operation o
 
 How `security` checks secrets and certificates is in TST-012; what `query` does with a request is in TST-002.
 
+Values that the design marks (proposed) stay proposed here, and change with it.
+
 ## Coverage
 
 | Acceptance criterion | Cases |
@@ -27,11 +29,12 @@ How `security` checks secrets and certificates is in TST-012; what `query` does 
 | REQ-008 AC2 | F-1, U-1 |
 | REQ-008 AC3 | U-2, U-14 |
 | REQ-008 AC4 | U-6 |
-| REQ-008 AC5 | U-7 |
+| REQ-008 AC5 | U-7; `TIMEOUT` and its flag in TST-002 U-13 and U-23 |
 | REQ-008 AC6 | U-7 |
 | REQ-008 AC7 | U-6 |
 | REQ-008 AC8 | U-8, U-9, S-2 |
 | REQ-009 AC1 | U-17, U-18, F-4 |
+| REQ-009 AC6 | Not tested here: TST-005 P-7 |
 | REQ-011 AC5 | U-11 |
 | REQ-012 AC12 | U-10 |
 | REQ-014 AC7 | U-12 |
@@ -67,12 +70,18 @@ Unit cases run `api` and `node` against fakes of the lower modules, with a setta
 | U-3 | Classes of permissions | Every operation against every kind of caller: none, another collection, read, write, admin, cluster admin; a collection that does not exist; `Query` with each statement kind; `CreateCredential` naming a missing collection | Class A: `PERMISSION_DENIED` before any name is looked up. Class B: `COLLECTION_NOT_FOUND` without any permission, the same as for a missing name; `PERMISSION_DENIED` naming the permission with some. Class C: allowed |
 | U-4 | Order of checks | A request that breaks each pair of checks of the table; rate limit and daily quota, also for administration by a cluster admin; `NoMajority` from allowances | The error of the first check that fails; limits never refuse a cluster admin's administration; `UNAVAILABLE` for `NoMajority` |
 | U-5 | Audit of refusals | A failed login, a denial, a denial answered `COLLECTION_NOT_FOUND`, a refused change, a missing name; the audit file unwritable for each | Each event written before the answer; none for the missing name. Unwritable: `UNAVAILABLE`, except the refusal answered `COLLECTION_NOT_FOUND`, which keeps its answer and is counted |
-| U-6 | Sizes | A body of 16 MiB and one byte more, reserved from its length before reading; a statement of 1 MiB and more; a response just over 64 MiB | `REQUEST_TOO_LARGE`, `STATEMENT_TOO_LARGE` and `RESPONSE_TOO_LARGE`, nothing executed for the first two |
-| U-7 | Deadlines | No deadline; `deadline_ms` 0, 1, 600,000 and 600,001; a gRPC deadline only | 30,000 ms; `INVALID_ARGUMENT` for 0 and 600,001; the request ends 100 ms before the gRPC deadline |
-| U-8 | Limits of the node | 10,000 requests under way and one more; 1 GiB of bodies; 64 MiB for one credential; 128 MiB kept for cluster admins; a body slower than 64 KiB per second after 5 s | `OVERLOADED` at once past each limit; a cluster admin still gets through; the slow body ends with `OVERLOADED` and frees its reservation |
-| U-9 | Limits of connections | 10,000 connections and 256 from one address; 64 handshakes and 8 from one address, IPv6 counted by 64 bits; handshakes and first bytes after 5 s; 8 KiB of headers; 100 calls on one connection; reset streams, pings and settings frames past their rates; idle for 5 minutes; open for 1 hour | Refused or closed as the table of DES-001 says; the 101st call waits |
-| U-10 | Limited mode | Cut off the node, and restart it while replicas recover. Use a cluster admin from the last copy, an unused recovery secret, a used one, and any other operation | `GetClusterStatus` and `RemoveNode` work with the first two; the used secret is refused; everything else gets `UNAVAILABLE` with the second message of UX-001 |
-| U-11 | Lease lost during a request | The lease ends after a write and after `CreateCredential` were sent: with the result back, without it; a read | The result, with the secret of the credential; `TIMEOUT` with `outcome_unknown`; `UNAVAILABLE` for the read |
+| U-6 | Sizes | Bodies of 16 MiB and one byte more, reserved from their length before reading; statements of 1 MiB and one byte more; responses of exactly 64 MiB and one byte more | The first of each pair accepted; then `REQUEST_TOO_LARGE`, `STATEMENT_TOO_LARGE` and `RESPONSE_TOO_LARGE`, with nothing executed for the first two |
+| U-7 | Deadlines | No deadline; `deadline_ms` −1, 0, 1, 600,000 and 600,001; a gRPC deadline only | 30,000 ms; `INVALID_ARGUMENT` for −1, 0 and 600,001; the request ends 100 ms before the gRPC deadline |
+| U-8 | Limits of the node | 10,000 requests under way and one more; 1 GiB of bodies and one byte more; 64 MiB for one credential and one byte more; bodies of other callers filling all but the 128 MiB kept for cluster admins | `OVERLOADED` at once past each limit. A cluster admin's body still fits in the 128 MiB kept for it; that reserve is the only exemption |
+| U-8a | Slow bodies | Bodies at exactly 64 KiB per second, and below it, after the first 5 s; below it during the first 5 s | Only the body below the rate after 5 s ends with `OVERLOADED` |
+| U-8b | Reservations always freed | Requests that end by success, error, client cancel, deadline, an exception and a dropped connection; then many threads racing at the limits of 10,000 requests and 1 GiB | After each, the counts of requests and reserved bytes return to what they were; under the race they never pass the limits and end at 0 |
+| U-9 | Connections | 10,000 and 10,001 connections; 256 and 257 from one address | The last of each pair refused during the handshake |
+| U-9a | Handshakes | 64 and 65 at once; 8 and 9 from one address; two addresses in one IPv6 /64 and two in different /64s; done at 4.9 s and 5.1 s; development-mode first bytes at 4.9 s and 5.1 s | The 65th and 9th close; one /64 counts as one address; the late ones close |
+| U-9b | Headers and calls | Headers of 8 KiB and 8 KiB + 1; 100 and 101 calls on one connection | The large headers refused before the message; the 101st call waits |
+| U-9c | HTTP/2 control frames | 100 and 101 reset streams, 10 and 11 pings, 10 and 11 settings frames in one second | The connection closes at the 101st, 11th and 11th |
+| U-9d | Lifetime | Idle for 4:59 and 5:01 minutes; open for 1 hour | Closed gracefully after 5 minutes idle and after 1 hour |
+| U-10 | Limited mode | Cut off the node, and restart it while replicas recover. Use a cluster admin from the last copy, an unused recovery secret, a used one, and any other operation | `GetClusterStatus` and `RemoveNode` work with the first two; the recovery secret acts as `recovery:{node id}` in the audit and takes no allowance; the used secret gets `UNAUTHENTICATED`; everything else gets `UNAVAILABLE` with the second message of UX-001 |
+| U-11 | Lease lost during a request | The lease ends after a write, `CreateCredential` and another administration change were sent: with the result back, without it; a read | The result, with the secret of the credential; `TIMEOUT` with `outcome_unknown`; `UNAVAILABLE` for the read |
 | U-12 | Settings | An unknown key in the file; an unknown `ARTEMIS_` variable; each invalid value from each source; each secret | "Unknown setting" stops start-up; the variable is logged and start-up goes on; "Invalid setting value"; "Invalid secret" without the value |
 | U-13 | No first credential | A new cluster without `artemis.security.initial-admin-secret`, then with it | Every request `UNAUTHENTICATED` and "No first credential"; then the first cluster admin |
 | U-14 | Unexpected exception | A lower module throws | `INTERNAL` with the request id, and the log line |
@@ -80,6 +89,7 @@ Unit cases run `api` and `node` against fakes of the lower modules, with a setta
 | U-16 | Development mode | The four rows of the table of DES-001; a plaintext client in normal mode; first bytes that are neither TLS nor HTTP/2 | One-node cluster with plaintext only; "Certificate setting missing"; TLS and plaintext on one port; "Certificate setting missing". The plaintext client is refused; the odd connection closes within 5 s. "Plaintext enabled" is logged in development mode, and authentication still applies |
 | U-17 | Start-up | Each step of the start-up of DES-001 failing with its message of UX-002; a stop signal at each step | Each message stops start-up; a stop signal during start-up ends the process, and the next start recovers as after a crash |
 | U-18 | Shutdown | `SIGTERM` under load; a second `SIGTERM`; a shutdown that passes 60 s | Readiness 503 at once; leaders handed over; requests finish within 30 s, or end as DES-002 says; a clean end recorded. The second signal or 60 s end the process at once |
+| U-18a | Shutdown steps | A new call after `SIGTERM`; a handover that cannot finish in 10 s; requests still running at 30 s; a kill between the log sync and the record of a clean end | The call refused; shutdown goes on after 10 s; a sent write ends `TIMEOUT` with `outcome_unknown`, others `UNAVAILABLE`; the next start recovers as after a crash |
 
 ## Functional
 
@@ -101,9 +111,9 @@ Unit cases run `api` and `node` against fakes of the lower modules, with a setta
 
 | Case | Threat or control | Checks | Expected |
 |---|---|---|---|
-| S-1 | Nothing about a collection leaks | Steps 2 to 7 for a caller without access to an existing collection, and for a missing name, also with the audit file unwritable | The same code, message and fields; the difference in time is measured and reported (DES-001 Open questions) |
+| S-1 | Nothing about a collection leaks | Steps 2 to 7 for a caller without access to an existing collection, and for a missing name, also with the audit file unwritable | The same code, message and fields. The time is measured with 100,000 comparisons of each class, interleaved in random order on one idle core; the medians differ by less than 1% (proposed) and reported; DES-001 leaves the limit to smari |
 | S-2 | Floods from one address | Many large slow bodies from one credential; 64 stalled handshakes from one address; idle and slow connections, rapid resets and pings from one address | A client from another address still gets through |
-| S-3 | Secrets and request text in logs | Run every case with marker secrets and marker bytes in headers and bodies | No log line holds a secret, a header or a body |
+| S-3 | Secrets and request text | Run every case with marker secrets and marker bytes in headers and bodies | No log line, error, metric or audit event holds a secret, a header or a body |
 | S-4 | Memory from a request | Lengths of bodies and headers at their limits and past them, with allocated bytes counted as in TST-013 S-3 | Valid ones accepted; others refused before the body is read |
 
 ## Performance

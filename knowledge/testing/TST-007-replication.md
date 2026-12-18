@@ -70,7 +70,7 @@ Unit cases run the real `RaftCore` in the simulator of ADR-006: thousands of see
 | Case | Component | Checks | Expected |
 |---|---|---|---|
 | U-1 | Elections | Leaders fail at random; replicas `whole`, `unproven`, `damaged` and `new` | Only whole replicas count for a majority, except in the full election; the invariants hold |
-| U-1a | The question before an election | A replica cut off and returning while the leader works; a replica that heard the leader within 1 s | It does not disturb the leader; the replica that heard the leader says no |
+| U-1a | The question before an election | A replica cut off and returning while the leader works; replicas that heard the leader 0.9 s and 1 s ago | It does not disturb the leader; the first says no, the second yes |
 | U-1b | Full election | Every current replica answers; a majority is damaged; one never returns | It needs the yes of every current replica; it is refused with a majority damaged; it waits for the missing one |
 | U-1c | A replica that lost its whole log | It knows no set yet | It may vote, but never starts an election |
 | U-2 | `write` | Followers delayed | Success only after a majority of whole replicas holds the entry durably |
@@ -100,7 +100,7 @@ Unit cases run the real `RaftCore` in the simulator of ADR-006: thousands of see
 | U-12b | `split`: the second group | Replicas `whole`, `unproven` and `damaged` apply `Split` | The second group keeps the mark, `lossNumber`, term and vote of the replica; the old leader leads both |
 | U-12c | `split`: late and rebuilt replicas | A replica applies `Split` after the second group had an election; a replica rebuilds its first group and applies `Split` again | It follows the second group's leader; it keeps the second group as it is |
 | U-12d | `split`: snapshots | A replica gets a snapshot taken after the split, with and without a directory for the second group | Without one, it starts the second group `damaged`, and that group's leader rebuilds it |
-| U-13 | Storage allowance | Grant, use up, call back and split an allowance, with a leader change after each step | A put past the allowance gets `QuotaExceeded`; a delete never does; the sum never passes the quota |
+| U-13 | Storage allowance | Grant, use up, call back and split an allowance, with a leader change after each step; a put exactly at the allowance | The put at the allowance succeeds; one past it gets `QuotaExceeded`; a delete never does; the sum never passes the quota |
 | U-14 | Can a removal lose a write? | Shards with and without a majority; n − m + 1 whole replicas, and one fewer; a cluster of two; a joint change | Safe exactly as DES-007 says; otherwise confirmation is needed |
 | U-15 | `continueFrom` | Repeated calls, and a crash after each of its three steps; no healthy replica left | The chosen replica goes on and accepts writes; others drop their state; the shard starts empty without one |
 | U-16 | Late messages | Messages of old terms, old epochs and removed replicas | `StaleEpoch`, or dropped and counted in a metric |
@@ -135,7 +135,7 @@ The crash simulator of TST-005 stops the real code before and after each sync an
 | C-3 | A start: after the log sync, before the new `run` is synced | No entry was confirmed in this run |
 | C-4 | A clean stop: before and after the log sync, and after `run` says it ended cleanly | The run counts as clean only when the log was synced first |
 | C-5 | `writeState` of term and vote: before and after the rename | The old or the new term and vote; never a vote forgotten after it was sent |
-| C-6 | `Split` applied: at each step of DES-005 | As TST-005 C-12 to C-14, and the epochs of the two shards agree with the log |
+| C-6 | `Split` applied: at each step of DES-005; a power loss under interval sync after `Split` was confirmed | As TST-005 C-12 to C-14, and the epochs of the two shards agree with the log; the confirmed `Split` survives the power loss |
 | C-7 | Allowance returned: before and after the entry is synced | The allowance counted once, on one side |
 | C-8 | `continueFrom`: after each of its three steps | The call repeated goes on after the last finished step |
 | C-9 | `Replicas` entry under interval sync: before and after its sync | Once confirmed, a power loss never makes the replica forget its set |
