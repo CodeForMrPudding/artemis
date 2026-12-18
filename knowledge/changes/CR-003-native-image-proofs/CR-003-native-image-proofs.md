@@ -9,8 +9,8 @@ requested_by: smari
 pipeline: PIPE-002
 entry_stage: development
 entry_step:
-stage: intake
-handoff: smari
+stage: development
+handoff:
 links:
   requirements: []
   decisions: [ADR-001, ADR-004, ADR-010, ADR-014, ADR-015, ADR-020]
@@ -48,6 +48,16 @@ smari, 2026-12-18, after merging CR-002: "Merged continue". The next step of the
 
 **What the results can change:** a proof that fails reopens the decision named in PLAN-001 before the step that needs it. That would be a new CR at pre-development; this CR only records the result.
 
+## Decisions
+
+Made by smari on 2026-12-18, in conversation, on the hand-off after intake round 2.
+
+| Question | Decision |
+|---|---|
+| Memory for native-image builds | Up to 6 GB in all and 6 cores for each build, with nothing else running. Every run of a trial mode stays within 3 GB |
+| Proof on Windows only | Enough for step 0; Linux numbers come with CI or a Linux machine |
+| Speed rule | At least 70% of the virtual machine's speed in the image, for each of the three speeds |
+
 ## Dependencies
 
 None. CR-002 merged into `master` on 2026-12-18, and this branch starts from it.
@@ -65,11 +75,10 @@ None. CR-002 merged into `master` on 2026-12-18, and this branch starts from it.
    | `grpc` | A micronaut-grpc server with a limit of 16 MiB on received messages, as ADR-010 and the 16 MiB rows of DES-010 set it. The proof covers the library's refusal by length; the answer `REQUEST_TOO_LARGE` of ADR-010 is built in PLAN-001 step 7. A raw HTTP/2 client sends only the 5-byte header of a message that claims 17 MiB and a few bytes of it, and keeps the stream open | The server answers `RESOURCE_EXHAUSTED` while the stream is still open, the handler never runs, and the server's heap and direct memory grow by less than 4 MiB |
 
 3. **Run** each mode on the Java virtual machine and in a native image, one at a time, within 3 GB of memory and 6 cores in all:
-   - the Gradle daemon with `-Dorg.gradle.jvmargs=-Xmx768m` and `--max-workers=2`;
-   - the image build with `-J-Xmx2g` and `--parallelism=6`;
-   - each run with `-Xmx1g` on the virtual machine, and `-Xmx1g` for the image.
+   - an image build: one Gradle process without a daemon, `-Dorg.gradle.jvmargs=-Xmx768m` and `--max-workers=1`, and the builder with `-J-Xmx4g` and `--parallelism=6`: at most 6 GB and 6 cores in all (smari, 2026-12-18);
+   - each run: `-Xmx1g` on the virtual machine or in the image, and a cache of 64 MiB: within 3 GB.
 
-   A native build that needs more stops, and smari is asked first.
+   A build that needs more stops, and smari is asked first.
 4. **Speed rule.** Three speeds are compared, each in the image against the same code on the virtual machine of the same machine: a 768-dimension comparison with the Vector API, CRC32C of a 64 KiB block, and finding and holding a cached block. At least 70% of the virtual machine's speed passes (proposed). A slower one is recorded as a failure of that proof, and goes to smari with the decision it reopens.
 5. **Record** the results under Outcome, with what each means for its decision.
 
@@ -77,8 +86,7 @@ Production runs on Linux (ADR-001), and this machine is Windows without WSL. The
 
 ## Open questions
 
-- (smari) The proofs run on Windows. Is that enough for step 0, with the Linux numbers measured when CI or a Linux machine exists (proposed)?
-- (smari) Confirm the speed rule: at least 70% of the virtual machine's speed in the image (proposed).
+None open; see Decisions.
 
 ## Reviews
 
@@ -86,7 +94,7 @@ Production runs on Linux (ADR-001), and this machine is Windows without WSL. The
 |---|---|---|---|---|---|---|
 | 1 | intake | requirement-fit | I1-1: PLAN-001 step 0 asks for the block cache in a native image too; the CR planned only CRC32C | PLAN-001 step 0; ADR-020; DES-005 | blocking | Fixed, not yet reviewed: the `crc` mode reads through a cache of the DES-005 form |
 | 1 | intake | requirement-fit | I1-2: the speed proofs had no rule that could fail | PLAN-001 step 0; ADR-014 | blocking | Fixed, not yet reviewed: 70% of the virtual machine (proposed), asked of smari |
-| 2 | intake | requirement-fit | I2-1: the memory of the plan exceeds 3 GB in all: daemon, image builder and off-heap cache together | heavy local runs; PLAN-001 | blocking | Goes to smari: native builds need more than 3 GB |
+| 2 | intake | requirement-fit | I2-1: the memory of the plan exceeds 3 GB in all: daemon, image builder and off-heap cache together | heavy local runs; PLAN-001 | blocking | smari decided on 2026-12-18: native builds may use up to 6 GB and 6 cores |
 | 2 | intake | requirement-fit | I2-2 to I2-5: a threshold for the server's memory; the limit and the error that step 7 builds; how the node is stopped; which speeds the rule compares | review report, round 2 | advisory | Fixed |
 | 1 | intake | requirement-fit | I1-3 to I1-6: links to ADR-001 and ADR-020; what the gRPC client sends; how the limits are enforced; what "starts" means | review report, round 1 | advisory | Fixed, not yet reviewed |
 
@@ -104,5 +112,7 @@ Asked of smari:
 1. **Memory for native-image builds.** Allow each native-image build up to 6 GB in all and 6 cores, with the Gradle daemon stopped before it and nothing else running (recommended)? Every run of a trial mode stays within 3 GB, with the cache of the `crc` mode at 64 MiB. The machine has 32 GB.
 2. **Windows only.** Is a proof on this Windows machine enough for step 0, with Linux numbers when CI or a Linux machine exists (recommended)?
 3. **Speed rule.** At least 70% of the virtual machine's speed in the image for each of the three speeds (recommended)?
+
+smari accepted all three recommendations the same day. That settles I2-1, so the intake passes and the CR moves to development.
 
 ## Outcome
