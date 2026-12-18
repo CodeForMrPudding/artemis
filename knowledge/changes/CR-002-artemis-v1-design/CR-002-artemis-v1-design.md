@@ -21,7 +21,7 @@ links:
   standards: [STD-003]
   plans: [PLAN-001]
   pipelines: []
-  changes: [CR-001]
+  changes: [CR-001, CR-003]
   code: [tools/index-trial/IndexTrial.java, tools/log-model/log_model.py, tools/math-trial/MathTrial.java, tools/records-model/records_model.py, tools/recovery-model/RecoveryModel.java, tools/storage-model/storage_model.py]
   tests: []
 ---
