@@ -40,12 +40,12 @@ graalvmNative {
         named("main") {
             imageName = "native-trial"
             // As in node/build.gradle.kts: no shared arenas (ADR-004), the Vector API on (ADR-014),
-            // and the limits smari set for a native build (CR-003).
+            // and the limits smari set for a native build (CR-003), overridable as in node.
             buildArgs.add("-H:-SharedArenaSupport")
             buildArgs.add("-H:+VectorAPISupport")
             buildArgs.add("--add-modules=jdk.incubator.vector")
-            buildArgs.add("-J-Xmx4g")
-            buildArgs.add("--parallelism=6")
+            buildArgs.add("-J-Xmx" + (project.findProperty("nativeBuildMemory") ?: "4g"))
+            buildArgs.add("--parallelism=" + (project.findProperty("nativeBuildThreads") ?: "6"))
             // CR-003 tried -march=haswell for CRC32C; it made no difference. -PtrialMarch=<target> repeats that.
             project.findProperty("trialMarch")?.let { buildArgs.add("-march=$it") }
         }

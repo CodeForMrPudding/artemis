@@ -56,10 +56,15 @@ final class ObservabilityMode {
     private static boolean traces() throws Exception {
         AtomicInteger requests = new AtomicInteger();
         AtomicLong bytes = new AtomicLong();
+        java.util.concurrent.atomic.AtomicBoolean named = new java.util.concurrent.atomic.AtomicBoolean();
         HttpServer receiver = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         receiver.createContext("/v1/traces", exchange -> {
             try (InputStream in = exchange.getRequestBody()) {
-                bytes.addAndGet(in.readAllBytes().length);
+                byte[] body = in.readAllBytes();
+                bytes.addAndGet(body.length);
+                if (new String(body, StandardCharsets.ISO_8859_1).contains("api.Search")) {
+                    named.set(true);
+                }
             }
             requests.incrementAndGet();
             exchange.sendResponseHeaders(200, -1);
@@ -82,9 +87,9 @@ final class ObservabilityMode {
         } finally {
             receiver.stop(0);
         }
-        boolean ok = requests.get() >= 1 && bytes.get() > 0;
+        boolean ok = requests.get() >= 1 && named.get();
         System.out.println("traces: the receiver got " + requests.get() + " OTLP request(s) of " + bytes.get()
-                + " bytes");
+                + " bytes, holding the span api.Search: " + named.get());
         return ok;
     }
 

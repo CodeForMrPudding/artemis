@@ -27,13 +27,19 @@ final class CrcMode {
 
     static boolean run() throws InterruptedException {
         boolean crcOk = crc();
-        boolean cacheOk = cache();
-        return crcOk && cacheOk;
+        boolean cacheOk = cache(false);
+        // The negative control: a cache that frees held blocks must be caught by the same check.
+        boolean controlCaught = !cache(true);
+        System.out.println("cache: a cache that ignores holds was " + (controlCaught ? "caught" : "NOT caught"));
+        return crcOk && cacheOk && controlCaught;
     }
 
     /** Byte {@code i} of block {@code b}: a fixed pattern, so every read can be checked. */
     static byte content(long b, int i) {
-        return (byte) (b * 131 + i * 7 + (i >>> 9));
+        long x = (b + 1) * 0x9E3779B97F4A7C15L + i;
+        x ^= x >>> 29;
+        x *= 0xBF58476D1CE4E5B9L;
+        return (byte) (x ^ (x >>> 32));
     }
 
     // ---- CRC32C
@@ -69,6 +75,13 @@ final class CrcMode {
             x.update(block.duplicate());
             return x.getValue();
         });
+        byte[] heapCopy = new byte[BLOCK];
+        block.duplicate().get(heapCopy);
+        double nsHeap = NativeTrial.timeNs(rounds, i -> {
+            CRC32C x = new CRC32C();
+            x.update(heapCopy);
+            return x.getValue();
+        });
         double ns32 = NativeTrial.timeNs(rounds, i -> {
             java.util.zip.CRC32 x = new java.util.zip.CRC32();
             x.update(block.duplicate());
@@ -78,9 +91,10 @@ final class CrcMode {
         block.duplicate().get(heapBlock);
         boolean xxhKnown = Xxh64.hash(new byte[0], 0) == 0xEF46DB3751D8E999L;
         double nsXx = NativeTrial.timeNs(rounds, i -> Xxh64.hash(heapBlock, i));
-        System.out.printf("crc32c: matches the plain version: %s; %.2f GB/s for 64 KiB blocks"
-                + " (for comparison only, CRC32: %.2f GB/s; XXH64 in plain Java: %.2f GB/s, known answer %s)%n",
-                jdk == plain, BLOCK / ns, BLOCK / ns32, BLOCK / nsXx, xxhKnown);
+        System.out.printf("crc32c: matches the plain version: %s; %.2f GB/s for 64 KiB blocks in a direct buffer,"
+                + " %.2f GB/s in a heap array (for comparison only, CRC32: %.2f GB/s; XXH64 in plain Java on a heap"
+                + " array: %.2f GB/s, known answer %s)%n",
+                jdk == plain, BLOCK / ns, BLOCK / nsHeap, BLOCK / ns32, BLOCK / nsXx, xxhKnown);
         return jdk == plain;
     }
 
@@ -98,6 +112,7 @@ final class CrcMode {
     }
 
     static final class BlockCache {
+        final boolean ignoreHolds;
         final Slot[] slots = new Slot[SLOTS];
         final ConcurrentHashMap<Long, Slot> map = new ConcurrentHashMap<>();
         final int[] expected = new int[BLOCKS];
@@ -107,7 +122,8 @@ final class CrcMode {
         final AtomicLong misses = new AtomicLong();
         final AtomicLong badChecksums = new AtomicLong();
 
-        BlockCache() {
+        BlockCache(boolean ignoreHolds) {
+            this.ignoreHolds = ignoreHolds;
             MemorySegment all = Arena.global().allocate((long) SLOTS * BLOCK, 64);
             for (int i = 0; i < SLOTS; i++) {
                 slots[i] = new Slot(all.asSlice((long) i * BLOCK, BLOCK));
@@ -160,6 +176,11 @@ final class CrcMode {
                 while (true) {
                     Slot s = slots[hand];
                     hand = (hand + 1) % SLOTS;
+                    if (ignoreHolds && s.pins.get() >= 0) {
+                        s.pins.set(-1);
+                        victim = s;
+                        break;
+                    }
                     if (s.pins.get() == 0) {
                         if (s.used) {
                             s.used = false;
@@ -189,8 +210,8 @@ final class CrcMode {
         }
     }
 
-    private static boolean cache() throws InterruptedException {
-        BlockCache cache = new BlockCache();
+    private static boolean cache(boolean ignoreHolds) throws InterruptedException {
+        BlockCache cache = new BlockCache(ignoreHolds);
         AtomicLong wrong = new AtomicLong();
         AtomicLong reads = new AtomicLong();
         Thread[] threads = new Thread[THREADS];
@@ -201,13 +222,18 @@ final class CrcMode {
                 for (int n = 0; n < 200_000; n++) {
                     long b = r.nextInt(100) < 80 ? r.nextInt(512) : r.nextInt(BLOCKS);
                     Slot s = cache.hold(b);
-                    for (int k = 0; k < 8; k++) {
+                    Thread.yield();   // keep the block held while others run, so a wrong eviction can happen
+                    for (int k = 0; k < 64; k++) {
                         int i = r.nextInt(BLOCK);
                         if (s.block != b || s.memory.get(ValueLayout.JAVA_BYTE, i) != content(b, i)) {
                             wrong.incrementAndGet();
                         }
                     }
-                    cache.release(s);
+                    if (ignoreHolds) {
+                        s.pins.set(0);
+                    } else {
+                        cache.release(s);
+                    }
                     reads.incrementAndGet();
                 }
             });
@@ -215,6 +241,10 @@ final class CrcMode {
         }
         for (Thread t : threads) {
             t.join();
+        }
+        if (ignoreHolds) {
+            System.out.printf("cache (control, ignoring holds): %,d wrong bytes%n", wrong.get());
+            return wrong.get() == 0;
         }
         // Finding and holding a block that is in the cache, on one thread.
         for (long b = 0; b < 512; b++) {

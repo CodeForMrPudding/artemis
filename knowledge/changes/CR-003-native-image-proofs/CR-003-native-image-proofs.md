@@ -22,7 +22,7 @@ links:
   plans: [PLAN-001]
   pipelines: []
   changes: [CR-002]
-  code: [node/build.gradle.kts, settings.gradle.kts, tools/native-trial/build.gradle.kts, tools/native-trial/src/main/java/io/artemis/trial/NativeTrial.java]
+  code: [node/build.gradle.kts, settings.gradle.kts, tools/native-trial/build.gradle.kts, tools/native-trial/src/main/java/io/artemis/trial/NativeTrial.java, tools/native-trial/src/main/java/io/artemis/trial/VectorMode.java, tools/native-trial/src/main/java/io/artemis/trial/CrcMode.java, tools/native-trial/src/main/java/io/artemis/trial/Xxh64.java, tools/native-trial/src/main/java/io/artemis/trial/ObservabilityMode.java, tools/native-trial/src/main/java/io/artemis/trial/Json.java, tools/native-trial/src/main/java/io/artemis/trial/GrpcMode.java, tools/native-trial/src/main/java/io/artemis/trial/TrialService.java, tools/native-trial/src/main/resources/logback.xml, tools/native-trial/src/main/resources/META-INF/native-image/io.artemis/native-trial/reachability-metadata.json]
   tests: []
 ---
 
@@ -97,6 +97,7 @@ None open; see Decisions.
 | 2 | intake | requirement-fit | I2-1: the memory of the plan exceeds 3 GB in all: daemon, image builder and off-heap cache together | heavy local runs; PLAN-001 | blocking | smari decided on 2026-12-18: native builds may use up to 6 GB and 6 cores |
 | 2 | intake | requirement-fit | I2-2 to I2-5: a threshold for the server's memory; the limit and the error that step 7 builds; how the node is stopped; which speeds the rule compares | review report, round 2 | advisory | Fixed |
 | 1 | intake | requirement-fit | I1-3 to I1-6: links to ADR-001 and ADR-020; what the gRPC client sends; how the limits are enforced; what "starts" means | review report, round 1 | advisory | Fixed, not yet reviewed |
+| 1 | development | requirement-fit, architecture-standards, security, reliability | D1-1 to D1-7: the gRPC memory check could not fail; the cache check had no negative control; the comment of `Json`; the OTLP check ignored the span name; the Outcome overstated its ratios and did not isolate why CRC32C is slow; the build limits could not be overridden; `links.code` was incomplete | review report, development round 1 | advisory | Fixed: memory is reported, not checked; a cache that ignores holds must be caught; CRC32C is measured on a heap array too; ratios are per paired run; `-PnativeBuildMemory` and `-PnativeBuildThreads` |
 
 ## Approvals
 
@@ -117,7 +118,7 @@ smari accepted all three recommendations the same day. That settles I2-1, so the
 
 ## Outcome
 
-Measured on 2026-12-18 on smari's Windows machine: Intel i5-13600K, 20 threads, 32 GB, Oracle GraalVM 25.0.4. Other programs ran at the same time, so absolute times vary by up to a factor of two between periods. The ratios below compare the virtual machine and the image in runs taken back to back. `tools/native-trial` holds the trial; run it as its source says.
+Measured on 2026-12-18 on smari's Windows machine: Intel i5-13600K, 20 threads, 32 GB, Oracle GraalVM 25.0.4. Other programs ran at the same time, so absolute times vary by up to a factor of two between periods. Each ratio below compares the virtual machine and the image in one pair of runs taken back to back; a range spans several pairs. `tools/native-trial` holds the trial; run it as its source says.
 
 **Step 1, the build of `node`.** `gradlew.bat build` passes. The image builds with shared arenas off and the Vector API on, starts in 72 ms and logs `Startup completed`. A stop with Ctrl+C could not be sent from another process on Windows, so a clean stop is not verified here; TST-001 U-18 tests shutdown in PLAN-001 step 13.
 
@@ -129,16 +130,19 @@ Measured on 2026-12-18 on smari's Windows machine: Intel i5-13600K, 20 threads, 
 | Vector API, 768 dimensions, 64 rows in cache | 37 to 42 ns | 62 to 67 ns | 57 to 68% | **Fail**, below 70% |
 | Vector API, 768 dimensions, 100,000 rows from memory | 120 to 125 ns | 137 to 144 ns | 87 to 88% | Pass |
 | Plain version, from memory, for comparison | 400 to 407 ns | 494 to 503 ns | 81% | — |
-| CRC32C of a 64 KiB block, checked against a plain version | 25.7 to 39.3 GB/s | 2.0 to 2.7 GB/s | 5 to 8% | **Fail** |
+| CRC32C of a 64 KiB block in a direct buffer, checked against a plain version | 25.7 to 39.3 GB/s | 2.0 to 2.7 GB/s | 5 to 8% | **Fail** |
+| CRC32C of a 64 KiB block in a heap array | 26.2 GB/s | 2.1 GB/s | 8% | **Fail** |
 | Block cache of the DES-005 form: 1.2 million reads on 6 threads | 0 wrong bytes, 0 bad checksums | 0 wrong bytes, 0 bad checksums | — | Pass |
-| Finding and holding a cached block | 14.8 ns | 15.1 ns | 98% | Pass |
+| Negative control: the same cache, but it frees held blocks | Caught, 9,993 wrong bytes | Caught, 7,483 wrong bytes | — | Pass |
+| Finding and holding a cached block, on a quiet machine | 14.8 ns | 15.1 ns | 98% | Pass |
 | Micrometer with Prometheus; OpenTelemetry over OTLP with the JDK sender; Logback with JSON | All three work | All three work | — | Pass |
-| micronaut-grpc refuses a message that claims 17 MiB from its header, with the stream open | grpc-status 8; handler not called; heap +1.4 MB | grpc-status 8; handler not called; heap +2.6 MB | — | Pass |
+| micronaut-grpc refuses a message that claims 17 MiB from its header, with the stream open | grpc-status 8; handler not called | grpc-status 8; handler not called | — | Pass |
 | The configured limit is 16 MiB, not the library's 4 MiB: a claim of 15 MiB waits for its body | Yes | Yes | — | Pass |
 
 **What else the trial found:**
 
-- **CRC32C has no fast path in the native image.** Building for the `haswell` processor target, with SSE4.2 and carry-less multiplication, changed nothing: 2.6 GB/s. `java.util.zip.CRC32` is as slow there, 2.2 GB/s. XXH64 written in plain Java runs at 12.9 to 13.0 GB/s on the virtual machine and 10.4 to 10.6 GB/s in the image, 81%, with its known answer checked.
+- **The gRPC proof rests on the status sent while the stream is open,** with the handler never called. The heap grew 1.4 MB on the virtual machine and 2.6 MB in the image, below the plan's 4 MiB. The review found that measure too coarse to fail, so the trial reports it and does not decide by it.
+- **CRC32C has no fast path in the native image,** whatever holds the block. A heap array is as slow there as a direct buffer, 2.1 GB/s, so the buffer is not the cause. Building for the `haswell` processor target, with SSE4.2 and carry-less multiplication, changed nothing: 2.6 GB/s. `java.util.zip.CRC32` is as slow there, 2.2 GB/s. XXH64 written in plain Java runs at 11.7 to 13.0 GB/s on the virtual machine and 9.5 to 10.6 GB/s in the image, 81% in a quiet pair, with its known answer checked.
 - **The Micronaut GraalVM plugin turns shared arenas on by itself.** `node` and the trial turn them off with `-H:-SharedArenaSupport` after it; otherwise the image does not build with the Vector API (ADR-004).
 - **grpc-netty needs reflection metadata for `LongAdder`** in a native image, or the gRPC server does not start. The trial carries it in `reachability-metadata.json`; the module of PLAN-001 step 7 needs the same.
 - **GraalVM warns** that `-H:+VectorAPISupport` and `-H:-SharedArenaSupport` will need `-H:+UnlockExperimentalVMOptions` in a later version.

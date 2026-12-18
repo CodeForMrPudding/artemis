@@ -34,9 +34,10 @@ graalvmNative {
             // ADR-014: the Vector API in the native image.
             buildArgs.add("-H:+VectorAPISupport")
             buildArgs.add("--add-modules=jdk.incubator.vector")
-            // Limits smari set for a native build on a development machine (CR-003): at most 6 GB and 6 cores.
-            buildArgs.add("-J-Xmx4g")
-            buildArgs.add("--parallelism=6")
+            // Defaults for a development machine, which smari set in CR-003: at most 6 GB and 6 cores in all.
+            // CI may override them with -PnativeBuildMemory=<size> and -PnativeBuildThreads=<n>.
+            buildArgs.add("-J-Xmx" + (project.findProperty("nativeBuildMemory") ?: "4g"))
+            buildArgs.add("--parallelism=" + (project.findProperty("nativeBuildThreads") ?: "6"))
         }
     }
 }

@@ -1,6 +1,7 @@
 package io.artemis.trial;
 
-/** A strict check that a text is one JSON value (RFC 8259), so the trial needs no JSON library. */
+/** A check that a text is one JSON value, so the trial needs no JSON library. Strict on structure and strings;
+ * lenient on numbers, which accepts any run of digits, signs, points and exponents. */
 final class Json {
 
     private final String s;
