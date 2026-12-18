@@ -217,6 +217,10 @@ Every administration operation can also return the common errors of UX-001. A ca
 | Certificate expires soon | `The node certificate in {file} ends on {date}, in {days} days. Replace the file; the node reads it without a restart.` Logged once a day from 30 days before the end |
 | Certificate expired | `The node certificate in {file} ended on {date}. Peers and clients refuse it, and the node reports not ready. Replace the file.` Logged once a minute |
 | Distance check failed | `The distance functions gave wrong results on this machine: {detail}. Check the processor and the Java runtime, then restart.` |
+| Trace endpoint not encrypted | `artemis.observability.trace-endpoint uses http, so traces are sent without encryption. Use https unless the collector runs on this host.` |
+| Shard metrics left out | `This node holds {replicas} replicas, more than {limit}; metrics by shard are left out and only totals are shown.` Logged once a day |
+| Log lines dropped | `{count} log lines were dropped in the last minute because the log output was too slow. Check the log collector.` Logged at most once a minute |
+| Traces dropped | `{count} spans were dropped in the last minute: {reason}. Check the trace endpoint.` Logged at most once a minute |
 | Node down | `Node {id} unreachable for {seconds} s; marked down. Re-replicating {n} shards. Restart the node, or remove it if it will not return.` |
 | No re-replication target | `No node can take replicas of {n} shards; they stay under-replicated. Add a node.` |
 | Node removed (logged by the cluster) | `Node {id} was removed from the cluster; {n} shards may have lost acknowledged writes.` (the second part only when forced) |

@@ -2,7 +2,7 @@
 id: DES-003
 type: design
 title: Distances and exact top-k
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-17
 links:
@@ -115,6 +115,8 @@ Register k of width W holds lanes k·W to k·W + W − 1. The steps of the tree 
 
 **Known answers.** The build stores the bits that the plain version gives on 64 fixed pairs of vectors (proposed). The pairs cover all four metrics and every remainder from 0 to 31 after the last full group of 32. Some have products below the smallest normal float32. At start `math` runs the chosen implementation and the plain one on them and compares both with the stored bits. A processor or library that flushes small numbers to zero is found this way, because both versions would differ from the stored bits.
 
+**Again while running.** On a Java virtual machine, the Vector API first runs as plain Java, and only later as compiled code. The check therefore runs again every 10 minutes (proposed), when the compiled code serves; it takes under 1 ms. A native image is compiled ahead of time, so its first check already tests the code that serves.
+
 | Case | What `math` does |
 |---|---|
 | The Vector API is missing: a virtual machine without `--add-modules jdk.incubator.vector`, or a native image without `-H:+VectorAPISupport` | Uses the plain version and logs a warning |
@@ -122,7 +124,9 @@ Register k of width W holds lanes k·W to k·W + W − 1. The steps of the tree 
 | The plain version differs from the stored bits | Start-up stops with "Distance check failed" of UX-002. This node would score differently from the others (REQ-004 AC6) |
 | A width below 128 bits | Uses the plain version |
 
-The metric `artemis_math_kernel` names the choice (DES-011). Whenever the node runs, its results are the same as on other nodes, because every implementation it uses gave the stored bits. The plain version is only slower.
+A later check that fails acts as at start: the chosen implementation is replaced by the plain one, and a failing plain version stops the node with "Distance check failed".
+
+The metric `artemis_math_kernel` names the choice (DES-011). The check is a sample of 64 pairs, so it finds a faulty processor or runtime, not every possible fault. Every implementation is tested against the plain one in depth before release (Testing). The plain version is only slower.
 
 The build of `node` turns on both options (ADR-014). Only `math` uses `jdk.incubator.vector`.
 
@@ -174,7 +178,7 @@ DES-004 builds and walks graphs on codes. `math` makes them and compares them:
 
 - **Scale** for `cosine`, `dot` and `l2`: the largest absolute component divided by 127, in float32. A vector of zeros has scale 0. Any other vector gets at least the smallest positive float32, so tiny components still get codes.
 - **Code:** each component is divided by the scale in float32 and rounded, with ties to even. The result is kept within −127 to 127. With scale 0, every code is 0.
-- **Scale for `manhattan`,** one for each file: a histogram of the absolute components in 65,536 buckets, by the top 16 bits of their float32 bits. The scale is the upper edge of the bucket where the count reaches 99.9% (DES-004), divided by 127. An edge above the largest float32 is taken as the largest float32. It takes one pass, and the edge is within 1/128 of the true value.
+- **Scale for `manhattan`,** one for each file: a histogram of the absolute components by the top 16 bits of their float32 bits. The sign bit is 0, so 32,768 buckets are used. The scale is the upper edge of the bucket where the count reaches 99.9% (DES-004), divided by 127. An edge above the largest float32 is taken as the largest float32. It takes one pass, and the edge is within 1/128 of the true value.
 - **Whole numbers:** Σcᵢdᵢ and Σ\|cᵢ − dᵢ\| in int32. Their largest values, 4,096 × 127² and 4,096 × 254, cannot overflow. Any order gives the same result, so these kernels need no fixed shape.
 
 An estimate only finds candidates; every score that leaves `index` comes from full vectors (DES-004). With C = Σcᵢdᵢ, s the scales and ‖x‖ the magnitudes that the `codes` file holds:
@@ -219,7 +223,7 @@ The code of a query follows the same rules. Under `manhattan` it uses the scale 
 
 - **Data:** vectors pass through memory only. `math` logs no vector, component, code or score; it logs only its choice at start.
 - **Input:** dimensions and finite components are checked before `math` sees them (DES-002, DES-013). The Vector API checks the bounds of every load, so a wrong offset fails instead of reading other memory.
-- **Cost:** one comparison reads at most 4,096 components. Callers bound the number of comparisons and check the deadline (DES-004). A client can make every score fall back: with stored vectors of huge components, or with a query as Fallback says. A fallback is about six times slower from memory, and up to 23 times in cache. An exact search over 1 million rows that all fall back then takes about 2 s of thread time instead of 0.32 s. The deadline, the limits of DES-004 and the limits for each credential (DES-001) still hold.
+- **Cost:** one comparison reads at most 4,096 components. Callers bound the number of comparisons and check the deadline (DES-004). A client can make every score fall back: with stored vectors of huge components, or with a query as Fallback says. A fallback is about five times slower from memory, and up to 23 times in cache. An exact search over 1 million rows that all fall back then takes about 1.6 s of thread time instead of 0.32 s. The deadline, the limits of DES-004 and the limits for each credential (DES-001) still hold.
 - Access checks and audit happen in `api`.
 
 ## Failure handling
@@ -269,9 +273,9 @@ Budgets for one comparison at 768 dimensions (proposed):
 | Scores and order | REQ-005 AC1, AC2 | Each metric on small vectors with scores worked out by hand; better is higher or lower as the table says; −0.0 equals 0.0 |
 | Vectors of zeros | REQ-005 AC4 | A magnitude of 0 under cosine is refused |
 | Magnitude | DES-013 | `Magnitude.of` gives the same bits as the codec on the same vectors |
-| Codes | DES-004 | Ties to even, values kept within ±127, scale 0; the histogram against a sorted list, within 1/128; whole numbers against plain loops at their largest values |
+| Codes | DES-004 | Ties to even, values kept within ±127; scale 0 for a vector of zeros, the smallest positive float32 for tiny components, and an edge above the largest float32; the histogram against a sorted list, within 1/128; whole numbers against plain loops at their largest values |
 | `TopK` | REQ-004 AC6, AC10 | Against sorting all entries: many ties at the k-th place, the limit of ties, and merges in every order |
-| Choice at start | ADR-014 | Without the module, and with the chosen implementation made to differ: the plain version, the log and the metric. With the plain version made to differ: start-up stops |
+| Choice at start | ADR-014 | Without the module, and with the chosen implementation made to differ: the plain version, the log and the metric. With the plain version made to differ: start-up stops. The same at a later check, after the code is compiled |
 | Names of metrics | REQ-005 AC1; UX-001 | `Metric.parse` in any case; an unknown name gives empty |
 | Broken preconditions | STD-003 rule 3 | Different dimensions, magnitude 0 under cosine, a distance that is not a number: `IllegalArgumentException`; an offset past the segment: `IndexOutOfBoundsException` |
 | Estimates | DES-004 | Each formula of `Codes.estimate`, also the added component of `dot`, against the same distance from vectors whose components are whole multiples of the scale |
@@ -280,6 +284,6 @@ Budgets for one comparison at 768 dimensions (proposed):
 ## Open questions
 
 - (smari) Confirm scores as float64 to clients and between nodes (proposed). With float32, a score too large for it would be infinite.
-- (smari) Confirm the limit of 2⁻¹⁰⁰ for the fallback and the 64 pairs of known answers (proposed).
+- (smari) Confirm the limit of 2⁻¹⁰⁰ for the fallback, the 64 pairs of known answers, and their check every 10 minutes (proposed).
 - (smari) Confirm the performance budgets (proposed).
 - (smari) Where do the tests run on 512-bit hardware and on ARM? It is related to the open question of ARCH-001 on the reference cluster.

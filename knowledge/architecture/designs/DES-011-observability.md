@@ -2,7 +2,7 @@
 id: DES-011
 type: design
 title: Metrics, logs, traces and health endpoints
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-18
 links:
@@ -57,7 +57,7 @@ flowchart LR
 | `RareLog` | Logs one kind of event at most once in a period, with the number of events it held back |
 | `Readiness` | Declared here, implemented by `node` (ARCH-001): ready, or the reason it is not, and the offline shards |
 
-Modules log through SLF4J, a facade, so Logback stays inside `observability` and `node`. `node` binds the interfaces at start-up.
+Modules log through SLF4J, a facade, so Logback stays inside `observability`. `node` binds the interfaces at start-up.
 
 ### Settings
 
@@ -80,9 +80,10 @@ Micronaut's HTTP server listens on `artemis.monitoring.port` and serves three pa
 | `/metrics` | Prometheus text format 0.0.4 |
 
 - **Readiness** reads one immutable answer, which `node` replaces when its state changes. The request therefore never waits for a lock or a remote call. `offline_shards` lists shard ids only (REQ-015 AC5).
-- **Health first:** `/health/live` and `/health/ready` answer on the server's own threads from that answer. `/metrics` renders on a thread of its own, so a slow render never delays a probe.
+- **Health first:** `/health/live` and `/health/ready` answer on the server's own threads from that answer. `/metrics` renders on one thread of its own, one render at a time, so a slow render never delays a probe.
 - **Liveness** answers 200 whenever the server can answer. A node that is stuck in some other way stays live; readiness and the metrics show it.
-- **Limits** (proposed): 64 connections at a time and 8 from one address, 8 KiB of headers and no body. A request must arrive within 2 s, and a connection idle for 2 s closes. One host therefore cannot hold every connection and starve the probes. `/metrics` is rendered at most once per second; scrapes within that second get the same text.
+- **Limits** (proposed): 64 connections at a time and 8 from one address, 8 KiB of headers and no body. A request must arrive within 2 s, and a connection idle for 2 s closes. Micronaut and Netty do not count connections by address, so `observability` adds a connection handler for these limits. One host therefore cannot hold every connection, but eight can; GUIDE-002 tells operators to let only their monitoring reach the port.
+- **Scrapes:** `/metrics` is rendered at most once per second. A scrape gets the last text at once, and starts a new render when that text is older than 1 s.
 - **Address:** the server listens on every interface at the port. UX-002 has no setting for the address (see Open questions).
 - The port opens before the node joins, as DES-001 says, and closes last at shutdown.
 
@@ -124,7 +125,7 @@ Names follow Prometheus: the prefix `artemis_`, units in the name, `_total` for 
 | `artemis_certificate_expiry_timestamp_seconds` | gauge | — | When the node's certificate ends, in Unix seconds (DES-012) | DES-012 |
 | `artemis_math_kernel` | gauge | `width` | 1 for the implementation in use: `512`, `256`, `128` or `plain` (DES-003) | DES-003 |
 | `artemis_math_fallbacks_total` | counter | — | Scores computed again in float64 (DES-003) | DES-003 |
-| `artemis_log_lines_dropped_total` | counter | `level`, `reason` | Log lines dropped; reason `lines` or `bytes`, for the limit of the queue that was reached | This design |
+| `artemis_log_lines_dropped_total` | counter | `level`, `reason` | Log lines dropped; reason `pressure`, `lines` or `bytes` (Logs) | This design |
 | `artemis_trace_spans_dropped_total` | counter | — | Spans dropped because the queue was full or the endpoint failed | This design |
 
 Micrometer's own meters for the process add CPU, threads, memory and garbage collection, where the native image supports them.
@@ -151,12 +152,13 @@ Every event is one line of JSON on standard output. The service manager or conta
 | `request_id` | Request id of DES-001 | Within a request |
 | `trace_id`, `span_id` | Of a sampled request | When sampled |
 | `fields` | An object of named values, such as `shard`, `file`, `offset`, `count` | When there are any |
-| `error` | Class and stack of an exception; the message only for exceptions of `io.artemis`, whose messages hold only allowed data (STD-003 rule 3) | When there is one |
+| `error` | Class and stack of the exception, and of each cause and suppressed exception; never their messages | When there is one |
 | `thread` | Thread name | Yes |
 
 - **Encoding:** the encoder of `observability` writes the fields in this order. It escapes text by RFC 8259, so a line never breaks. A message is cut at 8 KiB, a stack at 64 KiB and `fields` at 4 KiB (proposed), with `…` and the number of bytes left out. A line is therefore at most about 80 KiB.
-- **Never blocked:** lines go through a queue to a writer thread. The queue holds at most 8,192 lines and 16 MiB (proposed), counted in the Java heap as the pool `log_queue`. When it is 80% full (proposed), `DEBUG` and `TRACE` lines are dropped; when either limit is reached, every line is dropped and counted. A slow disk or pipe never stops a request or a replica.
-- **Before the end:** on a start-up failure and at shutdown, the queue is written out, waiting at most 2 s (proposed). Until `observability` is bound, `node` writes start-up failures directly to standard error, in the same format, so the message the operator needs is never lost.
+- **Never blocked:** lines go through a queue to a writer thread. The queue holds at most 8,192 lines and 16 MiB (proposed), counted in the Java heap as the pool `log_queue`. When it is 80% full (proposed), `DEBUG` and `TRACE` lines are dropped, with the reason `pressure`; when either limit is reached, every line is dropped, with the reason `lines` or `bytes`.
+- **Work on the caller:** the calling thread formats the message and fields, cut to their limits, and keeps the frames of a stack. The writer thread turns everything into JSON. For the limit of 16 MiB, a frame counts as 100 bytes (proposed). A slow disk or pipe never stops a request or a replica.
+- **Before the end:** on a start-up failure and at shutdown, the queue is written out, waiting at most 2 s (proposed). Until `observability` is bound, `node` passes start-up failures to its encoder, which writes them at once to standard error. The message the operator needs is therefore never lost.
 - **Floods:** messages that can repeat use `RareLog`, with the periods each design gives, such as once a minute in DES-010. Failed logins and denials go to the audit log, not to this log (REQ-020).
 - **`logback.xml`** of `node` changes to this encoder and queue. Its pattern for the console stays only for tests.
 
@@ -205,7 +207,7 @@ One state depends only on the clock: `certificate expired`. Each time `security`
 
 - **The monitoring port** has no credential and no TLS (REQ-015 AC5; UX-002). It shows node ids, shard ids, counts and times. ARCH-001 and GUIDE-002 tell operators to keep it off public networks.
 - **What never appears:** collection names in metrics. Nor, anywhere, keys, vectors, metadata values, payloads, filter values or statement text (REQ-015 AC5). Nor secrets, hashes, salts or private keys (REQ-016 AC3; REQ-020 AC2). Logs and traces name a collection by its id (ADR-015).
-- **Messages of exceptions** from libraries, such as gRPC or a parser, may quote what they read. The `error` field therefore keeps only their class and stack.
+- **Messages of exceptions** may quote what was read: a library such as a parser may, and STD-003 rule 3 asks for the value in a message. The `error` field therefore keeps only classes and stacks. A log call names what matters in its own text and `fields`, which follow the rule above.
 - **Request text:** no handler logs headers or bodies (DES-001, DES-012). An error from parsing names the position, not the text around it.
 - **Cost of the port:** its limits and the cached `/metrics` keep a flood of scrapes from costing more than one render each second.
 - **Traces** leave the node only to the endpoint the operator sets.
@@ -234,7 +236,7 @@ Budgets on the reference machine (proposed):
 | A histogram update | 200 ns |
 | All observability work of a request that is not sampled | 5 µs |
 | The same, sampled | 100 µs, not counting the export |
-| A log line on the calling thread | 2 µs |
+| A log line on the calling thread, without a stack | 2 µs |
 | Rendering `/metrics` with 27,000 series, the most there can be | 80 ms, at most once per second |
 | `/health/ready` | 1 ms |
 
@@ -253,7 +255,10 @@ At 100 searches per second (REQ-021 AC2), 5 µs is 0.025% of the 20 ms budget.
 | Never blocked | Reliability lens | Block standard output: requests and replicas go on, the queue stays within 16 MiB, and the dropped lines are counted by reason. Stop the trace endpoint: the same for spans. A slow gauge does not delay `/health/live` |
 | Limits of the port | Security lens | 1,000 scrapes in one second cost one render; the 65th connection, and the 9th from one address, are refused; a body is refused; an idle connection closes |
 | Series | REQ-015 AC1 | 5,000 replicas on one node: the render stays within its budget. 5,001: per-shard series left out and logged once |
-| Native image | ADR-015 | All of the above against the native image |
+| Native image | ADR-015 | All of the above against the native image, including the connection handler of the monitoring port |
+| Settings | REQ-014 AC7 | Each rule of Settings, on both sides; an `http` endpoint logs "Trace endpoint not encrypted"; a port in use stops start-up with "Invalid setting value" |
+| A gauge that throws | Reliability lens | Its series is left out, the others render, and the log line appears once an hour |
+| Exception messages | REQ-015 AC5; REQ-016 AC3 | An exception of `io.artemis` with a value in its message, wrapping a library exception with a key in its message: neither message is logged |
 | Budgets | REQ-021 AC2 | The table above on the reference machine |
 
 ## Open questions
