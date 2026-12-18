@@ -2,10 +2,10 @@
 id: ADR-002
 type: decision
 title: Build storage, consensus and search in this repository
-status: draft
+status: approved
 owner: smari
 created: 2026-12-16
-decided:
+decided: 2026-12-18
 links:
   requirements: [REQ-004, REQ-009, REQ-011]
   decisions: [ADR-003, ADR-006, ADR-007, ADR-008, ADR-009, ADR-016]

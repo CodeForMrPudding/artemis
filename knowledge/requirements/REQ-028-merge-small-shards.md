@@ -2,7 +2,7 @@
 id: REQ-028
 type: requirement
 title: Merging small shards
-status: draft
+status: approved
 owner: smari
 created: 2026-12-16
 priority: should

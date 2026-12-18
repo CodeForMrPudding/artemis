@@ -2,7 +2,7 @@
 id: UX-002
 type: ux
 title: Cluster operation — interface specification
-status: draft
+status: approved
 owner: smari
 created: 2026-12-15
 links:

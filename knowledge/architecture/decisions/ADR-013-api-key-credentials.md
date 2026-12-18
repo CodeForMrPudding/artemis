@@ -2,10 +2,10 @@
 id: ADR-013
 type: decision
 title: Authenticate clients with API keys
-status: draft
+status: approved
 owner: smari
 created: 2026-12-16
-decided:
+decided: 2026-12-18
 links:
   ux: [UX-002]
   requirements: [REQ-016, REQ-017, REQ-018, REQ-020]

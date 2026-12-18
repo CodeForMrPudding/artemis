@@ -2,7 +2,7 @@
 id: DES-012
 type: design
 title: Credentials, permissions and certificates
-status: draft
+status: approved
 owner: smari
 created: 2026-12-17
 links:

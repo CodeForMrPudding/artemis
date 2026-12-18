@@ -2,10 +2,10 @@
 id: ADR-018
 type: decision
 title: Store audit events in an internal replicated shard
-status: draft
+status: approved
 owner: smari
 created: 2026-12-16
-decided:
+decided: 2026-12-18
 links:
   requirements: [REQ-010, REQ-016, REQ-017, REQ-020]
   decisions: [ADR-005, ADR-007, ADR-008]

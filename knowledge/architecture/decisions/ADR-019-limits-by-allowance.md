@@ -2,10 +2,10 @@
 id: ADR-019
 type: decision
 title: Enforce limits across nodes with allowances
-status: draft
+status: approved
 owner: smari
 created: 2026-12-16
-decided:
+decided: 2026-12-18
 links:
   requirements: [REQ-019]
   decisions: [ADR-007, ADR-012]

@@ -2,10 +2,10 @@
 id: ADR-009
 type: decision
 title: Index each segment with HNSW and scan exactly where there is no index
-status: draft
+status: approved
 owner: smari
 created: 2026-12-16
-decided:
+decided: 2026-12-18
 links:
   ux: [UX-001]
   requirements: [REQ-004, REQ-005, REQ-006, REQ-013, REQ-021]

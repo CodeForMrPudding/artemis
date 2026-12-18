@@ -2,7 +2,7 @@
 id: DES-006
 type: design
 title: Shard map and splits
-status: draft
+status: approved
 owner: smari
 created: 2026-12-17
 links:

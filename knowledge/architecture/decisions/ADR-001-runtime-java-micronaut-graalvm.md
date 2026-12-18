@@ -2,10 +2,10 @@
 id: ADR-001
 type: decision
 title: Run on Java 25, Micronaut 5 and GraalVM native image
-status: draft
+status: approved
 owner: smari
 created: 2026-12-16
-decided:
+decided: 2026-12-18
 links:
   requirements: [REQ-021]
   decisions: [ADR-004, ADR-014, ADR-020]

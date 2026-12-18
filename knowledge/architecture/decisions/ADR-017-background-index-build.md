@@ -2,10 +2,10 @@
 id: ADR-017
 type: decision
 title: Build indexes in the background and search new records exactly
-status: draft
+status: approved
 owner: smari
 created: 2026-12-16
-decided:
+decided: 2026-12-18
 links:
   requirements: [REQ-004, REQ-011, REQ-013, REQ-015, REQ-021]
   decisions: [ADR-003, ADR-009, ADR-012]

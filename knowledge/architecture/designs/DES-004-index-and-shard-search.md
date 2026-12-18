@@ -2,7 +2,7 @@
 id: DES-004
 type: design
 title: Index and search inside a shard
-status: draft
+status: approved
 owner: smari
 created: 2026-12-17
 links:

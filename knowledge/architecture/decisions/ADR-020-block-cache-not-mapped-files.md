@@ -2,10 +2,10 @@
 id: ADR-020
 type: decision
 title: Read files into a block cache instead of mapping them
-status: draft
+status: approved
 owner: smari
 created: 2026-12-17
-decided:
+decided: 2026-12-18
 links:
   ux: [UX-002]
   requirements: [REQ-009, REQ-015, REQ-021, REQ-023]

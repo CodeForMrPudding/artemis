@@ -9,8 +9,8 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: product
 entry_step:
-stage: pre-development
-handoff: smari
+stage: development
+handoff:
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027, REQ-028]
   decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019, ADR-020]
@@ -291,6 +291,21 @@ Made by smari on 2026-12-18, in conversation, on the hand-off after round 2 of t
 | Start-up messages for certificate faults | One message in UX-002 for each: expired, not yet valid, another authority, a key that does not match | UX-002; DES-001; TST-012 U-10 |
 | Timing: 100,000 comparisons of each class, medians within 1% | Accepted | TST-001 S-1; TST-012 U-4, U-6 |
 | What comes next | GUIDE-001, GUIDE-002, PLAN-001 and the implementation plan | Impact assessment |
+
+Made by smari on 2026-12-18, in conversation, with the approval of the pre-development stage.
+
+| Question | Decision | Recorded in |
+|---|---|---|
+| Values marked "(proposed)" in the items of this stage | Accepted as written. The mark in their text now records where a value came from, not that it is open | ARCH-001, ADR-001 to ADR-020, DES-001 to DES-013, TST-001 to TST-014, GUIDE-001, GUIDE-002, PLAN-001 |
+| A refusal of a caller without access takes longer than a missing name, because it writes an audit event | Accepted | DES-001 |
+| REQ-002 AC11 for very small shards | Met from shards of 10 MiB on | DES-005 |
+| Spreading leaders over the nodes | Yes | DES-008 |
+| A member that lost its data directory | Rejoins and is filled again without an operator | DES-009 |
+| Slowing failed logins | Not in v1; they are audited, and operators generate secrets (GUIDE-002) | DES-012 |
+| An address setting for the monitoring port | Not in v1; operators keep the port on a private network (GUIDE-002) | DES-011 |
+| PLAN-001 | The order and five checkpoints as written; no release of checkpoint C before v1 | PLAN-001 |
+| The one fix of round 3 that no reviewer saw (L3-R1) | Accepted with the stage | Reviews |
+| Where the reference cluster runs | Open until checkpoint E | ARCH-001 |
 
 **Questions these decisions close in approved items.** Their text is unchanged, so they stay `approved`: REQ-008 (HTTP and JSON beside gRPC: no, ADR-010), REQ-016 (credentials that carry a secret: yes, ADR-013), REQ-001 and UX-001 (index settings: ADR-009).
 
@@ -603,6 +618,7 @@ Every case of TST-001 to TST-014 belongs to exactly one step.
 | Stage | Items | Approved by | Date | How |
 |---|---|---|---|---|
 | product | PRD-001, REQ-001 to REQ-027, UX-001, UX-002 | smari | 2026-12-16 | in conversation; as written at commit `dfc6c93`, with the decisions of that date |
+| pre-development | ARCH-001, ADR-001 to ADR-020, DES-001 to DES-013, TST-001 to TST-014, GUIDE-001, GUIDE-002, PLAN-001 and the implementation plan; again after changes: PRD-001, REQ-010, REQ-011, REQ-012, REQ-015, REQ-018, REQ-020, REQ-028, UX-001, UX-002, STD-003 | smari | 2026-12-18 | in conversation; as written at commit `7a49122`, with the decisions of that date |
 
 ## Hand-off
 
@@ -630,6 +646,8 @@ Open decisions in these items, with the recommendation:
 7. **An address setting for the monitoring port** (DES-011): not in v1; GUIDE-002 tells operators to keep it on a private network (recommended).
 8. **PLAN-001:** the order and five checkpoints as written, and no release of checkpoint C before v1 (recommended).
 9. **The reference cluster** of REQ-021 (ARCH-001, DES-003): where it runs is needed only by checkpoint E, so it can stay open.
+
+smari approved the stage, with every recommendation, the same day.
 
 **Merge request.** Branch `cr-002-artemis-v1-design-pre-development` into `master`, by `git merge --no-ff`. It changes only `knowledge/` and `tools/` (the four model checkers and the two trials); no product code. Check: `python tools/kb/validate.py knowledge` passes.
 

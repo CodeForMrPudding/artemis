@@ -2,7 +2,7 @@
 id: TST-002
 type: test-spec
 title: Queries — test specification
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-18
 links:

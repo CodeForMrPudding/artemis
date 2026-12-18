@@ -2,10 +2,10 @@
 id: ADR-014
 type: decision
 title: Compute distances with the Java Vector API in a fixed shape
-status: draft
+status: approved
 owner: smari
 created: 2026-12-16
-decided:
+decided: 2026-12-18
 links:
   requirements: [REQ-004, REQ-005, REQ-021]
   decisions: [ADR-001, ADR-004, ADR-009]

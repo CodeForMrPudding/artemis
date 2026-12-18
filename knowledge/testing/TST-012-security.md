@@ -2,7 +2,7 @@
 id: TST-012
 type: test-spec
 title: Credentials, permissions and certificates — test specification
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-18
 links:

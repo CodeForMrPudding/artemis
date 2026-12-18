@@ -2,10 +2,10 @@
 id: ADR-006
 type: decision
 title: Write Raft as a deterministic core tested by simulation
-status: draft
+status: approved
 owner: smari
 created: 2026-12-16
-decided:
+decided: 2026-12-18
 links:
   requirements: [REQ-011, REQ-012, REQ-013]
   decisions: [ADR-002, ADR-005, ADR-012, ADR-016]

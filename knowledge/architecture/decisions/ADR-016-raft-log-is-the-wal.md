@@ -2,10 +2,10 @@
 id: ADR-016
 type: decision
 title: Use each shard's Raft log as its write-ahead log
-status: draft
+status: approved
 owner: smari
 created: 2026-12-16
-decided:
+decided: 2026-12-18
 links:
   requirements: [REQ-009, REQ-011, REQ-012]
   decisions: [ADR-002, ADR-003, ADR-005, ADR-006, ADR-007]

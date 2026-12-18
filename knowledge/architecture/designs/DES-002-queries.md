@@ -2,7 +2,7 @@
 id: DES-002
 type: design
 title: Queries
-status: draft
+status: approved
 owner: smari
 created: 2026-12-17
 links:

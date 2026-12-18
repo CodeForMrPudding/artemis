@@ -2,7 +2,7 @@
 id: STD-003
 type: standard
 title: Java code conventions
-status: draft
+status: approved
 owner: smari
 created: 2026-12-15
 lens: architecture-standards

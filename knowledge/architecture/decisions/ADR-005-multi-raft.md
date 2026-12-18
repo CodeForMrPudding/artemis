@@ -2,10 +2,10 @@
 id: ADR-005
 type: decision
 title: Replicate each shard with its own Raft group
-status: draft
+status: approved
 owner: smari
 created: 2026-12-16
-decided:
+decided: 2026-12-18
 links:
   requirements: [REQ-010, REQ-011, REQ-012, REQ-013, REQ-028]
   decisions: [ADR-006, ADR-007, ADR-008, ADR-016, ADR-018]
