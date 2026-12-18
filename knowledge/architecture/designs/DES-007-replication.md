@@ -76,12 +76,12 @@ flowchart LR
 
 | Operation | Input | Result | Errors |
 |---|---|---|---|
-| `write` | Shard, epoch, command, deadline | Position of the committed entry | `NotLeader` with the known leader, `StaleEpoch`, `NotServing`, `NoMajority`, `DiskFull`, `QuotaExceeded`, `Overloaded`, `OutcomeUnknown` |
+| `write` | Shard, epoch, command (for a put: hash, key, vector, metadata, payload, which this module encodes with DES-013), deadline | Position of the committed entry | `NotLeader` with the known leader, `StaleEpoch`, `NotServing`, `NoMajority`, `DiskFull`, `QuotaExceeded`, `Overloaded`, `OutcomeUnknown` |
 | `read` | Shard, epoch, key, deadline | Record or not-found | `NotLeader`, `StaleEpoch`, `NotServing`, `NoMajority`, `Damaged`, `DeadlinePassed` |
-| `search` | Shard, epoch, query, consistency, deadline | The shard's best k | `StaleEpoch`, `NotServing`, `NoMajority`, `TooFarBehind`, `Damaged`, `DeadlinePassed` |
+| `search` | Shard, epoch, query, consistency, deadline | The shard's best k | `StaleEpoch`, `NotServing`, `NoMajority`, `TooFarBehind`, `Damaged`, `Overloaded`, `DeadlinePassed` |
 | `changeReplicas` | Shard, epoch, new set | New epoch | `NotLeader`, `StaleEpoch`, `NoMajority`, `ChangeInProgress` |
 | `handOver` | Shard, epoch, target | — | `NotLeader`, `StaleEpoch`, `TargetNotReady` |
-| `split` | Shard, epoch, hash position | New epochs | as `changeReplicas` |
+| `split` | Shard, epoch, hash position, new shard's id, two new epochs (DES-006) | — | as `changeReplicas` |
 | `returnAllowance` | Shard, epoch, bytes and records wanted | What was given back, with an id | `NotLeader`, `StaleEpoch`, `NoMajority` |
 | `continueFrom` | Shard, new epoch, chosen replica | — | `StaleEpoch` |
 
@@ -124,7 +124,7 @@ Both interfaces answer from the node's own memory or within the deadline of the 
 | `Put`, `Delete` | Changes a record and the shard's count of records and bytes |
 | `Empty` | None; a new leader writes it first |
 | `Replicas` | Sets the replicas by number and node: a joint pair of sets, or a final set. It raises the second part of the epoch; only a forced removal raises the first (DES-009) |
-| `Split` | Hash position, new epochs, and the storage allowance of each half. See Split |
+| `Split` | Hash position, the new shard's id, new epochs, and the storage allowance of each half. See Split |
 | `AllowanceGranted`, `AllowanceReturned` | An id, bytes and records. Changes the shard's storage allowance (ADR-019). An id that was already applied has no effect |
 | Cluster records commands, audit events | DES-009; only in those groups |
 
@@ -188,6 +188,7 @@ These steps fulfil the statements of ADR-016. The next section says which of the
 1. **Start.** The replica reads its state file and log.
    - It marks itself `damaged` when the log has damage, the directory is missing, or the state file is unreadable. The same applies when the answers to the node's start question (ADR-007) say that it reported damage before.
    - A replica gets the mark `new` only once, when its node first creates its directory. The node reports this to the cluster records, and the replica takes part only after they have noted it. From then on, a missing directory means `damaged`.
+   - The replicas of a new collection's first shard follow the same order, but start whole (DES-006).
    - It marks itself `unproven` when interval sync was used before the restart and nothing proves the log whole. It also does so when it cuts an interrupted group off the end of the log.
 2. **Order on disk.**
    - At every loss, the mark and the higher `lossNumber` are synced before anything is cut, dropped or overwritten.
@@ -296,7 +297,7 @@ The simulator of ADR-006 and the crash simulator cover these during development,
 | Strong search on a follower | The follower asks the leader for such a confirmed position, waits until it has applied it, and searches |
 | Bounded search | As a strong search, but the follower may use a position that it asked for less than 1 s ago |
 
-**The epoch is checked again at the position that is read.** A read or search may wait while a split or a change of replicas is applied. When the shard's epoch at that position is newer than the one in the request, it fails with `StaleEpoch` and `query` repeats it. Without this, a search would return only half of a shard that was just split.
+**The epoch is checked again at the position that is read.** A read or search may wait while a split or a change of replicas is applied. When the shard's epoch at that position differs from the one in the request, it fails with `StaleEpoch`, naming its own, and `query` repeats it. A newer epoch means the request is behind; an older one means this replica is. Without this, a search would return only half of a shard that was just split, or a key twice.
 
 Reads that arrive while a heartbeat is under way share the next one. An incomplete replica serves no reads, and its answer to a heartbeat does not count.
 

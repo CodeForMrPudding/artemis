@@ -93,6 +93,7 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 | REQ-010, REQ-028 | Merging small shards moves from REQ-010 AC4 to the new REQ-028, milestone `later` | REQ-010 returns to `draft`; both approved with this stage |
 | DES-007 | Replication, written first because it holds the recovery steps | Checked by `tools/recovery-model/RecoveryModel.java` |
 | DES-005, DES-013 | Storage, and the record format it builds on | Written on 2026-12-17, reviewed together. `tools/log-model/log_model.py` checks the rule for interrupted writes, and `tools/storage-model/storage_model.py` how flush, compaction, split and crashes work together |
+| UX-001 | Changed: limits on numbers and conditions in statements, codes for `effort` with `exact` and for `consistency`, and token kinds in syntax errors (from the review of DES-002) | Returns to `draft`; approved again with this stage |
 | ADR-001 | Changed: Linux is the platform for production | From the review of DES-005 |
 | DES-006, DES-002 | Shard map and splits; queries | Written on 2026-12-17, reviewed together |
 | DES-010, DES-008 | Messages between nodes; membership, placement and node removal | Written on 2026-12-17, reviewed together |
@@ -420,6 +421,20 @@ Written at pre-development.
 | 2 | pre-development, design | security, reliability | T2-B2: before `Hello` there is no limit on connections, size or time | ADR-011; lenses.md security | blocking | Fixed, not yet reviewed: 4 KiB within 5 s, 16 connections, 32 handshakes |
 | 2 | pre-development, design | reliability | T2-B3: the hold on marking many nodes down never ends, so their replicas are never replaced and they cannot be removed | REQ-012 AC2, AC9 | blocking | Fixed, not yet reviewed: after 5 minutes they are marked down anyway |
 | 2 | pre-development, design | all | T2-A1 to A5 and T2-B4 to B14: wording of the domain rule; owner of the readiness table; the voters' notes; problem shards; criteria; transfer of records; readiness versions across leaders; adding an authority; start numbers that jump; what the confirmation holds; durability of the chosen member's state; limits for the whole node; repeats of calls; a new member's checks; cancelled plans; tests | review reports, round 2 | advisory | Fixed, not yet reviewed |
+| 3 | pre-development, design | all | DES-010 and DES-008 round-2 fixes verified by the reviewers of DES-006 and DES-002: resolved, except T2-B1 and T2-B2 partly (Q1-B9, B10) and T2-B8 to B10 partly (Q1-B18) | review.md step 4 | — | Recorded |
+| 1 | pre-development, design | architecture-standards | Q1-A1: `query` encodes entries, but may not use `storage` | ARCH-001 | blocking | Fixed, not yet reviewed: `replication` encodes |
+| 1 | pre-development, design | requirement-fit, reliability | Q1-A2, Q1-B2: shards return every tie, which is unbounded and not needed | REQ-004 AC6, AC10; REQ-008 AC7 | blocking | Fixed, not yet reviewed: each shard returns its first k by score and key; vectors and payloads are fetched for the final k |
+| 1 | pre-development, design | requirement-fit | Q1-A3: some checks name no error code | UX-001 | blocking | Fixed, not yet reviewed; UX-001 changed |
+| 1 | pre-development, design | requirement-fit, reliability | Q1-A4, Q1-B7: writes and reads have no limit that answers `OVERLOADED` | REQ-008 AC8 | blocking | Fixed, not yet reviewed |
+| 1 | pre-development, design | requirement-fit, reliability | Q1-A5, Q1-B3: a write whose connection broke after sending ended as `UNAVAILABLE` | REQ-011 AC5; UX-001 | blocking | Fixed, not yet reviewed: `NotSent` and `AnswerLost` in DES-010, and rules at the deadline |
+| 1 | pre-development, design | architecture-standards, reliability | Q1-A6, Q1-B6: DES-006 and DES-007 disagreed on who chooses the new shard's id and epochs | DES-007; DES-009 | blocking | Fixed, not yet reviewed |
+| 1 | pre-development, design | reliability | Q1-B1: a bounded search on a replica behind the split returns keys of the other half too | REQ-004 AC10; REQ-013 AC3 | blocking | Fixed, not yet reviewed: any other epoch gives `StaleEpoch` |
+| 1 | pre-development, design | security | Q1-B4: a repeat could write into a new collection of the same name | REQ-017 AC7 | blocking | Fixed, not yet reviewed: requests carry the collection id |
+| 1 | pre-development, design | reliability | Q1-B5: a replica of a new shard could confirm a write before its creation was noted | REQ-011 AC2; ADR-016 | blocking | Fixed, not yet reviewed: it takes part only after the note |
+| 1 | pre-development, design | security | Q1-B8: hostile statements: long numbers, huge integers, many conditions, text in errors | lenses.md security | blocking | Fixed, not yet reviewed; UX-001 changed |
+| 1 | pre-development, design | reliability | Q1-B9: node-wide limits of DES-010 stopped Control again | REQ-011 AC4 | blocking | Fixed, not yet reviewed |
+| 1 | pre-development, design | security, reliability | Q1-B10: a stalled TLS handshake held its slot without end | ADR-011 | blocking | Fixed, not yet reviewed |
+| 1 | pre-development, design | all | Q1-A7 to A12 and Q1-B11 to B18: plan `split`; leader in the readiness table; deadline rules; unmapped errors; last range; capacity; waits for the map; drops and plans; shards without a point; rebuilding the map; source of the secret; reserve at the deadline; tests; DES-009 confirmation and order; fetches of records | review reports, round 1 | advisory | Fixed, not yet reviewed |
 
 ## Approvals
 

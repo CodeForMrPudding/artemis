@@ -76,7 +76,7 @@ flowchart LR
 | Record | Fields |
 |---|---|
 | Member | State: `joining`, `up`, `down`, `leaving` (UX-002); time of the last change |
-| Plan | Shard, kind (replace, move, add, remove, continue), node to add, replica to remove, new replica number, step, time of start. For `continue`: the chosen replica, the new epoch, and the position of the command |
+| Plan | Shard, kind (replace, move, add, remove, continue, split), node to add, replica to remove, new replica number, step, time of start. For `continue`: the chosen replica, the new epoch, and the position of the command. For `split`: the new shard's id and the two epochs (DES-006) |
 
 Each plan is written before it starts, and each step is written when it is done (ARCH-001). A coordinator that takes over reads the plans and continues them. Every step can be repeated: the operations of DES-007 that it uses check the epoch and are safe to repeat.
 

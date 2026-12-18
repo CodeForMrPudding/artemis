@@ -79,7 +79,7 @@ Each node opens its own connections to each other member; answers come back on t
 3. The side that opens the connection knows which member it wants, and refuses a certificate that names another one. Host names are not checked, because addresses change and node ids do not.
 4. The first message on every connection is `Hello`. Nothing else is accepted before the receiver has accepted it.
 
-**Before `Hello`.** A `Hello` has at most 4 KiB, and must arrive within 5 s of the TLS handshake (proposed); otherwise the connection closes. A node keeps at most 16 connections without an accepted `Hello`, and at most 2 for each address. It runs at most 32 TLS handshakes at once (proposed). Until a smaller limit before reading is proved (see Sizes), these connections can make a node hold at most 1 GiB for 5 s.
+**Before `Hello`.** The TLS handshake and the `Hello` must both be done within 5 s of the connection (proposed); otherwise it closes. A `Hello` has at most 4 KiB, and the connection allows one stream until it is accepted. A node keeps at most 16 connections without an accepted `Hello`, and at most 2 for each address. It runs at most 32 TLS handshakes at once, and keeps 8 of them for addresses of current members (proposed). Until a smaller limit before reading is proved (see Sizes), these connections can make a node hold at most 1 GiB for 5 s.
 
 | `Hello` of | Fields | The receiver checks |
 |---|---|---|
@@ -113,7 +113,7 @@ The checks run when a connection opens, and again for each message on it, becaus
 | `StartQuestion` | The question of a starting node |
 | `Join` | Joining |
 
-A node whose copy is not confirmed accepts only Raft messages of its own groups and `StartQuestion`. From current members it also accepts the steps of a removal (DES-009). A node that has just joined has no copy yet. Until it has one, it checks the cluster id and the certificate of Raft messages for its own groups, but not membership.
+A node whose copy is not confirmed accepts only Raft messages of its own groups and `StartQuestion`. From current members it also accepts the steps of a removal (DES-009). A node that has just joined has no copy yet. Until it has one, it accepts Raft messages for its own groups only from the members that the answer to its `Join` named. It checks their cluster id and certificate.
 
 ### Messages
 
@@ -128,7 +128,7 @@ Every message is a Protocol Buffers message of the package `artemis.node.v1`. Fi
 | Log entries and their answers | Entries | `replication` | No; Raft repeats | 4 MiB |
 | Write, read, search on a shard | Requests | `query`, to a replica | Reads and searches yes; writes no, because `query` handles them by the errors of DES-007 | 17 MiB in, 64 MiB out (REQ-008 AC4, AC7) |
 | Readiness table, whole | Requests | any node, to the leader | Yes | 16 MiB |
-| Records, whole: for a takeover, or to check a newer records epoch (DES-009) | Bulk, as a snapshot | a member, to a member that asks | No; asked again | 64 MiB. At most one fetch at a time from each sender, and one a minute for a newer epoch (proposed) |
+| Records, whole: for a takeover, or to check a newer records epoch (DES-009) | Bulk, as a snapshot, outside the rate of bulk data | a member, to a member that asks | No; asked again | 64 MiB. At most one fetch at a time from each sender, and one a minute for a newer epoch (proposed) |
 | Change of the records, and the operations of `cluster` (DES-009, DES-008) | Requests | any node, to the leader | No | 1 MiB |
 | State of a replica, for a removal (DES-008) | Requests | the coordinator, to replicas | Yes | 64 KiB |
 | Damage report (DES-007 step 3) | Requests | any node, to every node | Yes | 4 KiB |
@@ -137,7 +137,7 @@ Every message is a Protocol Buffers message of the package `artemis.node.v1`. Fi
 | Start question, seeds, join | Requests | a starting node | Yes | 64 KiB |
 | Snapshot: manifest, then pieces | Bulk | the leader of a shard, to a new replica | No; the receiver starts again (DES-005) | 64 MiB for the manifest; a piece is 1 MiB with 16 bytes before it: offset, length and CRC32C checksum |
 
-**The readiness table** gives each node, for every replica, its size, its progress and its rows without a graph (ADR-012, ADR-017). The leader of the records group builds it from the node heartbeats. Its version is the leader's term and a counter that rises with each change. The leader sends each node only what changed since that node's version, and a removed replica is sent as removed. A node whose version has another term, or is too far behind, fetches the whole table. `metadata` owns the table; this design only carries it. `query` uses it to prefer ready replicas, and `cluster` for status without a majority (DES-008).
+**The readiness table** gives each node, for every replica, its size, its progress, its rows without a graph, and whether it leads its shard (ADR-012, ADR-017). The leader of the records group builds it from the node heartbeats. Its version is the leader's term and a counter that rises with each change. The leader sends each node only what changed since that node's version, and a removed replica is sent as removed. A node whose version has another term, or is too far behind, fetches the whole table. `metadata` owns the table; this design only carries it. `query` uses it to prefer ready replicas, and `cluster` for status without a majority (DES-008).
 
 A piece of a snapshot whose checksum fails ends the transfer, and the receiver starts again (DES-005).
 
@@ -146,13 +146,14 @@ A piece of a snapshot whose checksum fails ends the transfer, and the receiver s
 - **The whole node:** gRPC refuses any message over 65 MiB from its length, before it reads the rest. That is the largest message of the table, with room for its envelope.
 - **Each message:** its own largest size is compared with the length that gRPC reports before the message is parsed. Inside a message, every count of a repeated field is compared with the bytes that are left before it is read.
 - **Memory:** gRPC holds a message in memory until it is complete, so the number of open calls is limited. A connection of a node without identity allows 1 call at a time, and the node keeps at most 4 such connections (proposed). Strangers can therefore make a node hold at most 260 MiB. Their calls get a deadline of 10 s from the receiver, whatever the caller asks (proposed).
-- **Members** may open 16 calls at a time on Requests and 4 on Bulk (proposed). A node accepts at most 256 open calls from all members together, and holds at most 1 GiB of received messages not handled yet (proposed). Further calls wait, and further stream data is not read. Members are trusted (ADR-011), and these limits keep a mistake from using all memory.
+- **Members** may open 16 calls at a time on Requests and 4 on Bulk (proposed). On Requests and Bulk, a node accepts at most 256 open calls from all members together (proposed). It holds at most 1 GiB of received messages not handled yet (proposed). Further calls wait, and further bulk data is not read. The streams of Control and Entries do not count against these limits, and Control is never held up by them. Members are trusted (ADR-011), and these limits keep a mistake from using all memory.
 - Whether gRPC can refuse a smaller message for each call before reading it is checked by the first change to this module. If it can, the limits above shrink.
 
 ### Deadlines and retries
 
 - A call carries a deadline. It is the caller's deadline less 5 ms for the way back (proposed). A call with less than 10 ms left is not sent and fails with `DeadlinePassed`.
-- Only calls marked "repeated" in the table are sent again, and only after `Unreachable`. They are sent at most twice more, after 10 ms and 100 ms (proposed). A call to a node with no open connection fails with `Unreachable` at once, so the caller can try another node.
+- `transport` tells the caller which of two things happened. `NotSent`: no connection existed, so nothing left the node. `AnswerLost`: the call was sent, and the connection broke or the deadline passed before an answer came.
+- Only calls marked "repeated" in the table are sent again, and only after `NotSent` or `AnswerLost`. They are sent at most twice more, after 10 ms and 100 ms (proposed). A call to a node with no open connection fails with `NotSent` at once, so the caller can try another node.
 - An answer `Overloaded` is never repeated by `transport`. The calling module decides whether to try another node.
 - Stream messages have no deadline. The modules that send them repeat what matters.
 
@@ -196,7 +197,7 @@ The gRPC library of Micronaut runs on Netty. Each received message goes into the
 
 | Failure | What happens | What the caller sees |
 |---|---|---|
-| Connection breaks | Waiting calls fail, waiting stream messages are dropped, and the peer opens it again | `Unreachable`; the caller tries again or elsewhere |
+| Connection breaks | Waiting calls fail, waiting stream messages are dropped, and the peer opens it again | `AnswerLost`, or `NotSent` for calls made while it is closed; the caller tries again or elsewhere |
 | Peer does not answer pings | Connection closed after 2 s | As above |
 | Deadline passes | The call is cancelled on both sides | `DeadlinePassed` |
 | Message too large or malformed | Refused; logged with type and sender; counted in a metric | `Refused` |
@@ -235,7 +236,7 @@ All budgets are proposed, on the reference cluster of REQ-021.
 | Renewal | REQ-018 AC4 | Messages of Control and Entries keep their order across a renewed connection |
 | Sizes | REQ-008 AC4, AC7; ARCH-001 Security | One message just over each limit; counts that do not fit; a stranger that sends 64 MiB on `Join` and opens many connections: the node stays within the stated memory |
 | Breaks and queues | REQ-011 AC4 | Break each connection, stop answering pings, fill each queue: the outcomes of Failure handling |
-| Retries | REQ-008 AC5, AC8 | Only repeatable calls are repeated, only after `Unreachable`, and none after the deadline |
+| Retries | REQ-008 AC5, AC8 | Only repeatable calls are repeated, only after `NotSent` or `AnswerLost`, and none after the deadline |
 | Rate of bulk data | REQ-012 AC4, AC5 | The rate holds within 10% over a minute, with several moves at once |
 | Budgets | REQ-021 | Benchmarks on the reference cluster, and in a native image |
 
