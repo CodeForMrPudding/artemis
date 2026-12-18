@@ -8,7 +8,7 @@ created: 2026-12-17
 links:
   requirements: [REQ-001, REQ-010, REQ-011, REQ-012, REQ-015, REQ-021]
   decisions: [ADR-004, ADR-005, ADR-006, ADR-008, ADR-019]
-  designs: [ARCH-001, DES-002, DES-005, DES-007, DES-008, DES-009, DES-010, DES-013]
+  designs: [ARCH-001, DES-001, DES-002, DES-005, DES-007, DES-008, DES-009, DES-010, DES-013]
   standards: [STD-003]
   plans: []
   test_specs: []

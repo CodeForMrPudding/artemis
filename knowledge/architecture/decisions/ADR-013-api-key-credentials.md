@@ -10,7 +10,7 @@ links:
   ux: [UX-002]
   requirements: [REQ-016, REQ-017, REQ-018, REQ-020]
   decisions: [ADR-007, ADR-010]
-  designs: [ARCH-001, DES-009]
+  designs: [ARCH-001, DES-001, DES-009, DES-012]
   standards: []
   plans: []
   changes: [CR-002]

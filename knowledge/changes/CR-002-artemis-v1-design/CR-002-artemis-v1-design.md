@@ -10,11 +10,11 @@ pipeline: PIPE-001
 entry_stage: product
 entry_step:
 stage: pre-development
-handoff: smari
+handoff:
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027, REQ-028]
   decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019, ADR-020]
-  designs: [ARCH-001, DES-002, DES-004, DES-005, DES-006, DES-007, DES-008, DES-009, DES-010, DES-013, PRD-001]
+  designs: [ARCH-001, DES-001, DES-002, DES-004, DES-005, DES-006, DES-007, DES-008, DES-009, DES-010, DES-012, DES-013, PRD-001]
   ux: [UX-001, UX-002]
   test_specs: []
   guides: []
@@ -95,6 +95,7 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 | DES-005, DES-013 | Storage, and the record format it builds on | Written on 2026-12-17, reviewed together. `tools/log-model/log_model.py` checks the rule for interrupted writes, and `tools/storage-model/storage_model.py` how flush, compaction, split and crashes work together |
 | UX-001 | Changed: limits on numbers and conditions in statements, codes for `effort` with `exact` and for `consistency`, and token kinds in syntax errors (from the review of DES-002) | Returns to `draft`; approved again with this stage |
 | ADR-001 | Changed: Linux is the platform for production | From the review of DES-005 |
+| DES-001, DES-012 | Client API and the node; credentials, permissions and certificates | Written on 2026-12-17, reviewed together |
 | DES-006, DES-002 | Shard map and splits; queries | Written on 2026-12-17, reviewed together |
 | DES-010, DES-008 | Messages between nodes; membership, placement and node removal | Written on 2026-12-17, reviewed together |
 | DES-004, DES-009 | Index and search inside a shard; cluster records | Written on 2026-12-17, reviewed together. `tools/index-trial/IndexTrial.java` measured what DES-004 proposes, and `tools/records-model/records_model.py` checks the removal steps of DES-009 |
@@ -246,6 +247,13 @@ Made by smari on 2026-12-17, in conversation, on the hand-off after round 2 of D
 | Who checks the fixes of round 2? | The reviewers of DES-006 and DES-002, with T2-B1 to B14 and T2-A1 to A5 on their list | Reviews |
 | May `metadata` and `cluster` use `transport`? | Yes | ARCH-001 |
 | Which designs come next? | DES-006, then DES-002 | Impact assessment |
+
+Made by smari on 2026-12-17, in conversation, on the hand-off after round 2 of DES-006 and DES-002.
+
+| Question | Decision | Recorded in |
+|---|---|---|
+| Who checks the fixes of round 2? | The reviewers of DES-001 and DES-012, with Q2-B1 to B14 and Q2-A1 to A5 on their list | Reviews |
+| Which designs come next? | DES-001 and DES-012, then DES-003 and DES-011 | Impact assessment |
 
 **Questions these decisions close in approved items.** Their text is unchanged, so they stay `approved`: REQ-008 (HTTP and JSON beside gRPC: no, ADR-010), REQ-016 (credentials that carry a secret: yes, ADR-013), REQ-001 and UX-001 (index settings: ADR-009).
 
@@ -452,6 +460,8 @@ Written at pre-development.
 
 ## Hand-off
 
+Nothing is open. History, newest first:
+
 **2026-12-17, to smari, after round 2 of DES-006 and DES-002.** Six blocking findings, Q2-B1 to B6, so the two-round limit applies. All are fixed on branch `cr-002-artemis-v1-design-pre-development`, with the advisories, and no reviewer has seen these fixes. The requirement-fit and architecture-standards reviewer passed round 2.
 
 Asked of smari:
@@ -459,7 +469,7 @@ Asked of smari:
 1. **Review.** The reviewers of the next designs check these fixes too (recommended), or a separate review first?
 2. **Next designs.** DES-001 (client API and node) and DES-012 (security), which the designs so far rely on for authentication and limits (recommended); then DES-003 (distances) and DES-011 (observability)?
 
-History, newest first:
+smari accepted both recommendations the same day.
 
 **2026-12-17, to smari, after round 2 of DES-010 and DES-008.** Three blocking findings, T2-B1 to B3, so the two-round limit applies. All are fixed on branch `cr-002-artemis-v1-design-pre-development`, with the advisories, and no reviewer has seen these fixes. The requirement-fit and architecture-standards reviewer passed round 2.
 
