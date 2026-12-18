@@ -10,7 +10,7 @@ pipeline: PIPE-001
 entry_stage: product
 entry_step:
 stage: pre-development
-handoff: smari
+handoff:
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027, REQ-028]
   decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019, ADR-020]
@@ -616,6 +616,8 @@ Asked of smari:
 
 1. **Review.** One reviewer for the guides and one for the plan, on the changes only, as round 3 (recommended)? Then the request to approve the stage.
 2. **PLAN-001:** confirm the order and its five checkpoints (recommended), and whether checkpoint C, a one-node cluster, is released to anyone before v1 (recommended: no).
+
+smari answered "continue" the same day: round 3 runs. The questions on PLAN-001 stay open until the request to approve the stage.
 
 History, newest first:
 
