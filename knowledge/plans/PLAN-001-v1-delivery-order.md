@@ -16,7 +16,7 @@ links:
 
 PRD-001 asks whether v1 should be cut into delivery milestones, and says this plan proposes an order. It does: v1 is built in five checkpoints, each of which runs, is tested against its specifications, and reduces a risk before the next one depends on it.
 
-Every step is one development CR (AGENTS.md). Steps 1, 4, 6 to 11 change protected areas, so smari merges their code. It enters at development under PIPE-002, builds one design, and implements the cases of its test specification that its step can run (see "Which step runs a case"). The requirements stay at milestone `v1`; the checkpoints below are an order of work, not new milestones.
+Every step is one development CR (AGENTS.md). Steps 1, 4 to 11 and 13 change protected areas: formats on disk, including index files, replication, topology, security and wire protocols. smari merges their code. It enters at development under PIPE-002, builds one design, and implements the cases of its test specification that its step can run (see "Which step runs a case"). The requirements stay at milestone `v1`; the checkpoints below are an order of work, not new milestones.
 
 ## Order
 
@@ -27,7 +27,7 @@ Modules are built from the bottom of ARCH-001's table upwards, so each one uses 
 | 0 | Proofs in a native image (below) | ADR-010, ADR-014, ADR-015, DES-005, DES-010 | Its measurements, recorded in its CR | — |
 | 1 | Record format and codec | DES-013 | TST-013 | — |
 | 2 | Distances, in a new module `math` | DES-003 | TST-003 | 0 |
-| 3 | Observability, in a new module `observability` | DES-011 | TST-011 | 0 |
+| 3 | Observability, in a new module `observability` | DES-011 | TST-011 | 0, 2 |
 | 4 | Storage, with the crash simulator | DES-005 | TST-005 | 0, 1, 3 |
 | 5 | Index and search inside a shard | DES-004 | TST-004 | 2, 3, 4 |
 | 6 | Credentials, permissions and certificates | DES-012 | TST-012 | 3 |
@@ -36,7 +36,7 @@ Modules are built from the bottom of ARCH-001's table upwards, so each one uses 
 | 9 | Cluster records | DES-009 | TST-009 | 8 |
 | 10 | Shard map and splits, creating the module `cluster` | DES-006 | TST-006 | 9 |
 | 11 | Membership, placement and node removal, extending `cluster` | DES-008 | TST-008 | 10 |
-| 12 | Queries | DES-002 | TST-002 | 11 |
+| 12 | Queries; its cases run on nodes in one process, as steps 8 to 11 do | DES-002 | TST-002 | 11 |
 | 13 | Client API and the node | DES-001 | TST-001 | 12 |
 | 14 | The whole cluster and the benchmarks | ARCH-001 | TST-014 | 13 |
 

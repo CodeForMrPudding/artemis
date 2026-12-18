@@ -2,7 +2,7 @@
 id: GUIDE-002
 type: guide
 title: Operator guide and runbooks
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-18
 links:
@@ -269,7 +269,7 @@ Every message of UX-002 names its fix. The ones below need more than the message
 | `NODE_NOT_UP` | The node is not `up` | Wait until a joining node is up; remove a down one |
 | Decommission cancelled by an outage | The node went down while leaving and came back | Request the decommission again |
 | Node removed | A removal finished; a forced one gives the number of shards that may have lost writes | The collections are in the `shards_at_risk` of your `RemoveNode` call; check them against your source of truth |
-| `/health/ready` answers 503 | The reason says why the node is not ready: `seeds unreachable`, `certificate refused`, `node id in use`, `no longer a member`, `cluster records have no majority`, `recovering shards: n of total done`, `shutting down` or `certificate expired` | Check the seeds and network; the certificate; whether another node runs with this id; whether the node was removed; the other nodes; wait for recovery; or replace the certificate |
+| `/health/ready` answers 503 | The reason says why the node is not ready: `seeds unreachable`, `certificate refused`, `node id in use`, `no longer a member`, `cluster records have no majority`, `not serving: cluster records cannot be confirmed`, `recovering shards: n of total done`, `shutting down` or `certificate expired` | Check the seeds and network; the certificate; whether another node runs with this id; whether the node was removed; the other nodes; wait for recovery; or replace the certificate |
 | `NODE_NOT_FOUND`, `CREDENTIAL_NOT_FOUND`, `CREDENTIAL_EXISTS`, `INVALID_PERMISSION` | A wrong node id, credential id, name or permission | Check it with `GetClusterStatus` or `ListCredentials` |
 | Write or sync errors, I/O errors of a disk | The disk is failing | Replace it, as in "Replace a failing disk" |
 | `DECOMMISSION_WOULD_UNDER_REPLICATE` | Too few other nodes are up | Bring up or add nodes first |

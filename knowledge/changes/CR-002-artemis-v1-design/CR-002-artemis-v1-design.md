@@ -10,7 +10,7 @@ pipeline: PIPE-001
 entry_stage: product
 entry_step:
 stage: pre-development
-handoff:
+handoff: smari
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027, REQ-028]
   decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019, ADR-020]
@@ -307,7 +307,7 @@ This CR writes no product code. Development builds v1 in the order of PLAN-001, 
 | 0 | Proofs in a native image | A trial under `tools/`, tracing to its CR; `node/build.gradle.kts` (Vector API on, shared arenas off, ADR-004) | The proofs of PLAN-001, recorded in its CR | `gradlew.bat nativeCompile`, then the trial in the image |
 | 1 | Record format | `storage`: `RecordCodec`, `RecordView`, `Payload`, `VectorRecord`; the disabled `RecordCodecTest` enabled | TST-013, except F-1, F-2, I-2, I-3 | `gradlew.bat :storage:test` |
 | 2 | Distances | New module `math` | TST-003, except I-2 | `gradlew.bat :math:test`, with `--add-modules jdk.incubator.vector` |
-| 3 | Observability | New module `observability`; `node`'s `logback.xml` | TST-011, except the cases PLAN-001 moves to step 13; TST-003 I-2 | `gradlew.bat :observability:test` |
+| 3 | Observability, after step 2 | New module `observability`; `node`'s `logback.xml` | TST-011, except the cases PLAN-001 moves to step 13; TST-003 I-2 | `gradlew.bat :observability:test` |
 | 4 | Storage | `storage`: `Storage`, `ShardLog`, `ShardStore`, views, block cache, crash simulator; `StorageEngine` replaced, and `node` kept building | TST-005; TST-013 F-1, F-2, I-2, I-3; the cost of the block cache (ADR-020) | `gradlew.bat build`; the two checkers one case at a time |
 | 5 | Index | New module `index` | TST-004, except U-22; the 30-minute gate of ADR-017 | `gradlew.bat :index:test`; the gate on the reference machine |
 | 6 | Security | New module `security` | TST-012, except I-1, I-2, F-1, F-2 | `gradlew.bat :security:test` |
@@ -322,7 +322,7 @@ This CR writes no product code. Development builds v1 in the order of PLAN-001, 
 
 Every case of TST-001 to TST-014 belongs to exactly one step.
 
-**Risky steps and their rollback.** A merged step is rolled back with `git revert` of its merge, together with the steps that depend on it. Steps 1, 4 and 6 to 11 change protected areas, so smari merges them (AGENTS.md).
+**Risky steps and their rollback.** A merged step is rolled back with `git revert` of its merge, together with the steps that depend on it. Steps 1, 4 to 11 and 13 change protected areas, so smari merges them (AGENTS.md).
 
 | Step | Risk | Rollback |
 |---|---|---|
@@ -587,6 +587,9 @@ Every case of TST-001 to TST-014 belongs to exactly one step.
 | 2 | pre-development, guides | all | G2-A3 to A9 and the advisories of the second reviewer: event names, the stolen-certificate steps and removal, the same seeds, rebalancing conditions, Windows, readiness reasons and `shards_sharing_domain`, long sentences, configuration unchanged, audit before and after, client connections within the hour | review reports, round 2 | advisory | Fixed, not reviewed |
 | 2 | pre-development, plan | requirement-fit | L2-P1 to P4: TST-013 F-1 and F-2, TST-006 U-5 and F-1 to F-3, part of TST-011 I-2, and TST-002 I-1 were still at steps that cannot run them | authoring.md | blocking | Fixed, not reviewed: moved to steps 4, 13 and 14 |
 | 2 | pre-development, plan | all | L2-P5 to P8: TST-008 F-1 to F-3 to step 13; TST-003 I-2 at step 3; rollback with dependent steps; protected areas merged by smari | review report, round 2 | advisory | Fixed, not reviewed |
+| 3 | pre-development, guides | all | Round-2 fixes of the guides checked by one reviewer on the changes, as smari allowed: all resolved, no blocking findings; one advisory, a missing readiness reason, fixed | review.md step 4 | — | Recorded. GUIDE-001 and GUIDE-002 are `proposed` |
+| 3 | pre-development, plan | reliability | L3-R1: step 3 ran TST-003 I-2, which uses `math`, without needing step 2 | PLAN-001 | blocking | Fixed, not reviewed: step 3 needs 0 and 2. Goes to smari with the request to approve the stage |
+| 3 | pre-development, plan | all | L3-R2, R3: steps 5 and 13 are protected too; step 12 runs its cases on nodes in one process | review report, round 3 | advisory | Fixed |
 | 1 | pre-development, guides | requirement-fit | G1-A1: GUIDE-001 did not tell developers to raise the client's message size to 64 MiB | ADR-010 Consequences; REQ-008 AC7 | blocking | Fixed, not yet reviewed |
 | 1 | pre-development, guides | requirement-fit, security | G1-A2, G1-B1: GUIDE-002 did not say that a stolen node certificate needs a new authority | ADR-011; DES-012 Security | blocking | Fixed, not yet reviewed: a runbook of its own |
 | 1 | pre-development, guides | requirement-fit, reliability | G1-A3, G1-B3: GUIDE-002 did not tell operators to replace a failing disk | ADR-016 accepted assumptions | blocking | Fixed, not yet reviewed: a runbook of its own |
@@ -603,6 +606,35 @@ Every case of TST-001 to TST-014 belongs to exactly one step.
 
 ## Hand-off
 
+**2026-12-18, to smari: request to approve the pre-development stage.** Every item the stage requires exists and has been reviewed. Round 3 passed for the guides; for the plan it raised one blocking finding, L3-R1, a one-cell fix in PLAN-001 that no reviewer has seen.
+
+To approve, with the decisions below (smari):
+
+| Kind | Items | State |
+|---|---|---|
+| Architecture | ARCH-001, ADR-001 to ADR-020 | `draft` |
+| Designs | DES-001 to DES-013 | DES-003, DES-011 `proposed`; the others `draft` after hand-offs |
+| Test specifications | TST-001 to TST-014 | `proposed` |
+| Guides | GUIDE-001, GUIDE-002 | `proposed` |
+| Plan | PLAN-001, and the implementation plan in this CR | `draft` |
+| Approved again after changes | PRD-001, REQ-010, REQ-011, REQ-012, REQ-015, REQ-018, REQ-020, REQ-028, UX-001, UX-002, STD-003 | `draft` |
+
+Open decisions in these items, with the recommendation:
+
+1. **Values marked (proposed)** in the items above, 76 to confirm: accept them as written, as at the product stage (recommended).
+2. **Timing of refusals** (DES-001): a denial may take a few milliseconds longer than a missing name, because it writes an audit event. Accept (recommended).
+3. **REQ-002 AC11** (DES-005): meet the 40% fall from shards of 10 MiB on (recommended).
+4. **Spreading leaders** over the nodes (DES-008): yes (recommended).
+5. **A member that lost its data directory** rejoins and is filled again without an operator (DES-009): yes (recommended).
+6. **Slowing failed logins** (DES-012): not in v1; they are audited, and GUIDE-002 tells operators to generate secrets (recommended).
+7. **An address setting for the monitoring port** (DES-011): not in v1; GUIDE-002 tells operators to keep it on a private network (recommended).
+8. **PLAN-001:** the order and five checkpoints as written, and no release of checkpoint C before v1 (recommended).
+9. **The reference cluster** of REQ-021 (ARCH-001, DES-003): where it runs is needed only by checkpoint E, so it can stay open.
+
+**Merge request.** Branch `cr-002-artemis-v1-design-pre-development` into `master`, by `git merge --no-ff`. It changes only `knowledge/` and `tools/` (the four model checkers and the two trials); no product code. Check: `python tools/kb/validate.py knowledge` passes.
+
+History, newest first:
+
 **2026-12-18, to smari, after round 2 of the guides and of the plan.** Every planned item of pre-development now exists. GUIDE-001, GUIDE-002, PLAN-001 and the implementation plan each raised blocking findings in round 2, so the two-round limit applies:
 
 | Items | Round 2 | State |
@@ -618,8 +650,6 @@ Asked of smari:
 2. **PLAN-001:** confirm the order and its five checkpoints (recommended), and whether checkpoint C, a one-node cluster, is released to anyone before v1 (recommended: no).
 
 smari answered "continue" the same day: round 3 runs. The questions on PLAN-001 stay open until the request to approve the stage.
-
-History, newest first:
 
 **2026-12-18, to smari, after round 2 of the test specifications.** TST-013, 005, 003 and 004 passed round 2 and are `proposed`. The other three groups raised blocking findings in round 2, so the two-round limit applies to them:
 
