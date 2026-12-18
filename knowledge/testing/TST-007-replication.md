@@ -61,7 +61,16 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | REQ-019 AC2 | U-13 |
 | REQ-021 AC3 | P-1 |
 
-ADR-016 statements 1 to 6, which this design fulfils: I-1, U-6 to U-6i, U-7, and C-1 to C-13.
+ADR-016 statements, which this design fulfils:
+
+| Statement | Cases |
+|---|---|
+| 1 No loss | I-1, I-2, F-1, F-4, C-1 to C-13 |
+| 2 No false count | U-1, U-1b, U-6e, U-11, U-11c |
+| 3 It is remembered | U-6, U-6a, C-1, C-2 |
+| 4 Trust needs proof | U-6, U-7, U-7a |
+| 5 Recovery ends | U-1b, U-6g, I-1 |
+| 6 Everywhere the same | U-11 to U-11d, U-12 to U-12d; the records group in TST-009 I-3 |
 
 ## Unit
 
@@ -74,27 +83,32 @@ Unit cases run the real `RaftCore` in the simulator of ADR-006: thousands of see
 | U-1b | Full election | Every current replica answers; a majority is damaged; one never returns | It needs the yes of every current replica; it is refused with a majority damaged; it waits for the missing one |
 | U-1c | A replica that lost its whole log | It knows no set yet | It may vote, but never starts an election |
 | U-2 | `write` | Followers delayed | Success only after a majority of whole replicas holds the entry durably |
+| U-2a | Writing | Entries whose `order` lies outside the shard's range, on the leader and on a follower; entries arriving together; `RightToServe` and `StorageAllowance` that fail or time out | Refused by `ShardStore.check` on both; batches of up to 1 MiB; a failed or late answer counts as a refusal |
 | U-3 | Repeats | The same put and the same delete sent twice | The replicas end in the same state as after one |
 | U-4 | Errors of `write`, `read`, `search` | Each error of the table of DES-007 caused once | The error, and whether `query` retries, as the table says |
 | U-5 | `OutcomeUnknown` | The deadline passes, or leadership is lost, after the entry is in the log; the majority is lost before and after that | `OutcomeUnknown` once in the log; `NoMajority` only before |
-| U-6 | Step 1, start | A damaged log; a missing directory; an unreadable state file; earlier damage named in the answers to the start question; a first creation; interval sync before the restart; an interrupted group cut off | `damaged`, `damaged`, `damaged`, `damaged`, `new` once and only after the records noted it, `unproven`, `unproven` |
+| U-6 | Step 1, start | A damaged log; a missing directory; an unreadable state file; earlier damage named in the answers to the start question; a first creation; interval sync before the restart; an interrupted group cut off; a replica of a new collection's first shard | `damaged`, `damaged`, `damaged`, `damaged`, `new` once and only after the records noted it, `unproven`, `unproven`; which starts whole (DES-006) |
 | U-6a | Step 3, failed sync | A sync of the log fails | The replica marks itself, stops, and reports to the cluster records |
 | U-6b | Step 4, loss numbers | A message with a higher number, one with a lower number, one with another mark; a lost state file | The leader forgets the confirmations, ignores the old one, stops counting the marked one; the replica takes one above the highest any replica heard |
 | U-6c | Step 5, rebuild | An incomplete replica offered entries by a follower, and by the leader | Only the leader's are taken; damaged files are deleted only when the leader offers to fill them |
-| U-6d | Step 6, ask for terms | A `damaged` replica with one replica that never answers; a `new` replica | The first keeps asking, from 1 s up to 30 s, and counts only after all answered; the second skips the step |
+| U-6d | Step 6, ask for terms | A `damaged` replica with one replica that never answers; a `new` replica; the repeat schedule | The first keeps asking, from 1 s up to 30 s, and counts only after all answered; the second skips the step; the first repeat after 1 s, repeats never more than 30 s apart |
 | U-6e | Steps 7 and 9, barrier and mark | Barrier committed without the replica; the removal message late, twice, and with an old loss number | The mark is removed only with that number, that entry held and step 6 done, after a sync of the log |
 | U-6f | Step 8, after a full election | A full election with losses named in the votes | The leader removes its own mark at once; the barrier is its first entry |
 | U-6g | Step 10, step down | A leader without a majority for one election timeout | It stops leading; a full election can start |
 | U-6h | Step 11, contradicted | The leader's log contradicts an entry a follower applied | The follower marks itself `damaged`, or stays `new`, and rebuilds |
 | U-6i | The broken schedules | Each of the 19 `broken-...` schedules of the checking program, on the real code | No committed entry is lost |
 | U-7 | ADR-016 statement 4 | Per-write sync, then a restart with nothing else lost | The replica is not marked `unproven` |
+| U-7a | ADR-016 statement 4, interval sync | Interval sync, then: a clean shutdown and restart; a restart of the process without a restart of the operating system; a restart of the operating system without a clean shutdown | Whole; whole; `unproven` |
 | U-8 | Interval sync | Power loss on one and on several replicas under interval sync | A missing entry is excused only as DES-007 says |
 | U-9 | Damage | A damaged log or segment on one replica | It marks itself, stops serving, and is rebuilt only from the leader (step 5) |
-| U-10 | `read`, `search` | Strong reads and searches with a read index; bounded searches with a position under 1 s old; a follower too far behind | The read reflects every write acknowledged before it began; bounded misses at most the last second; `TooFarBehind` past 1 s |
+| U-10 | `read`, `search` | Strong reads and searches with a read index; bounded searches with a position under 1 s old; a follower too far behind; a follower that reaches the read position in 0.9 s, and one that does not within 1 s | The read reflects every write acknowledged before it began; bounded misses at most the last second; `TooFarBehind` past 1 s; the first serves; the second gives `TooFarBehind` |
 | U-10a | A new leader | Reads right after an election | Served only after the leader's first entry of its term is committed |
+| U-10b | Reads that share a heartbeat | A read that arrives just after a heartbeat was sent; the leader deposed before the next heartbeat | The read waits for the next heartbeat; the deposed leader does not serve it |
 | U-11 | `changeReplicas`, `handOver` | Add, move and remove replicas; hand over to a target that is behind | A new replica never counts until whole, and no request waits for it; `TargetNotReady` for the target |
-| U-11a | When a change may start | A change while another runs; before the leader's entry of its term is committed; with a learner more than 1 s behind | `ChangeInProgress`, wait, `TargetNotReady`, as DES-007 says |
-| U-11b | Handing over | The leader loses its lease; a change removes it; its disk is `LOW` with another whole replica that has space; a target that does not take over within one election timeout | It hands over in the first three cases; the target starts an election without the question; the leader leads again after the timeout |
+| U-11a | When a change may start | A change while another runs; before the leader's entry of its term is committed; with a learner more than 1 s behind; learners 0.9 s and 1 s behind | `ChangeInProgress`, wait, `TargetNotReady`, as DES-007 says; the joint entry starts with the first, not the second |
+| U-11b | Handing over | The leader loses its lease; a change removes it; its disk is `LOW` with another whole replica that has space; a target that does not take over within one election timeout | It hands over in the first three cases, and the other voters vote although they just heard a leader. A target that does not take over within one election timeout gives `TargetNotReady`, and a leader without a lease stops leading |
+| U-11c | Learners and the set | A learner during a change; the newest `Replicas` entry, committed or not, then replaced by a new leader; the records behind the log | A learner gets only committed entries and never counts, also not in the recovery steps; the set follows the newest entry, and the one before applies again when it is replaced; the leader compares the records with its log after its election and every second, and writes the missing step |
+| U-11d | What fails during a change | A replica that never returns; the new replica lost before step 2; lost after step 2; the leader changes before `cluster` writes an entry | Replaced like any other, the joint entry needing a majority of the old set without it; dropped and created again with a new number; a current replica, and the change goes on while both sets have a majority; the new leader goes on from its log |
 | U-12 | `split`: writes to the moving half | Writes to the moving half started just before and after `Split` is appended, with a leader change after each step | From the append, the leader and every later leader refuse them with `StaleEpoch`; every write confirmed on either half is found later |
 | U-12a | `split`: reads that wait | A read and a search that wait while `Split` is applied | The epoch is checked again at the position read, giving `StaleEpoch`; no search returns half a shard or a key twice |
 | U-12b | `split`: the second group | Replicas `whole`, `unproven` and `damaged` apply `Split` | The second group keeps the mark, `lossNumber`, term and vote of the replica; the old leader leads both |
@@ -151,7 +165,7 @@ The crash simulator of TST-005 stops the real code before and after each sync an
 
 | Case | Threat or control | Checks | Expected |
 |---|---|---|---|
-| S-1 | Sender and membership | One refused message for each check under Security of DES-007: a replica of another node; a replica not in the group's set; a group at another epoch; an election request from a replica that is not the leader, or naming another target; one bad group among many in a heartbeat | Refused and counted; the valid groups of the heartbeat are handled; nothing else changes |
+| S-1 | Sender and membership | One refused message for each check under Security of DES-007: a replica of another node; a replica not in the group's set; a group at another epoch; an election request from a replica that is not the leader, or naming another target; one bad group among many in a heartbeat; an election request from the leader of an older term | Refused and counted; the valid groups of the heartbeat are handled; nothing else changes; refused |
 | S-2 | Bounds | Terms, positions and loss numbers at 2⁶² and above 2⁶²; heartbeats for 10,000 and 10,001 groups; counts larger than the bytes left; allocated bytes counted as in TST-013 S-3 | The largest valid values are accepted; the others refused before memory is allocated |
 | S-3 | Data in logs, errors and metrics | Logs, errors and metric labels of the cases above with marker bytes in records | No key, vector, metadata or payload |
 

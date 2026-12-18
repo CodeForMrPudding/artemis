@@ -211,6 +211,10 @@ Every administration operation can also return the common errors of UX-001. A ca
 | Certificate setting missing | `{setting} is not set. A node needs its certificate, private key and certificate authority. Set it and restart. Only a one-node development cluster can run without: set artemis.tls.allow-plaintext-clients to true and remove artemis.cluster.seeds.` |
 | Join failed | `Could not join the cluster through {address}: {reason}. Retrying. Check the address and that this node's certificate is signed by the cluster authority.` |
 | Certificate unreadable at start | `Cannot read {setting} at {file}: {reason}. Fix the path or file permissions, then restart.` |
+| Certificate expired at start | `The node certificate in {file} ended on {date}. Replace it with a valid one, then restart.` |
+| Certificate not yet valid | `The node certificate in {file} is valid only from {date}. Check this machine's clock or the certificate, then restart.` |
+| Certificate of another authority | `The node certificate in {file} is not signed by an authority in artemis.tls.ca. Use a certificate of the cluster authority, then restart.` |
+| Key does not match | `The private key in {file} does not belong to the certificate in {certificate}. Supply the matching key, then restart.` |
 | Certificate reloaded | `Loaded new certificate from {file}; valid until {date}.` |
 | Certificate reload failed | `Could not load the new certificate from {file}: {reason}. The node keeps its current certificate; fix the file and it is read again.` Logged at most once an hour while the same failure lasts |
 | Authority dropped | `The new authority file {file} no longer holds the authority {subject}, which is still valid. It is used; if the file was cut short, copy it again.` |

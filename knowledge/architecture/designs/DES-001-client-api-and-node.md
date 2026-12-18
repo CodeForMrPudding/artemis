@@ -185,7 +185,7 @@ flowchart TB
 | Step | Failure stops start-up with (UX-002) |
 |---|---|
 | Settings | "Unknown setting", "Invalid setting value", "Invalid secret", "Node id missing" |
-| Certificates | "Certificate setting missing", "Certificate unreadable at start", "Node id does not match" |
+| Certificates | "Certificate setting missing", "Certificate unreadable at start", "Certificate expired at start", "Certificate not yet valid", "Certificate of another authority", "Key does not match", "Node id does not match" |
 | Data directory | "Data directory in use", "No hard links", "Unknown file version", "Node id does not match" (the data directory names another node) |
 | Identity | "Former member returns" (the node was removed, DES-009) |
 | Ports | "Invalid setting value", naming the address that could not be bound |

@@ -86,7 +86,7 @@ Merging results of several shards is in TST-002; distances themselves are in TST
 | F-1 | REQ-004 AC1, AC2 | Search a shard with fewer and with more records than k | Up to k results with key and score, most similar first |
 | F-2 | REQ-004 AC8; REQ-021 AC1, AC4 | The reference data set at each effort, for each metric | Under cosine, recall@10 at least 0.95 at the default effort. For every metric, mean recall does not fall as effort rises; the other metrics' recall is reported |
 | F-3 | REQ-006 AC1, AC6 | The reference data set with filters that keep 50%, 20%, 10% and 5%, and rows of one region | Recall against an exact filtered search meets REQ-021 AC1 |
-| F-4 | REQ-004 AC8 | `dot` and `manhattan` on data whose magnitudes differ by a factor of 100, and with single very large components | Recall@10 measured and reported. REQ-021 sets a target for cosine only, so this case has no pass mark until smari sets one |
+| F-4 | REQ-004 AC8 | `dot` and `manhattan` on data whose magnitudes differ by a factor of 100, and with single very large components | Recall@10 measured and reported. smari set no target for these metrics in v1 (CR-002, 2026-12-18) |
 
 ## Integration
 

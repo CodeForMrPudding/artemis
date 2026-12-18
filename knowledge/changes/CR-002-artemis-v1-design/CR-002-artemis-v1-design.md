@@ -10,7 +10,7 @@ pipeline: PIPE-001
 entry_stage: product
 entry_step:
 stage: pre-development
-handoff: smari
+handoff:
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027, REQ-028]
   decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019, ADR-020]
@@ -114,7 +114,7 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 
 **Links added to approved items.** REQ-001 to REQ-027, UX-001 and STD-003 got back-links to ARCH-001 and the decisions on 2026-12-16. Except for the items listed as changed above, their content is the same and they stay `approved` (STD-002).
 
-**Open questions from the test specifications** (smari):
+**Questions from the test specifications,** decided by smari on 2026-12-18 (see Decisions):
 
 - REQ-021 sets a recall target for cosine only. TST-004 F-4 measures recall of `dot` and `manhattan` with skewed magnitudes and reports it, without a pass mark. Should they get a target?
 - The crash simulator draws 1,000 combinations from the seed beyond the exhaustive ones (TST-005, proposed). Confirm.
@@ -278,6 +278,18 @@ Made by smari on 2026-12-18, in conversation, after DES-003 and DES-011 passed r
 | Question | Decision | Recorded in |
 |---|---|---|
 | How are the test specifications divided? | One for each design, and one for the whole cluster. TST-001 to TST-013 follow the numbers of DES-001 to DES-013; TST-014 covers the flows of UX-001 and UX-002 across nodes, the crash simulator and the benchmarks of REQ-021 | Impact assessment |
+
+Made by smari on 2026-12-18, in conversation, on the hand-off after round 2 of the test specifications.
+
+| Question | Decision | Recorded in |
+|---|---|---|
+| How are the round-2 fixes of groups 2, 3 and 4 checked? | One reviewer for each group on the changes only, round 3 | Reviews |
+| The rest of the advisories of group 2 | Fixed before that review | TST-007, 008, 009, 010 |
+| A recall target for `dot` and `manhattan` | None in v1; measured and reported | TST-004 F-4 |
+| The crash simulator's 1,000 random combinations | Accepted | TST-005 |
+| Start-up messages for certificate faults | One message in UX-002 for each: expired, not yet valid, another authority, a key that does not match | UX-002; DES-001; TST-012 U-10 |
+| Timing: 100,000 comparisons of each class, medians within 1% | Accepted | TST-001 S-1; TST-012 U-4, U-6 |
+| What comes next | GUIDE-001, GUIDE-002, PLAN-001 and the implementation plan | Impact assessment |
 
 **Questions these decisions close in approved items.** Their text is unchanged, so they stay `approved`: REQ-008 (HTTP and JSON beside gRPC: no, ADR-010), REQ-016 (credentials that carry a secret: yes, ADR-013), REQ-001 and UX-001 (index settings: ADR-009).
 
@@ -560,6 +572,8 @@ Asked of smari:
    - start-up messages in UX-002 for a certificate that is expired, not yet valid, of another authority, or whose key does not match: add one message for each (recommended);
    - timing measured with 100,000 comparisons of each class, medians within 1%: accept (recommended).
 4. **Next.** After that, GUIDE-001, GUIDE-002, PLAN-001 and the implementation plan in this CR (recommended).
+
+smari accepted all four recommendations the same day.
 
 History, newest first:
 

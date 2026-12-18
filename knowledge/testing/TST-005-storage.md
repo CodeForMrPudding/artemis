@@ -157,7 +157,7 @@ It replaces `Disk` with a model in memory that records every write, sync, creati
 - **Sectors:** after a stop, each written sector that no sync covered holds either its old bytes or its new bytes, never a mix. Old bytes of a zero-filled log file are zeros (DES-005 assumption about the disk).
 - **Directories:** a creation, size change, rename or deletion that no directory sync covered may each be missing after the stop. A rename may be undone.
 - **A failed sync** returns an error. Afterwards the model may drop any unsynced data of that file, as Linux may.
-- **Combinations:** short runs try every stopping point, with every subset of up to 8 unsynced sectors and of the uncovered directory operations. Beyond that, 1,000 subsets (proposed) are drawn from the seed.
+- **Combinations:** short runs try every stopping point, with every subset of up to 8 unsynced sectors and of the uncovered directory operations. Beyond that, 1,000 subsets are drawn from the seed (smari, 2026-12-18).
 - **Replay:** a failure prints the seed, the stopping point and the subset. One command runs exactly that case again.
 - **Comparing:** the report of `openReplica` is compared with what the model says is on disk, and the records and counts with a replica that did not stop.
 
