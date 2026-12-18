@@ -12,7 +12,7 @@ links:
   requirements: [REQ-002, REQ-007, REQ-013]
   designs: [ARCH-001, DES-002, DES-005, DES-013, PRD-001]
   ux: [UX-001]
-  test_specs: []
+  test_specs: [TST-005, TST-013]
   guides: []
   standards: []
   plans: []

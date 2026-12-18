@@ -11,7 +11,7 @@ links:
   designs: [ARCH-001, DES-002, DES-003, DES-005, DES-007, DES-010, DES-011, DES-013]
   standards: [STD-003]
   plans: []
-  test_specs: []
+  test_specs: [TST-004]
   changes: [CR-002]
   code: [tools/index-trial/IndexTrial.java]
   tests: []

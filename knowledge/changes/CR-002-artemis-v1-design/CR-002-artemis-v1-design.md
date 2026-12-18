@@ -16,7 +16,7 @@ links:
   decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019, ADR-020]
   designs: [ARCH-001, DES-001, DES-002, DES-003, DES-004, DES-005, DES-006, DES-007, DES-008, DES-009, DES-010, DES-011, DES-012, DES-013, PRD-001]
   ux: [UX-001, UX-002]
-  test_specs: []
+  test_specs: [TST-003, TST-004, TST-005, TST-013]
   guides: []
   standards: [STD-003]
   plans: []
@@ -106,7 +106,7 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 | ADR-007, ADR-018 | Changed: a second clock for leases; late audit events | From DES-009 |
 | DES-001 to DES-012 | One design per module of `spec.md` section 6, each with interfaces, data model, failure handling, performance budgets | — |
 | DES-013 | Record binary format and codec (`RecordCodec`), from the journal's codec requirements | — |
-| TST-001 onward | One test specification per feature and per module with logic. The storage one specifies the journal's crash simulator (kill mid-write, truncated and corrupted files) to verify REQ-009 AC1 to AC4 | — |
+| TST-001 to TST-014 | One test specification for each design, TST-001 to TST-013 with the numbers of DES-001 to DES-013, and TST-014 for the whole cluster (smari, 2026-12-18). Every v1 criterion maps to at least one case. TST-005 specifies the journal's crash simulator (kill mid-write, truncated and corrupted files) to verify REQ-009 AC1 to AC4. Written and reviewed in four groups: TST-013, 005, 003, 004; TST-007, 009, 010, 008; TST-006, 002, 001, 012; TST-011, 014 | — |
 | GUIDE-001 | Client developer guide, from UX-001 | — |
 | GUIDE-002 | Operator guide and runbooks, from UX-002, including the data-loss window of interval sync (REQ-009 AC7) | — |
 | PLAN-001 | Delivery order inside v1 (PRD-001 open question) | — |
@@ -265,6 +265,12 @@ Made by smari on 2026-12-17, in conversation, on the hand-off after round 2 of D
 | May a refusal answered `COLLECTION_NOT_FOUND` be counted instead of written while the local audit file fails? | Yes; REQ-020 names the exception | REQ-020 AC1, AC10; DES-001; DES-009 |
 | Who checks the fixes of round 2? | The reviewers of DES-003 and DES-011, with P2-B1 to B9 and P2-A2 to A7 on their list | Reviews |
 | Which designs come next? | DES-003 and DES-011, the last two; then test specifications, guides and the implementation plan | Impact assessment |
+
+Made by smari on 2026-12-18, in conversation, after DES-003 and DES-011 passed round 2.
+
+| Question | Decision | Recorded in |
+|---|---|---|
+| How are the test specifications divided? | One for each design, and one for the whole cluster. TST-001 to TST-013 follow the numbers of DES-001 to DES-013; TST-014 covers the flows of UX-001 and UX-002 across nodes, the crash simulator and the benchmarks of REQ-021 | Impact assessment |
 
 **Questions these decisions close in approved items.** Their text is unchanged, so they stay `approved`: REQ-008 (HTTP and JSON beside gRPC: no, ADR-010), REQ-016 (credentials that carry a secret: yes, ADR-013), REQ-001 and UX-001 (index settings: ADR-009).
 

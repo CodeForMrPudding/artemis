@@ -1,0 +1,97 @@
+---
+id: TST-003
+type: test-spec
+title: Distances and exact top-k — test specification
+status: draft
+owner: smari
+created: 2026-12-18
+links:
+  requirements: [REQ-004, REQ-005, REQ-021]
+  designs: [DES-003]
+  ux: [UX-002]
+  changes: [CR-002]
+  tests: []
+---
+
+## Scope
+
+The `math` module of DES-003: the four metrics, the fixed shape of ADR-014 in each register width, the fallback to float64, the known answers at start, codes and their estimates, and `TopK`. `tools/math-trial/MathTrial.java` is the trial these cases grow from; the cases run against the real module.
+
+Searches that use `math` are in TST-004 and TST-002.
+
+## Coverage
+
+| Acceptance criterion | Cases |
+|---|---|
+| REQ-004 AC6 | U-1, U-10, I-1 |
+| REQ-004 AC10 | U-1, U-10, I-1 |
+| REQ-005 AC1 | U-5, U-6 |
+| REQ-005 AC2 | U-5 |
+| REQ-005 AC4 | U-7 |
+| REQ-005 AC5 | U-2, U-3, U-4, I-1 |
+| REQ-021 AC2 | P-1, P-2 |
+| REQ-021 AC3 | P-3 |
+
+## Unit
+
+| Case | Component | Checks | Expected |
+|---|---|---|---|
+| U-1 | Each implementation: 512, 256 and 128 bits, and plain | Every metric, dimensions 1 to 4,096 with every remainder after 32, six kinds of data of the trial | Every implementation gives the bits of the plain one |
+| U-2 | Error bound | Every metric at 1, 768 and 4,096 dimensions, against the float64 reference, with the six kinds of data | Each error is below its bound in the table of DES-003, and below 1e-5 |
+| U-3 | Fallback limits | Overflow in a product and in a sum; for `dot` and `cosine`, ‖a‖ · ‖b‖ just above and below 2⁻¹⁰⁰; for `l2`, the sum of squares just above and below 2⁻¹⁰⁰, and equal vectors | The fallback runs exactly where DES-003 says; every score is finite and within its bound; `artemis_math_fallbacks_total` counts each |
+| U-4 | Fallback shape | Inputs that fall back, on every implementation | The same float64 bits everywhere |
+| U-5 | Scores and order | Each metric on small vectors with scores worked out by hand | The scores; higher is better for `cosine` and `dot`, lower for `l2` and `manhattan`; −0.0 equals 0.0 |
+| U-6 | `Metric.parse` | Each name in lower, upper and mixed case; an unknown name | The metric; empty for the unknown name |
+| U-7 | Vectors of zeros | A magnitude of 0 under cosine | `IllegalArgumentException` |
+| U-8 | Broken preconditions | Different dimensions; a distance that is not a number given to `TopK`; an offset past the segment | `IllegalArgumentException`, and `IndexOutOfBoundsException` for the offset |
+| U-9 | `Magnitude.of` | The vectors of TST-013 U-9 | The same bits as the codec |
+| U-10 | `TopK` | Against sorting all entries: many ties at the k-th place, the limit of 10,000 ties, and merges of tasks in every order | The same set and order; past the limit, ties are cut by row number |
+| U-11 | `Codes.scale`, `Codes.encode` | Ties to even; values past ±127; a vector of zeros; tiny components; an edge above the largest float32 for `manhattan` | As DES-003 says: scale 0, the smallest positive float32, and the largest float32 |
+| U-12 | Manhattan histogram | The scale against a sorted list of all components | Within 1/128 of the 99.9% value |
+| U-13 | `Codes.dot`, `Codes.manhattan` | Codes at ±127 and 4,096 dimensions, against plain loops | Equal; no overflow |
+| U-14 | `Codes.estimate` | Each formula, also the added component of `dot`, on vectors whose components are whole multiples of the scale | Equal to the distance from the full vectors |
+| U-15 | Known answers | The chosen implementation made to differ; the plain one made to differ; both at start and at the check every 10 minutes | The plain version with an error log and the metric; then a stop with "Distance check failed" of UX-002 |
+| U-16 | Choice at start | Without `jdk.incubator.vector`; registers of 128, 256 and 512 bits; wider ones | The plain version with a warning; otherwise the widest version up to 512 bits |
+
+## Functional
+
+Not applicable: `math` has no request of its own. Its criteria are checked through its interface in Unit, and through searches in TST-004 and TST-002.
+
+## Integration
+
+| Case | Components or systems | Checks | Expected |
+|---|---|---|---|
+| I-1 | `math` on x86 with 256 and 512 bits, and on ARM; Java virtual machine and native image | U-1, U-2 and U-15 from the same seeds | The same bits everywhere; the native image passes its first check |
+| I-2 | `math` and `observability` | The kernel in use, and fallbacks | `artemis_math_kernel` names the width; `artemis_math_fallbacks_total` counts (DES-011) |
+
+## Security
+
+`math` reads vectors that other modules checked; it holds no secret and crosses no boundary.
+
+| Case | Threat or control | Checks | Expected |
+|---|---|---|---|
+| S-1 | Reads outside memory | Offsets and lengths past the end of a segment | `IndexOutOfBoundsException`; nothing outside is read |
+| S-2 | Cost of fallbacks | A query of tiny components against 1 million rows in exact mode | About five times the time of a normal scan, and the deadline still ends it (DES-004) |
+| S-3 | Data in logs | Every log line of `math` during the cases above | Only the choice at start and failed checks; no component, code or score |
+
+## Performance
+
+Budgets of DES-003 (proposed), one thread, 768 dimensions.
+
+| Case | Budget | Load | Expected |
+|---|---|---|---|
+| P-1 | A full vector from memory in 400 ns; in cache in 80 ns | 300,000 rows in order; 64 rows in cache | Within the budgets, on the virtual machine and in a native image |
+| P-2 | A code in 160 ns; the plain version in 700 ns; a fallback in 2 µs | The same | Within the budgets |
+| P-3 | The check of known answers in 1 ms | At start | Within the budget |
+
+A poor result in the native image reopens ADR-014 and ADR-004, as DES-003 says.
+
+## Use cases
+
+Not applicable: no user or operator acts on `math` directly. The one message it causes, "Distance check failed", is checked in U-15.
+
+## Test data and environments
+
+- Random vectors from fixed seeds in the six kinds of the trial; the 64 pairs of known answers kept in the build.
+- An x86 machine with 512-bit registers and an ARM machine for I-1 (DES-003 Open questions asks where).
+- No real data and no secrets.

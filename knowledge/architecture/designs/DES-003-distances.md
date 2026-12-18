@@ -12,7 +12,7 @@ links:
   ux: [UX-001, UX-002]
   standards: [STD-003]
   plans: []
-  test_specs: []
+  test_specs: [TST-003]
   changes: [CR-002]
   code: [tools/math-trial/MathTrial.java]
   tests: []
