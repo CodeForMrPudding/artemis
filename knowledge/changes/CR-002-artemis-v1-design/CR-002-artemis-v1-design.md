@@ -10,7 +10,7 @@ pipeline: PIPE-001
 entry_stage: product
 entry_step:
 stage: pre-development
-handoff:
+handoff: smari
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027, REQ-028]
   decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019, ADR-020]
@@ -524,6 +524,9 @@ Written at pre-development.
 | 1 | pre-development, test specifications | reliability, security | V1-B1 to B17: TST-006 crash points of a new collection, repeated split steps, routing during rebuilds; TST-002 parser limits and allocation, deadline boundaries, the write flag, one case for each answer of a failing shard, kept views, the node's limits; TST-001 reservations always freed, every connection limit at and past its value, shutdown steps; TST-012 timing with a method, reload checks, lease boundaries, secrets in memory | AGENTS.md lenses; DES-006, DES-002, DES-001, DES-012 | blocking | Fixed, not yet reviewed |
 | 1 | pre-development, test specifications | requirement-fit | V1-A1, A2: coverage rows of TST-002 naming cases that do not test the criterion; the node's limits of DES-002 without a case | DES-002; REQ-004 AC2, REQ-005 AC5, AC6, REQ-006 AC6; REQ-008 AC8 | blocking | Fixed, not yet reviewed: F-5, U-26, rows pointing to TST-003 and TST-004 |
 | 1 | pre-development, test specifications | all | V1-A3 to A16 and V1-A1 to A10 of the second reviewer | review reports, round 1 | advisory | Fixed, not yet reviewed. UX-002 lacks start-up messages for several certificate faults; asked of smari |
+| 2 | pre-development, test specifications | all | Round-1 fixes of TST-006, 002, 001 and 012 verified by two fresh reviewers: all resolved | review.md step 4 | — | Recorded |
+| 2 | pre-development, test specifications | requirement-fit, security | V2-B1, V2-A1: TST-012 U-5 refused operator secrets starting with `ARTEMIS_` in upper case, a rule that DES-012 and UX-002 do not have | DES-012; UX-002 "Invalid secret" | blocking | Fixed, not reviewed: such a secret is accepted, and a case checks it |
+| 2 | pre-development, test specifications | all | V2-A1 to A6 and V2-A2 to A10 of the second reviewer: coverage rows; a replica created late; the secret in a heap dump; the allocation figure; values of 100 characters; connection counters freed; timing does not decide; `fetch` too large; the node that took a request stops; the leader unreachable | review reports, round 2 | advisory | Fixed, not reviewed |
 | 2 | pre-development, test specifications | all | Round-1 fixes of TST-011 and TST-014 verified by a fresh reviewer: all resolved | review.md step 4 | — | Recorded |
 | 2 | pre-development, test specifications | reliability, requirement-fit | W2-C1: TST-014 I-3 killed the leader during a split yet expected no failed request, which a correct build would fail | REQ-010 AC3; REQ-011 AC4 | blocking | Fixed, not reviewed: I-3 without a kill, I-3a with one |
 | 2 | pre-development, test specifications | all | W2-C2 to C9: interval sync in H-5; rebuilt replicas; REQ-010 AC1; more steps of flows; values at the limit; 431; the log queue at its limits; text in settings | review report, round 2 | advisory | Fixed, not reviewed |
@@ -537,6 +540,29 @@ Written at pre-development.
 
 ## Hand-off
 
+**2026-12-18, to smari, after round 2 of the test specifications.** TST-013, 005, 003 and 004 passed round 2 and are `proposed`. The other three groups raised blocking findings in round 2, so the two-round limit applies to them:
+
+| Group | Round 2 | State |
+|---|---|---|
+| TST-007, 009, 010, 008 | 3 blocking: the receiver's `Hello` check, exact pairs of times for leases and promises, three crash points of the records (U2-B1 to B3) | Fixed on branch `cr-002-artemis-v1-design-pre-development`; part of the advisories fixed |
+| TST-006, 002, 001, 012 | 1 blocking: an upper-case `ARTEMIS_` prefix refused without a rule for it (V2-B1) | Fixed, with the advisories |
+| TST-011, 014 | 1 blocking: a split with a killed leader expected no failed request (W2-C1) | Fixed, with the advisories |
+
+No reviewer has seen these fixes. Every one of the 170 v1 criteria maps to at least one case.
+
+Asked of smari:
+
+1. **Review.** One reviewer for each of the three groups on the changes only, as round 3 (recommended), or accept the fixes as they are?
+2. **Advisories of group 2.** Fix the rest of them before that review (recommended): more exact pairs of times and sizes, reads that share a heartbeat, the table of what fails when replicas change, and a statement-by-statement list for ADR-016.
+3. **Open questions from the test specifications,** listed under Impact assessment:
+   - a recall target for `dot` and `manhattan`: none in v1, measured and reported (recommended);
+   - the crash simulator's 1,000 random combinations: accept (recommended);
+   - start-up messages in UX-002 for a certificate that is expired, not yet valid, of another authority, or whose key does not match: add one message for each (recommended);
+   - timing measured with 100,000 comparisons of each class, medians within 1%: accept (recommended).
+4. **Next.** After that, GUIDE-001, GUIDE-002, PLAN-001 and the implementation plan in this CR (recommended).
+
+History, newest first:
+
 **2026-12-17, to smari, after round 2 of DES-001 and DES-012.** Three blocking findings, so the two-round limit applies. P2-B1 and P2-B2 are fixed on branch `cr-002-artemis-v1-design-pre-development`, with the advisories, and no reviewer has seen these fixes. P2-A1 is a conflict between two requirements.
 
 Asked of smari:
@@ -546,8 +572,6 @@ Asked of smari:
 3. **Next designs.** DES-003 (distances) and DES-011 (observability), the last two designs (recommended)? Then the test specifications, the guides and the implementation plan.
 
 smari accepted all three recommendations the same day.
-
-History, newest first:
 
 **2026-12-17, to smari, after round 2 of DES-006 and DES-002.** Six blocking findings, Q2-B1 to B6, so the two-round limit applies. All are fixed on branch `cr-002-artemis-v1-design-pre-development`, with the advisories, and no reviewer has seen these fixes. The requirement-fit and architecture-standards reviewer passed round 2.
 

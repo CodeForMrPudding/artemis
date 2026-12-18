@@ -29,7 +29,7 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | REQ-014 AC6 | U-7 |
 | REQ-016 AC1 | U-1, U-2 |
 | REQ-016 AC2 | U-9, F-1 |
-| REQ-016 AC3 | S-1 |
+| REQ-016 AC3 | S-1, U-15 |
 | REQ-016 AC4 | U-3, U-4, S-2 |
 | REQ-016 AC5 | U-5, UC-1 |
 | REQ-016 AC7 | U-5, U-6, UC-2 |
@@ -45,9 +45,9 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | REQ-017 AC10 | U-7 |
 | REQ-017 AC11 | U-7 |
 | REQ-017 AC12 | U-7 |
-| REQ-018 AC1 | U-14 |
+| REQ-018 AC1 | U-14; plaintext and development mode in TST-001 U-16 and F-2 |
 | REQ-018 AC3 | U-10, U-14, I-2, S-4 |
-| REQ-018 AC4 | U-12 |
+| REQ-018 AC4 | U-12, U-12a, F-2 |
 | REQ-018 AC5 | U-11 |
 | REQ-018 AC6 | U-10 |
 | REQ-020 AC2 | S-1 |
@@ -60,12 +60,12 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | U-2 | `ApiKeys.newSecret` | Many new secrets | 32 random bytes each, in base64url without padding; no two equal |
 | U-3 | `ApiKeys.hash` | Known secrets and salts | SHA-256 over the 16-byte salt and the secret, as ADR-013 says; the stored record holds salt and hash only |
 | U-4 | `ApiKeys.matches`, timing | Classes: right secret, wrong secret, malformed secret, unknown id, and a value without the prefix | The right result for each; 100,000 comparisons of each class, interleaved in random order on one idle core; the medians differ by less than 1% (proposed) between every pair of classes |
-| U-5 | Secrets an operator chooses | For both `initial-admin-secret` and `recovery-admin-secret`: settings of 31, 32, 256 and 257 bytes; with a space, a newline, a control character, DEL, non-ASCII bytes, the prefix `artemis_` and `ARTEMIS_` | 32 and 256 accepted; the others stop start-up with "Invalid secret", which states the rule and never the value |
+| U-5 | Secrets an operator chooses | For both `initial-admin-secret` and `recovery-admin-secret`: settings of 31, 32, 256 and 257 bytes; with a space, a newline, a control character, DEL, non-ASCII bytes, the prefix `artemis_`; and 32 bytes starting with `ARTEMIS_` | 32, 256 and the `ARTEMIS_` value accepted, since only `artemis_` is refused; the others stop start-up with "Invalid secret", which states the rule and never the value |
 | U-6 | Comparing operator secrets | 0, 1 and 10 such credentials, the match first, last or absent, with a hook that counts comparisons; an 11th recovery; the recovery secret without a majority, used, and revoked | Every credential compared each time, as the hook shows, and the time the same as U-4 measures; the 11th refused with "Recovery refused"; without a majority the secret allows status and removal only, with "Recovery waiting" logged; a used one logs "Recovery secret already used" and is refused |
 | U-7 | `Permissions.check` | Every operation of UX-001 and UX-002 against every kind of caller: none, read, write, admin on the collection or another, cluster admin; collections created later | The order of DES-012: `PERMISSION_DENIED` naming `cluster_admin` before any name for class A; `COLLECTION_NOT_FOUND` without permission and `PERMISSION_DENIED` naming the one needed for class B; class C allowed. The inclusions of the table, also for later collections |
 | U-8 | The table in code | The table of operations in `Permissions` against the table of DES-001 and UX-001 and UX-002 | Equal |
 | U-9 | Lookup | On a simulated clock: without a lease; in limited mode; a lease 8.9 s and 9 s old; a credential revoked and a permission changed, checked 9.9 s and 10 s later on every node | `UNAVAILABLE` without a lease and at 9 s, except limited mode; served at 8.9 s; at 10 s the change works on every node |
-| U-10 | Certificate checks at start | Files that cannot be read; a key not in PKCS#8; a certificate of another authority, expired, not yet valid, without `urn:artemis:node:<id>`, naming another node id; a key that does not match | Each stops start-up: "Node id does not match" for another id, "Certificate unreadable at start" naming the reason for the others (see the CR's open questions) |
+| U-10 | Certificate checks at start | Files that cannot be read; a key not in PKCS#8; a certificate of another authority, expired, not yet valid, without `urn:artemis:node:<id>`, naming another node id; a key that does not match | Each stops start-up: "Node id does not match" for another id, "Certificate unreadable at start" naming the reason for the others |
 | U-11 | Missing files | Each of the three settings missing, outside development mode and in it | "Certificate setting missing", except the one case of DES-001 |
 | U-12 | Reload | A file replaced, noticed within 10 s; a file copied slowly; a handshake during the change; an authority file that drops a valid authority | Used once the same in two reads 1 s apart; no handshake mixes old and new; "Certificate reloaded"; the dropped authority is used and warned with "Authority dropped" |
 | U-12a | Reload that fails | Each check of U-10 failing at reload; the same failure at 59 and 60 minutes; another failure | The current set stays; "Certificate reload failed" at once, again only after an hour, and at once for a different failure |

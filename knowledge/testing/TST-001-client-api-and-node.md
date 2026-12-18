@@ -40,7 +40,7 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | REQ-014 AC7 | U-12 |
 | REQ-015 AC4 | U-15 |
 | REQ-015 AC6 | U-15 |
-| REQ-016 AC1 | U-3, U-4 |
+| REQ-016 AC1 | U-3, U-4, F-3 |
 | REQ-016 AC5 | U-13 |
 | REQ-016 AC6 | U-13, U-16 |
 | REQ-016 AC8 | U-10, U-11 |
@@ -74,7 +74,7 @@ Unit cases run `api` and `node` against fakes of the lower modules, with a setta
 | U-7 | Deadlines | No deadline; `deadline_ms` −1, 0, 1, 600,000 and 600,001; a gRPC deadline only | 30,000 ms; `INVALID_ARGUMENT` for −1, 0 and 600,001; the request ends 100 ms before the gRPC deadline |
 | U-8 | Limits of the node | 10,000 requests under way and one more; 1 GiB of bodies and one byte more; 64 MiB for one credential and one byte more; bodies of other callers filling all but the 128 MiB kept for cluster admins | `OVERLOADED` at once past each limit. A cluster admin's body still fits in the 128 MiB kept for it; that reserve is the only exemption |
 | U-8a | Slow bodies | Bodies at exactly 64 KiB per second, and below it, after the first 5 s; below it during the first 5 s | Only the body below the rate after 5 s ends with `OVERLOADED` |
-| U-8b | Reservations always freed | Requests that end by success, error, client cancel, deadline, an exception and a dropped connection; then many threads racing at the limits of 10,000 requests and 1 GiB | After each, the counts of requests and reserved bytes return to what they were; under the race they never pass the limits and end at 0 |
+| U-8b | Reservations always freed | Requests that end by success, error, client cancel, deadline, an exception and a dropped connection; connections and handshakes that end by close, reset, handshake timeout and error; then many threads racing at the limits of 10,000 requests and 1 GiB | After each, the counts of requests, reserved bytes, connections and handshakes return to what they were; under the race they never pass the limits and end at 0 |
 | U-9 | Connections | 10,000 and 10,001 connections; 256 and 257 from one address | The last of each pair refused during the handshake |
 | U-9a | Handshakes | 64 and 65 at once; 8 and 9 from one address; two addresses in one IPv6 /64 and two in different /64s; done at 4.9 s and 5.1 s; development-mode first bytes at 4.9 s and 5.1 s | The 65th and 9th close; one /64 counts as one address; the late ones close |
 | U-9b | Headers and calls | Headers of 8 KiB and 8 KiB + 1; 100 and 101 calls on one connection | The large headers refused before the message; the 101st call waits |
@@ -111,7 +111,7 @@ Unit cases run `api` and `node` against fakes of the lower modules, with a setta
 
 | Case | Threat or control | Checks | Expected |
 |---|---|---|---|
-| S-1 | Nothing about a collection leaks | Steps 2 to 7 for a caller without access to an existing collection, and for a missing name, also with the audit file unwritable | The same code, message and fields. The time is measured with 100,000 comparisons of each class, interleaved in random order on one idle core; the medians differ by less than 1% (proposed) and reported; DES-001 leaves the limit to smari |
+| S-1 | Nothing about a collection leaks | Steps 2 to 7 for a caller without access to an existing collection, and for a missing name, also with the audit file unwritable | The same code, message and fields. The time is measured with 100,000 comparisons of each class, interleaved in random order on one idle core; the medians differ by less than 1% (proposed) and reported; only the code, message and fields decide pass or fail until smari sets a limit (DES-001 Open questions) |
 | S-2 | Floods from one address | Many large slow bodies from one credential; 64 stalled handshakes from one address; idle and slow connections, rapid resets and pings from one address | A client from another address still gets through |
 | S-3 | Secrets and request text | Run every case with marker secrets and marker bytes in headers and bodies | No log line, error, metric or audit event holds a secret, a header or a body |
 | S-4 | Memory from a request | Lengths of bodies and headers at their limits and past them, with allocated bytes counted as in TST-013 S-3 | Valid ones accepted; others refused before the body is read |

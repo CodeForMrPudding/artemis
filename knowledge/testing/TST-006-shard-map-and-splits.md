@@ -32,7 +32,7 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | REQ-010 AC3 | U-7, U-8, F-1, P-3 |
 | REQ-010 AC5 | U-3 |
 | REQ-010 AC6 | U-3 |
-| REQ-011 AC2 | U-5 |
+| REQ-011 AC2 | U-5 to U-5d |
 | REQ-021 AC3 | P-1 |
 
 ## Unit
@@ -42,12 +42,13 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | U-1 | `ShardMap.hash` | Fixed vectors of key, secret and hash kept in the repository; keys of 1 and 1,024 bytes; the pool of 16 prepared objects under many virtual threads; an unknown collection id | The first 8 bytes of HMAC-SHA-256, read as unsigned little-endian; the same hash from every thread; `CollectionNotFound` |
 | U-2 | `shardOf`, `shards` | Ranges that cover the whole hash space after splits; the last range; an unknown collection id | Each hash in exactly one shard; `CollectionNotFound` for the unknown id |
 | U-3 | Routing | Count the shards each request contacts, across splits | A key operation contacts only the owning shard; a search contacts every shard of the collection and no other |
-| U-4 | `awaitChange` | On a simulated clock: the copy behind; reads from the records leader; the leader unreachable; many waits for one shard and epoch; the collection dropped during a wait; the epoch changing exactly at the deadline | The first read at 50 ms, then every 100 ms; the waits share one read; returns once the epoch changes; `CollectionNotFound` for the drop; `DeadlinePassed` at the deadline |
+| U-4 | `awaitChange` | On a simulated clock: the copy behind; reads from the records leader; the leader unreachable; many waits for one shard and epoch; the collection dropped during a wait; the epoch changing exactly at the deadline | The first read at 50 ms, then every 100 ms; the waits share one read; returns once the epoch changes; `CollectionNotFound` for the drop; with the leader unreachable the wait goes on; `DeadlinePassed` at the deadline |
 | U-4a | Leaders and replicas | The readiness table names the leader and states; a `NotLeader` answer names a newer leader | The map uses the table; the hint is kept until the next table |
 | U-5 | A new collection, writes at once | Write at once after creation, through every node | Each write succeeds after a majority holds it, or is retried until the replicas are noted |
 | U-5a | A new collection, crash before the note | A node crashes after creating its replica directory, before the records note it | The directory is created again, whole, and takes part only after the note |
 | U-5b | A new collection, directory lost after the note | The replica's directory is missing after the note | Treated as damage (DES-007 step 1); the shard does not serve from that replica |
 | U-5c | A new collection, disk lost before the note | A replica's disk is lost before the note, after a write was sent | No vote or confirmation of that replica counted before the note; no acknowledged write is lost (REQ-011 AC2) |
+| U-5d | A new collection, a replica created late | One node creates its replica after the others noted theirs, while writes go on | Writes wait or succeed with a majority of noted replicas; none is acknowledged without one |
 | U-6 | Dropping a collection | Requests under way during a drop; a new collection with the same name | Requests under way end with `NotServing`, then `COLLECTION_NOT_FOUND`; later ones get `COLLECTION_NOT_FOUND`; requests carry the collection id, so none reaches the new collection |
 | U-7 | Splits | Live records of exactly 8 GiB and one byte more; exactly 10 million and one more; rows of the other half and deleted rows; 2 and 3 splits on one node; a shard without a majority of whole replicas, or with a `LOW` disk | A split only past the threshold, on live records; no split right after a split; the third split waits; none in the excluded cases |
 | U-8 | Split steps | A crash of the coordinator and of the leader after each of the five steps | A new coordinator goes on from the step the records or the log show; the shard id never 0 and never used twice |
@@ -77,7 +78,7 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 
 | Case | Threat or control | Checks | Expected |
 |---|---|---|---|
-| S-1 | The hash secret and names | Search logs, errors, events, metrics, `DescribeCollection` and a heap dump of a test run; collections made one after another | The secret never appears outside the records; each collection has its own 256 random bits; logs and metrics name shard ids, never collection names |
+| S-1 | The hash secret and names | Search logs, errors, events, metrics, `DescribeCollection` and a heap dump of a test run; collections made one after another | The secret never appears in output; in the heap dump only in the records, the shard map and the HMAC pool; each collection has its own 256 random bits; logs and metrics name shard ids, never collection names |
 | S-2 | Keys chosen to land in one shard | Many keys from a client that does not know the secret; the same keys in two collections | Spread over the shards like random keys; placed independently in each collection |
 
 ## Performance
