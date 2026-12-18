@@ -9,7 +9,7 @@ links:
   ux: [UX-001]
   requirements: [REQ-002, REQ-004, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-018, REQ-019, REQ-021, REQ-028]
   decisions: [ADR-003, ADR-005, ADR-006, ADR-007, ADR-011, ADR-016, ADR-017, ADR-018, ADR-019]
-  designs: [ARCH-001, DES-004, DES-005, DES-008, DES-009, DES-010, DES-013]
+  designs: [ARCH-001, DES-002, DES-004, DES-005, DES-006, DES-008, DES-009, DES-010, DES-013]
   standards: [STD-003]
   plans: []
   test_specs: []
@@ -302,7 +302,7 @@ Reads that arrive while a heartbeat is under way share the next one. An incomple
 
 ### Changing replicas
 
-1. The cluster records create the new replica with a number of its own. It joins as a learner, which has no vote, and starts with the mark `new`. It receives a snapshot (DES-005) and then the log, and becomes whole through steps 7 and 9.
+1. The cluster records create the new replica with a number of its own. (The replicas of a new collection's first shard start whole instead, DES-006.) It joins as a learner, which has no vote, and starts with the mark `new`. It receives a snapshot (DES-005) and then the log, and becomes whole through steps 7 and 9.
    - A leader sends a learner only committed entries. Otherwise a learner could hold a longer log than every replica that may lead, and refuse them all.
 2. When it is whole and less than 1 s of writes behind (proposed), the leader appends the joint `Replicas` entry. The change before must be finished, and the leader must have committed an entry of its own term. From then on, every majority is needed in the old and in the new set.
 3. Once that entry is committed, `cluster` writes the joint set and its epoch to the cluster records. A replica that does not know the change is refused from then on (`RightToServe`).
