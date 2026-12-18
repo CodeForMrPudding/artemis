@@ -172,7 +172,7 @@ Administration operations are synchronous: the response arrives once the change 
 | `ListStorageQuotas` | `quotas: []` when none is set | Waits for the read only | Common errors | Every quota in force with its use |
 | `ReadAuditLog` | `events: []` for a window with no events | Waits for the read only | `INVALID_ARGUMENT` (`since` after `until`, or a bad `limit` or `cursor`); `UNAVAILABLE` while audit storage has no majority | Events in time order, one page at a time |
 | `/health/live` | Not applicable: always has an answer | Not applicable: answers at once | No response means the process is not running | 200 |
-| `/health/ready` | 200 on a node that holds no shards | 503 `recovering shards: {n} of {total} done` | 503 `not joined: {reason}`, the reason being `seeds unreachable`, `certificate refused`, `node id in use`, `no longer a member` or `cluster records have no majority`; 503 `not serving: cluster records cannot be confirmed` on a node that had joined. `GetClusterStatus` and `RemoveNode` still work there (O14) | 200; the body lists, by shard id, shards that are offline because they are damaged with no healthy replica |
+| `/health/ready` | 200 on a node that holds no shards | 503 `recovering shards: {n} of {total} done` | 503 `not joined: {reason}`, the reason being `seeds unreachable`, `certificate refused`, `node id in use`, `no longer a member` or `cluster records have no majority`; 503 `not serving: cluster records cannot be confirmed` on a node that had joined. `GetClusterStatus` and `RemoveNode` still work there (O14). 503 `shutting down` while the node stops, and 503 `certificate expired` | 200; the body lists, by shard id, shards that are offline because they are damaged with no healthy replica |
 | `/metrics` | Families with no samples yet appear with no values | Not applicable: answers at once | No response means the process is not running | Metrics text |
 | Node start-up | A new data directory starts with no shards | Log line per shard recovered | Start-up stops with the setting or file named (messages below) | `Node {id} ready` log line |
 | Node down (O6) | A node that held no replicas leaves nothing to rebuild | `under_replicated_shards` falls as replicas are rebuilt | No node can take the replicas: shards stay under-replicated and the log says so | `under_replicated_shards: 0` |
@@ -190,7 +190,8 @@ Every administration operation can also return the common errors of UX-001. A ca
 |---|---|
 | Unknown setting | `Unknown setting '{name}' in {source}. Remove it or check its spelling, then restart.` |
 | Invalid setting value | `Setting '{name}' has invalid value '{value}': {rule}. Fix it, then restart.` |
-| Invalid secret | `Setting '{name}' is invalid: it must be 32 to 256 bytes. Fix it, then restart.` Used for both `*-secret` settings; their values are never logged |
+| Invalid secret | `Setting '{name}' is invalid: it must be 32 to 256 bytes of printable ASCII without spaces, and must not start with artemis_. Fix it, then restart.` Used for both `*-secret` settings; their values are never logged |
+| Recovery refused | `artemis.security.recovery-admin-secret was not used: 10 credentials with an operator-chosen secret exist. Revoke one, then restart.` |
 | No first credential | `No credential exists and artemis.security.initial-admin-secret is not set. Set it and restart; every request is refused until then.` |
 | Unknown environment variable | `Environment variable {name} matches no Artemis setting and is ignored. Check its spelling if you meant to set one.` |
 | Replication factor differs | `artemis.cluster.replication-factor is {value} on this node, but the cluster uses {cluster_value}; using {cluster_value}. Make the setting match.` |

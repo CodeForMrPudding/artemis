@@ -25,6 +25,8 @@ The `api` module takes every client request on the client port and checks it in 
 | Criteria | Part of this design |
 |---|---|
 | REQ-008 AC1 to AC8 | The client service, Order of checks, Errors, Limits |
+| REQ-011 AC5 | Order of checks: before the answer |
+| REQ-009 AC1, AC6 | Shutdown; Start-up |
 | REQ-016 AC1, AC5, AC6, AC8 | Order of checks, Start-up |
 | REQ-017 AC1, AC4, AC5, AC10 | Permissions of the operations, Order of checks, Audit |
 | REQ-019 AC1, AC3, AC5 | Order of checks: limits |
@@ -89,7 +91,10 @@ Each request passes these steps in this order. The first that fails answers.
 | 8 | The rest of the request (DES-002, and the operations of DES-008 and DES-009) | The codes of UX-001 and UX-002 |
 
 - Steps 2 to 7 say nothing about any collection, so a caller without access learns nothing from them (REQ-017 AC5, AC10). Step 7 passes the collection id on (DES-002).
-- **Before the answer** the lease is checked again (DES-009). If it has ended, a write that was sent ends by the rule of DES-002: `TIMEOUT` with `outcome_unknown`. Every other request ends with `UNAVAILABLE`.
+- **Before the answer** the lease is checked again (DES-009), for requests that were served under a lease; limited mode has none. If it has ended:
+  - a change whose result already came back, from a shard or from the records group, is answered with that result. It is true whatever the node's copy says, so a new credential's secret is not lost;
+  - a change whose result has not come back ends by the rule of DES-002: `TIMEOUT` with `outcome_unknown`. That holds for administration changes too;
+  - a read or search ends with `UNAVAILABLE`, because it may have used an old copy.
 
 ### Audit
 
@@ -103,7 +108,7 @@ Each request passes these steps in this order. The first that fails answers.
 
 A name that does not exist is not audited (UX-002).
 
-**When the event cannot be written,** DES-009 answers `UNAVAILABLE`. That would tell a caller without access that a collection exists. So a refusal that answers `COLLECTION_NOT_FOUND` keeps its answer, and its event is counted in memory as a combined event instead (REQ-020 AC6). Other refusals answer `UNAVAILABLE`, as DES-009 says.
+**When the event cannot be written,** DES-009 answers `UNAVAILABLE`. That would tell a caller without access that a collection exists. So a refusal that answers `COLLECTION_NOT_FOUND` keeps its answer, and its event is counted in memory as a combined event instead. REQ-020 AC1 does not allow this exception yet, and REQ-017 AC5 forbids the other answer: smari decides (Open questions). Other refusals answer `UNAVAILABLE`, as DES-009 says.
 
 ### Limited mode
 
@@ -121,16 +126,17 @@ Every other request gets `UNAVAILABLE` with the second message of UX-001.
 | Limit (proposed) | Beyond it |
 |---|---|
 | 10,000 requests under way on the node | `OVERLOADED` at once (REQ-008 AC8) |
-| 1 GiB of request bodies, reserved by their length at step 5 before they are read | `OVERLOADED` at once |
+| 1 GiB of request bodies, reserved by their length at step 5 before they are read; at most 64 MiB of it for one credential, and 128 MiB kept for cluster admins | `OVERLOADED` at once |
+| A body that arrives slower than 64 KiB per second after its first 5 s | The call ends with `OVERLOADED`, and its reservation is freed |
 | 10,000 client connections, and 256 from one address | New connections are refused during the handshake |
-| TLS handshake within 5 s, and at most 64 handshakes at once | The connection closes |
+| TLS handshake, or in development mode the first bytes, within 5 s; at most 64 at once, and 8 from one address | The connection closes |
 | 8 KiB of headers on a call | The call is refused before its message |
 | 100 calls at a time on one connection | Further calls wait, as gRPC does |
 | HTTP/2 control frames: at most 100 reset streams, 10 pings and 10 settings frames per second on one connection | The connection closes |
 | A connection idle for 5 minutes, or open for 1 hour | Closed gracefully; the client opens a new one |
 | 64 MiB for a response | `RESPONSE_TOO_LARGE` (REQ-008 AC7; DES-002) |
 
-The limit for one address keeps one source from taking every connection. An operator can still reach the node from another address in limited mode.
+For these limits, an IPv6 address counts by its first 64 bits. The limits for one address keep one source from taking every connection or handshake. Many addresses together, such as a botnet, can still fill the node; GUIDE-002 tells operators to put the client port behind a firewall or load balancer that limits them, and to keep a path for themselves.
 
 ### Which module answers
 
@@ -194,9 +200,15 @@ flowchart TB
 
 With `artemis.tls.allow-plaintext-clients` (REQ-018 AC1):
 
-- With none of the three certificate settings and no seeds, the node runs as a one-node cluster and opens no node port. Its client port accepts only plaintext (REQ-018 AC5).
-- With all three, the client port accepts TLS and plaintext on the same port; the first bytes of a connection show which.
-- With some of the three, start-up stops with "Certificate setting missing".
+| Certificate settings | Seeds | Outcome |
+|---|---|---|
+| None | None | One-node cluster without a node port; the client port accepts only plaintext (REQ-018 AC5) |
+| None | Some | Start-up stops with "Certificate setting missing", because a node port needs a certificate |
+| All three | Any | Client port accepts TLS and plaintext |
+| Some | Any | Start-up stops with "Certificate setting missing" |
+
+A connection whose first bytes are neither TLS nor HTTP/2 closes within the 5 s of the handshake.
+- With all three, TLS and plaintext share the client port; the first bytes of a connection show which.
 - Start-up logs "Plaintext enabled" (REQ-018 AC2). Authentication still applies (REQ-016 AC6).
 
 ### Readiness
@@ -209,6 +221,7 @@ With `artemis.tls.allow-plaintext-clients` (REQ-018 AC1):
 | Joined, replicas still recovering | 503 `recovering shards: {n} of {total} done` |
 | No lease | 503 `not serving: cluster records cannot be confirmed` |
 | Shutting down | 503 `shutting down` |
+| The node's certificate has expired (DES-012) | 503 `certificate expired` |
 | Otherwise | 200, with the shards that are offline because they are damaged |
 
 ### Shutdown
@@ -221,7 +234,7 @@ On `SIGTERM`, or when the operator stops the service:
 4. Replicas stop taking entries. Then logs are synced, and each replica records that it ended cleanly (DES-007 `run`).
 5. Connections close, and the process ends.
 
-`node` installs its own handler for the stop signal, so a second `SIGTERM` ends the process at once. So does a total of 60 s (proposed). The next start then recovers as after a crash.
+`node` installs its own handler for the stop signal, so a second `SIGTERM` ends the process at once. A stop signal during start-up stops it at once too; the next start recovers as after a crash. So does a total of 60 s (proposed). The next start then recovers as after a crash.
 
 ## Constraints
 
@@ -268,19 +281,21 @@ On `SIGTERM`, or when the operator stops the service:
 | Every operation | REQ-008 AC1, AC2 | Each operation of UX-001 and UX-002 over gRPC: request id in the answer and in the log; each code with its gRPC status |
 | Order of checks | REQ-008 AC3; REQ-016 AC1; REQ-017 AC1, AC5, AC10; REQ-019 AC1, AC3, AC5 | A request that breaks several checks gets the error of the first one; every operation against every kind of caller, by the class table; `Query` with each statement kind against each permission |
 | Sizes and deadlines | REQ-008 AC4 to AC7 | Just over 16 MiB, 1 MiB of statement, a missing deadline, 0 and 600,001, a gRPC deadline only, a response over 64 MiB |
-| Overload and abuse | REQ-008 AC8 | Requests beyond each limit get `OVERLOADED` at once; many large slow bodies; a flood of idle and slow connections from one address and from many, rapid resets and pings: a client from another address still gets through |
+| Overload and abuse | REQ-008 AC8 | Requests beyond each limit get `OVERLOADED` at once; many large slow bodies from one credential; 64 stalled handshakes from one address; a flood of idle and slow connections from one address and from many, rapid resets and pings: a client from another address still gets through |
 | Limited mode | REQ-012 AC12; REQ-016 AC8, AC9 | Cut the node off, and restart it while its replicas recover: only the two operations work, with a cluster admin or an unused recovery secret; a used one is refused |
-| Lease lost during a request | REQ-011 AC5; REQ-016 AC8 | The lease ends between the commit of a write and its answer: `TIMEOUT` with `outcome_unknown` |
+| Lease lost during a request | REQ-011 AC5; REQ-016 AC8 | The lease ends after a write or `CreateCredential` was sent: with its result back, the result; without it, `TIMEOUT` with `outcome_unknown` |
+| Signals | REQ-009 AC1 | A stop signal at each step of start-up |
 | Settings | REQ-014 AC7 | Unknown key in the file, unknown variable, each invalid value, each secret: message and outcome |
-| Start-up and readiness | REQ-015 AC4, AC6; REQ-016 AC5, AC6; REQ-018 AC1, AC2, AC5 | Each state of readiness; each start-up failure of UX-002; development mode with none, some and all certificates; a plaintext client in normal mode is refused; no first credential |
+| Start-up and readiness | REQ-015 AC4, AC6; REQ-016 AC5, AC6; REQ-018 AC1, AC2, AC5 | Each state of readiness; each start-up failure of UX-002; development mode with none, some and all certificates, and with seeds but no certificates; a plaintext client in normal mode is refused; no first credential |
 | Audit | REQ-020 AC1, AC4; REQ-017 AC4, AC5 | A failed login, a denial and a refused change each have their event before the answer; with the audit file unwritable, the answer for a caller without access is the same as for a missing name |
 | Unexpected exception | REQ-008 AC3 | `INTERNAL` with the request id, and the log line |
 | Shutdown | REQ-009 AC1 | Stop under load: no acknowledged write lost; leaders moved; clean end recorded; a second `SIGTERM` and the 60 s limit |
 
 ## Open questions
 
+- (smari) REQ-017 AC5 and REQ-020 AC1 conflict when the local audit file cannot be written: a caller without access must get `COLLECTION_NOT_FOUND`, and every denial must be written. The design keeps the answer and counts the event in memory (proposed). That needs REQ-020 AC1 to name this exception. The other way is to keep REQ-020 as it is and accept that `UNAVAILABLE` reveals the collection in this case.
 - (smari) A refusal of a caller without access writes an audit event, and a missing name does not, so the answer to the first may take a few milliseconds longer. Accept that (proposed), or write an event for missing names too? REQ-017 already asks about response times.
 - (smari) Confirm the request id of 16 random bytes in base32 (proposed).
 - (smari) Confirm the limits (proposed): deadlines from 1 to 600,000 ms; 10,000 requests and 1 GiB of bodies; 10,000 connections and 256 from one address; handshakes of 5 s, 64 at once.
-- (smari) Confirm also (proposed): 8 KiB of headers, 100 calls on a connection, the HTTP/2 frame limits, 5 minutes idle and 1 hour open.
+- (smari) Confirm also (proposed): 8 KiB of headers, 100 calls on a connection, the HTTP/2 frame limits, 5 minutes idle and 1 hour open, 8 handshakes from one address, 64 MiB of bodies for one credential, 128 MiB kept for cluster admins, and 64 KiB per second.
 - (smari) Confirm the shutdown times (proposed): 10 s for handing over, 30 s for requests, 60 s in all, and the budgets.

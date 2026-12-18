@@ -10,7 +10,7 @@ pipeline: PIPE-001
 entry_stage: product
 entry_step:
 stage: pre-development
-handoff:
+handoff: smari
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027, REQ-028]
   decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019, ADR-020]
@@ -461,6 +461,11 @@ Written at pre-development.
 | 1 | pre-development, design | security, reliability | P1-B5: the client port had no limits on handshakes, headers and HTTP/2 abuse | lenses.md security | blocking | Fixed, not yet reviewed |
 | 1 | pre-development, design | reliability | P1-B6: DES-001 and DES-002 gave different limits; bodies were not counted before reading | REQ-008 AC8 | blocking | Fixed, not yet reviewed |
 | 1 | pre-development, design | all | P1-A4 to A10 and P1-A1 to A11 of the second reviewer: audit of hidden collections; recovery identity; status codes and deadlines; settings owners; tests; secret format; lookup and comparison; `Query`; reload and expiry; secrets in memory; start-up rows and shutdown; development mode; failed logins; tiny deadlines and views | review reports, round 1 | advisory | Fixed, not yet reviewed. Slowing failed logins goes to smari |
+| 2 | pre-development, design | all | DES-001 and DES-012 round-1 fixes verified by two fresh reviewers: resolved, or partly where the findings below continue | review.md step 4 | — | Recorded |
+| 2 | pre-development, design | requirement-fit | P2-A1: keeping `COLLECTION_NOT_FOUND` when the audit file fails makes an exception to REQ-020 AC1 that it does not allow | REQ-020 AC1; REQ-017 AC5 | blocking | Two requirements conflict here; goes to smari |
+| 2 | pre-development, design | security, reliability | P2-B1: handshake slots have no limit for one address | REQ-008 AC8 | blocking | Fixed, not yet reviewed: 8 for one address |
+| 2 | pre-development, design | reliability | P2-B2: an administration change that committed was answered `UNAVAILABLE` after the lease ended, which loses a new credential's secret | REQ-008 AC3 | blocking | Fixed, not yet reviewed: a result that came back is answered |
+| 2 | pre-development, design | all | P2-A2 to A7 and P2-B3 to B9: secret rule in UX-002; cap of operator credentials; second check in limited mode; readiness states; development mode with seeds; criteria and records; bodies per credential; floods from many addresses; authority files; expiry in readiness; start-up signals; `BadStart` | review reports, round 2 | advisory | Fixed, not yet reviewed. UX-002 changed. Floods from many addresses are left to a firewall, as GUIDE-002 will say |
 
 ## Approvals
 
@@ -470,7 +475,15 @@ Written at pre-development.
 
 ## Hand-off
 
-Nothing is open. History, newest first:
+**2026-12-17, to smari, after round 2 of DES-001 and DES-012.** Three blocking findings, so the two-round limit applies. P2-B1 and P2-B2 are fixed on branch `cr-002-artemis-v1-design-pre-development`, with the advisories, and no reviewer has seen these fixes. P2-A1 is a conflict between two requirements.
+
+Asked of smari:
+
+1. **REQ-017 AC5 against REQ-020 AC1.** When a node cannot write its local audit file, may a refusal that answers `COLLECTION_NOT_FOUND` be counted instead of written, and REQ-020 AC1 name that exception (recommended)? Otherwise the answer `UNAVAILABLE` tells such a caller that the collection exists.
+2. **Review.** The reviewers of the next designs check these fixes too (recommended), or a separate review first?
+3. **Next designs.** DES-003 (distances) and DES-011 (observability), the last two designs (recommended)? Then the test specifications, the guides and the implementation plan.
+
+History, newest first:
 
 **2026-12-17, to smari, after round 2 of DES-006 and DES-002.** Six blocking findings, Q2-B1 to B6, so the two-round limit applies. All are fixed on branch `cr-002-artemis-v1-design-pre-development`, with the advisories, and no reviewer has seen these fixes. The requirement-fit and architecture-standards reviewer passed round 2.
 

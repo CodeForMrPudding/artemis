@@ -266,7 +266,7 @@ If no copy of the records is `whole` or `unproven`, the removal is refused, and 
 
 ### Credentials
 
-**Lookup.** The node splits the API key (ADR-013), finds the credential by its id and compares the hash. A key of another form is compared with the few credentials whose secret an operator chose. All comparisons take the same time for a right and a wrong secret. Without a lease nothing is looked up, and the request is refused as `UNAVAILABLE` (REQ-016 AC8).
+**Lookup.** The node splits the API key (ADR-013), finds the credential by its id and compares the hash. A key of another form is compared with the credentials whose secret an operator chose, at most 10 (DES-012). A recovery that would make an eleventh is refused, and the node logs "Recovery refused" of UX-002. All comparisons take the same time for a right and a wrong secret. Without a lease nothing is looked up, and the request is refused as `UNAVAILABLE` (REQ-016 AC8).
 
 **Permissions** are part of the credential in the copy, so one lookup gives both. Cluster admin includes everything, and collection admin includes read and write. A change or a revoked credential counts on every node within 10 s, because no lease is older than that (REQ-016 AC2, REQ-017 AC2).
 

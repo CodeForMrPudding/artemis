@@ -38,7 +38,7 @@ The `security` module holds the rules for credentials, permissions and certifica
 |---|---|
 | `ApiKeys` | Parses an API key, makes new secrets, hashes and compares them |
 | `Permissions` | Decides whether a caller may do an operation, and which error it gets |
-| `Certificates` | Loads, checks and reloads the node's certificate, key and authorities |
+| `Certificates` | Loads, checks and reloads the node's certificate, key and authorities. Its settings are the records `SecurityConfiguration` and `TlsConfiguration` (STD-003 rule 7) |
 | `TlsContexts` | Builds the TLS settings for the client port and the node port |
 | `CredentialLookup` | Declared here, implemented by `metadata` (ARCH-001): give the stored record of a credential by id, list those whose secret an operator chose, and list the used recovery secrets. `security` alone compares secrets |
 
@@ -82,7 +82,7 @@ The first credential and recovery use a secret from a setting (REQ-016 AC5, AC7;
 
 - The setting is checked at start-up: 32 to 256 bytes of printable ASCII without spaces, not starting with `artemis_` (proposed). It can then travel in the `authorization` metadata, and is not taken for a generated key. Otherwise start-up stops with the message "Invalid secret" of UX-002, which states the rule and never shows the value.
 - The node keeps only its salt and hash in memory, and sends these, never the secret (DES-009).
-- A request that presents such a secret is compared with every credential of that kind in the copy. There are at most 10 (proposed): the first one and recovered ones that were not revoked. All of them are compared every time, with no early end, so the time does not show which matched.
+- A request that presents such a secret is compared with every credential of that kind in the copy. There are at most 10 (proposed): the first one and recovered ones that were not revoked. DES-009 refuses an eleventh recovery. All of them are compared every time, with no early end, so the time does not show which matched.
 - Without a majority, the recovery secret of this node allows status and node removal (REQ-016 AC9). It is compared with the hash of the setting.
 
 ### Permissions
@@ -123,11 +123,11 @@ A dropped collection takes its permissions with it, and a new one has another id
 - It names the node in a Subject Alternative Name `urn:artemis:node:<node id>` (DES-010), and that id equals `artemis.cluster.node-id`. Otherwise start-up stops with the message "Node id does not match" of UX-002 (REQ-018 AC6).
 - For clients, the certificate also needs the DNS names or addresses that clients use, as usual for TLS. GUIDE-002 says how to make such a certificate.
 
-A missing file stops start-up with the message "Certificate setting missing", except in development mode (REQ-018 AC5).
+A missing file stops start-up with the message "Certificate setting missing", except in the one case of development mode that DES-001 names (REQ-018 AC5).
 
-**Reload** (REQ-018 AC4): the node reads the files again every 10 s (proposed) and when they change. It uses files only when they are the same in two reads 1 s apart, so a copy in progress is not taken. A set that passes the checks becomes one unchanging object, which replaces the old one at once for new handshakes. No handshake therefore mixes old and new. It is used for new connections, and the message "Certificate reloaded" is logged. A set that fails is logged with "Certificate reload failed", and the current one stays. DES-010 says what happens to connections between nodes. Client connections keep their certificate until they close, at most 1 hour later (DES-001).
+**Reload** (REQ-018 AC4): the node reads the files again every 10 s (proposed) and when they change. It uses files only when they are the same in two reads 1 s apart, so a copy in progress is not taken. A set that passes the checks becomes one unchanging object, which replaces the old one at once for new handshakes. No handshake therefore mixes old and new. It is used for new connections, and the message "Certificate reloaded" is logged. A set that fails is logged with "Certificate reload failed", at most once an hour while the same failure lasts, and the current one stays. A new authority file that drops an authority which is still valid is used, but logged as a warning, because a copy cut short looks the same. DES-010 says what happens to connections between nodes. Client connections keep their certificate until they close, at most 1 hour later (DES-001).
 
-**Expiry:** the node logs a warning each day from 30 days before its certificate ends (proposed), and the metric of DES-011 shows the days left. After the end it keeps serving with it, logs an error each minute, and reports it in readiness. Peers and clients will refuse it, so the operator must replace it.
+**Expiry:** the node logs a warning each day from 30 days before its certificate ends (proposed), and the metric of DES-011 (not yet written) shows the days left. After the end it keeps serving with it, logs an error each minute, and readiness answers 503 `certificate expired` (DES-001). Peers and clients will refuse it, so the operator must replace it.
 
 | Port | TLS |
 |---|---|

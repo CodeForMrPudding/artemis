@@ -150,7 +150,7 @@ Without the flag, and for reads and searches, the answer follows the last thing 
 
 | Last answer of the shard | Code for the client |
 |---|---|
-| `NotServing`, `NoMajority`, `Damaged`, `NotSent`, `DiskFull`, `NotLeader`, `StaleEpoch`, `TooFarBehind`, `Expired`, a malformed answer, `DeadlinePassed` from `awaitChange` or a replica, and `Refused`, `NotMember`, `OldStart` or `WrongCluster` from `transport` | `UNAVAILABLE`, naming the shard in `missing_shards` (REQ-011 AC5) |
+| `NotServing`, `NoMajority`, `Damaged`, `NotSent`, `DiskFull`, `NotLeader`, `StaleEpoch`, `TooFarBehind`, `Expired`, a malformed answer, `DeadlinePassed` from `awaitChange` or a replica, and `Refused`, `NotMember`, `OldStart`, `BadStart` or `WrongCluster` from `transport` | `UNAVAILABLE`, naming the shard in `missing_shards` (REQ-011 AC5) |
 | `Overloaded` | `OVERLOADED` |
 | `QuotaExceeded` | `STORAGE_QUOTA_EXCEEDED` |
 | `ResponseTooLarge` | `RESPONSE_TOO_LARGE` |
