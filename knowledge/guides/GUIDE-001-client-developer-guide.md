@@ -133,7 +133,7 @@ Read `code` and `retryable` from the error, never the message text. `request_id`
 
 **Retry only what is retryable.** Wait with exponential backoff and some randomness, starting at about 100 ms as a suggestion, and stop at your own deadline. Where an error gives `retry_after_ms`, wait that long.
 
-**Writes are safe to repeat.** A put or delete applied twice gives the same state, so retry after `TIMEOUT` or a lost connection. A write whose outcome is unknown may still be applied later, so repeat it until it succeeds before you send a newer write to the same key; otherwise the old value can come back.
+**Writes are safe to repeat.** A put or delete applied twice gives the same state, so retry after `TIMEOUT` or a lost connection. A write whose outcome is unknown may still be applied later. Repeat it until it succeeds before you send a newer write to the same key, or the old value can come back.
 
 `CreateCollection` and `DropCollection` may answer `COLLECTION_EXISTS` or `COLLECTION_NOT_FOUND` on the retry when the first attempt succeeded. Another client may also have created the collection, so describe it and check its settings before using it.
 

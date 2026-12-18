@@ -10,7 +10,7 @@ pipeline: PIPE-001
 entry_stage: product
 entry_step:
 stage: pre-development
-handoff:
+handoff: smari
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027, REQ-028]
   decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019, ADR-020]
@@ -300,35 +300,38 @@ None open. CR-001 (adopt the knowledge loop) merged into `master` on 2026-12-15,
 
 ## Implementation plan
 
-This CR writes no product code. Development builds v1 in the order of PLAN-001, each step as its own CR under PIPE-002 (AGENTS.md). Each development CR is one or more commits with one review, implements the whole test specification named, cites each case in its tests (`// TST-005 C-3, REQ-009 AC2`), and adds its paths to the requirements' `links.code`.
+This CR writes no product code. Development builds v1 in the order of PLAN-001, each step as its own CR under PIPE-002 (AGENTS.md). Each development CR implements the cases that PLAN-001 assigns to its step, cites each case in its tests (`// TST-005 C-3, REQ-009 AC2`), and adds its paths to the requirements' `links.code`. `gradlew.bat build` passes at every merge.
 
 | Step | Development CR | Files touched | Test cases | How to verify locally |
 |---|---|---|---|---|
-| 0 | Proofs in a native image | A trial under `tools/`, and `node/build.gradle.kts` (Vector API on, shared arenas off, ADR-004) | The measurements of ADR-014, ADR-015, DES-005 and DES-010 | `gradlew.bat nativeCompile`, then the trial in the image |
-| 1a | Record format | `storage`: `RecordCodec`, `RecordView`, `Payload`, `VectorRecord`; the disabled `RecordCodecTest` enabled | TST-013, all cases | `gradlew.bat :storage:test` |
-| 1b | Distances | New module `math` | TST-003, all cases | `gradlew.bat :math:test`, with `--add-modules jdk.incubator.vector` |
-| 2 | Storage | `storage`: `Storage`, `ShardLog`, `ShardStore`, views, block cache, crash simulator; `StorageEngine` replaced | TST-005, all cases, and I-4 and I-5 with the two checkers | `gradlew.bat :storage:test`; the checkers one case at a time |
-| 3 | Index | New module `index` | TST-004, all cases | `gradlew.bat :index:test` |
-| 4a | Observability | New module `observability`; `node`'s `logback.xml` | TST-011, all cases | `gradlew.bat :observability:test` |
-| 4b | Security | New module `security` | TST-012, all cases | `gradlew.bat :security:test` |
-| 5 | Transport | New module `transport` | TST-010, all cases | `gradlew.bat :transport:test` |
-| 6 | Replication | New module `replication`, with the simulator of ADR-006 | TST-007, all cases, and I-1 with `RecoveryModel.java` | `gradlew.bat :replication:test`; the checker one case at a time |
-| 7 | Cluster records | New module `metadata` | TST-009, all cases, and I-1 with `records_model.py` | `gradlew.bat :metadata:test` |
-| 8a, 8b | Shard map; membership | New module `cluster` | TST-006 and TST-008, all cases | `gradlew.bat :cluster:test` |
-| 9 | Queries | New module `query` | TST-002, all cases | `gradlew.bat :query:test` |
-| 10 | Client API and node | New module `api`; `node` | TST-001, all cases | `gradlew.bat build`, and the native image |
-| 11 | The whole cluster | Test harness for clusters, history checker, benchmarks | TST-014, all cases | The test cluster, then the reference cluster |
+| 0 | Proofs in a native image | A trial under `tools/`, tracing to its CR; `node/build.gradle.kts` (Vector API on, shared arenas off, ADR-004) | The proofs of PLAN-001, recorded in its CR | `gradlew.bat nativeCompile`, then the trial in the image |
+| 1 | Record format | `storage`: `RecordCodec`, `RecordView`, `Payload`, `VectorRecord`; the disabled `RecordCodecTest` enabled | TST-013, except F-1, F-2, I-2, I-3 | `gradlew.bat :storage:test` |
+| 2 | Distances | New module `math` | TST-003, except I-2 | `gradlew.bat :math:test`, with `--add-modules jdk.incubator.vector` |
+| 3 | Observability | New module `observability`; `node`'s `logback.xml` | TST-011, except the cases PLAN-001 moves to step 13; TST-003 I-2 | `gradlew.bat :observability:test` |
+| 4 | Storage | `storage`: `Storage`, `ShardLog`, `ShardStore`, views, block cache, crash simulator; `StorageEngine` replaced, and `node` kept building | TST-005; TST-013 F-1, F-2, I-2, I-3; the cost of the block cache (ADR-020) | `gradlew.bat build`; the two checkers one case at a time |
+| 5 | Index | New module `index` | TST-004, except U-22; the 30-minute gate of ADR-017 | `gradlew.bat :index:test`; the gate on the reference machine |
+| 6 | Security | New module `security` | TST-012, except I-1, I-2, F-1, F-2 | `gradlew.bat :security:test` |
+| 7 | Transport | New module `transport` | TST-010, except I-1, F-1, F-2; TST-012 I-2 | `gradlew.bat :transport:test` |
+| 8 | Replication | New module `replication`, with the simulator of ADR-006 | TST-007, except I-3 to I-5; TST-010 I-1 | `gradlew.bat :replication:test`; `RecoveryModel.java` one case at a time |
+| 9 | Cluster records | New module `metadata` | TST-009, except F-1 to F-3; TST-007 I-3; TST-010 F-1, F-2 | `gradlew.bat :metadata:test`; `records_model.py` one case at a time |
+| 10 | Shard map | New module `cluster` | TST-006, except U-5, F-1 to F-3, I-2 | `gradlew.bat :cluster:test` |
+| 11 | Membership | `cluster`, extended | TST-008, except F-1 to F-3; TST-006 I-2 | `gradlew.bat :cluster:test` |
+| 12 | Queries | New module `query` | TST-002, except I-1; TST-004 U-22; TST-007 I-4 | `gradlew.bat :query:test` |
+| 13 | Client API and node | New module `api`; `node` | TST-001; TST-009 F-1 to F-3; TST-012 I-1, F-1, F-2; TST-011 I-1, I-3, F-1 to F-3 and the rest of I-2; TST-006 U-5, F-1 to F-3; TST-008 F-1 to F-3 | `gradlew.bat build`, and the native image |
+| 14 | The whole cluster | Test harness for clusters, the history checker, benchmarks | TST-014; TST-007 I-5; TST-002 I-1 | The test cluster, then the reference cluster |
 
-Every case of TST-001 to TST-014 belongs to exactly one step: the step that builds its design, and step 11 for TST-014.
+Every case of TST-001 to TST-014 belongs to exactly one step.
 
-**Risky steps and their rollback:**
+**Risky steps and their rollback.** A merged step is rolled back with `git revert` of its merge, together with the steps that depend on it. Steps 1, 4 and 6 to 11 change protected areas, so smari merges them (AGENTS.md).
 
 | Step | Risk | Rollback |
 |---|---|---|
-| 0 | A proof fails | No module depends on it yet; reopen the ADR before step 1b or 4a |
-| 2 | The on-disk format is wrong | No data exists before v1; change the format version and rebuild (ARCH-001) |
-| 6, 7 | Replication or the records lose a write in the simulator | Fix before merge; the merge waits for the checkers and the simulator to pass |
-| 10 | The native image of the whole node fails | Keep the virtual machine build working; fix the image before checkpoint C |
+| 0 | A proof fails | No module depends on it yet; reopen the decision before the step that needs it |
+| 4 | The on-disk format is wrong | No data exists before v1; change the format version and rebuild (ARCH-001) |
+| 5 | Building graphs falls behind the gate of ADR-017 | Reopen ADR-009 before step 8 starts |
+| 7 | The wire format between nodes is wrong | No cluster runs before checkpoint D; change the message version (ARCH-001) |
+| 8, 9 | Replication or the records lose a write | The merge waits for the checkers and the simulator; after a merge, revert it |
+| 13 | The native image of the whole node fails | Keep the virtual machine build working; fix the image before checkpoint C |
 
 **Out of this plan:** the later features REQ-023 to REQ-028, each scheduled by its own CR, and releases, which have no process yet (AGENTS.md).
 
@@ -574,6 +577,16 @@ Every case of TST-001 to TST-014 belongs to exactly one step: the step that buil
 | 2 | pre-development, test specifications | reliability, requirement-fit | W2-C1: TST-014 I-3 killed the leader during a split yet expected no failed request, which a correct build would fail | REQ-010 AC3; REQ-011 AC4 | blocking | Fixed, not reviewed: I-3 without a kill, I-3a with one |
 | 2 | pre-development, test specifications | all | W2-C2 to C9: interval sync in H-5; rebuilt replicas; REQ-010 AC1; more steps of flows; values at the limit; 431; the log queue at its limits; text in settings | review report, round 2 | advisory | Fixed, not reviewed |
 | 3 | pre-development, test specifications | all | Round-2 fixes and the further advisories of groups 2, 3 and 4 checked by one reviewer for each group on the changes only, as smari allowed: all resolved, no blocking findings | review.md step 4 | — | Recorded |
+| 1 | pre-development, plan | requirement-fit, reliability | L1-P1: some cases need modules of later steps, so a step could not implement its whole specification | authoring.md (every case maps to a step) | blocking | Fixed, not yet reviewed: PLAN-001 "Which step runs a case", and the plan's table |
+| 1 | pre-development, plan | requirement-fit | L1-P2: checkpoint D claimed cases of TST-014, which step 14 builds | PLAN-001 | blocking | Fixed, not yet reviewed |
+| 1 | pre-development, plan | all | L1-P3 to P10: observability first; step 0 before storage and transport; micronaut-grpc in step 0; the gates of ADR-017 and ADR-020; one module for both `cluster` steps; step 0's trace and the ADRs' wording; rollback by revert; checkers one at a time | review report, round 1 | advisory | Fixed, not yet reviewed. Steps renumbered 0 to 14 |
+| 2 | pre-development, guides | all | Round-1 fixes of GUIDE-001 and GUIDE-002 verified by two fresh reviewers: resolved, except the two runbooks, which G2-B1 and G2-B2 continue | review.md step 4 | — | Recorded |
+| 2 | pre-development, guides | security | G2-B1: the stolen-certificate runbook did not remove the old authority from clients, which would send their keys to a server with the stolen certificate | DES-010 Trust; DES-012; REQ-018 | blocking | Fixed, not reviewed: removed from nodes and clients at once, with the reason |
+| 2 | pre-development, guides | reliability | G2-B2: the failing-disk runbook had no precondition, so replacing disks could destroy the last complete copy | DES-009; REQ-009 AC4 | blocking | Fixed, not reviewed: status check first, one node at a time |
+| 2 | pre-development, guides | requirement-fit | G2-A1, A2: rebuilding promised to finish within a minute; the "Node removed" line promised names it does not hold | REQ-012 AC2; UX-002 | blocking | Fixed, not reviewed |
+| 2 | pre-development, guides | all | G2-A3 to A9 and the advisories of the second reviewer: event names, the stolen-certificate steps and removal, the same seeds, rebalancing conditions, Windows, readiness reasons and `shards_sharing_domain`, long sentences, configuration unchanged, audit before and after, client connections within the hour | review reports, round 2 | advisory | Fixed, not reviewed |
+| 2 | pre-development, plan | requirement-fit | L2-P1 to P4: TST-013 F-1 and F-2, TST-006 U-5 and F-1 to F-3, part of TST-011 I-2, and TST-002 I-1 were still at steps that cannot run them | authoring.md | blocking | Fixed, not reviewed: moved to steps 4, 13 and 14 |
+| 2 | pre-development, plan | all | L2-P5 to P8: TST-008 F-1 to F-3 to step 13; TST-003 I-2 at step 3; rollback with dependent steps; protected areas merged by smari | review report, round 2 | advisory | Fixed, not reviewed |
 | 1 | pre-development, guides | requirement-fit | G1-A1: GUIDE-001 did not tell developers to raise the client's message size to 64 MiB | ADR-010 Consequences; REQ-008 AC7 | blocking | Fixed, not yet reviewed |
 | 1 | pre-development, guides | requirement-fit, security | G1-A2, G1-B1: GUIDE-002 did not say that a stolen node certificate needs a new authority | ADR-011; DES-012 Security | blocking | Fixed, not yet reviewed: a runbook of its own |
 | 1 | pre-development, guides | requirement-fit, reliability | G1-A3, G1-B3: GUIDE-002 did not tell operators to replace a failing disk | ADR-016 accepted assumptions | blocking | Fixed, not yet reviewed: a runbook of its own |
@@ -589,6 +602,22 @@ Every case of TST-001 to TST-014 belongs to exactly one step: the step that buil
 | product | PRD-001, REQ-001 to REQ-027, UX-001, UX-002 | smari | 2026-12-16 | in conversation; as written at commit `dfc6c93`, with the decisions of that date |
 
 ## Hand-off
+
+**2026-12-18, to smari, after round 2 of the guides and of the plan.** Every planned item of pre-development now exists. GUIDE-001, GUIDE-002, PLAN-001 and the implementation plan each raised blocking findings in round 2, so the two-round limit applies:
+
+| Items | Round 2 | State |
+|---|---|---|
+| GUIDE-001, GUIDE-002 | 4 blocking: the stolen-certificate runbook left the old authority on clients; the failing-disk runbook had no precondition; a promise that rebuilding finishes within a minute; a log line said to name shards it does not hold | Fixed, with the advisories |
+| PLAN-001 and the implementation plan | 4 blocking: five test cases at steps that cannot run them yet | Fixed: moved to the steps that can, with the advisories |
+
+No reviewer has seen these fixes. The fourteen test specifications passed round 3 and are `proposed`.
+
+Asked of smari:
+
+1. **Review.** One reviewer for the guides and one for the plan, on the changes only, as round 3 (recommended)? Then the request to approve the stage.
+2. **PLAN-001:** confirm the order and its five checkpoints (recommended), and whether checkpoint C, a one-node cluster, is released to anyone before v1 (recommended: no).
+
+History, newest first:
 
 **2026-12-18, to smari, after round 2 of the test specifications.** TST-013, 005, 003 and 004 passed round 2 and are `proposed`. The other three groups raised blocking findings in round 2, so the two-round limit applies to them:
 
@@ -612,8 +641,6 @@ Asked of smari:
 4. **Next.** After that, GUIDE-001, GUIDE-002, PLAN-001 and the implementation plan in this CR (recommended).
 
 smari accepted all four recommendations the same day.
-
-History, newest first:
 
 **2026-12-17, to smari, after round 2 of DES-001 and DES-012.** Three blocking findings, so the two-round limit applies. P2-B1 and P2-B2 are fixed on branch `cr-002-artemis-v1-design-pre-development`, with the advisories, and no reviewer has seen these fixes. P2-A1 is a conflict between two requirements.
 
