@@ -1,0 +1,119 @@
+---
+id: TST-008
+type: test-spec
+title: Membership, placement and node removal — test specification
+status: draft
+owner: smari
+created: 2026-12-18
+links:
+  requirements: [REQ-011, REQ-012, REQ-014, REQ-015, REQ-020]
+  designs: [DES-008]
+  ux: [UX-002]
+  changes: [CR-002]
+  tests: []
+---
+
+## Scope
+
+The membership and placement part of the `cluster` module of DES-008: states of a member, the number of replicas, placement in failure domains, nodes that fail, rebalancing, decommissioning, removing a dead node, status, and the coordinator's plans. Cluster topology and rebalancing moves are a protected area (AGENTS.md).
+
+Splits are in TST-006. Whether a removal can lose a write is decided in `replication` (TST-007) and recorded in `metadata` (TST-009); this specification tests how `cluster` uses those answers.
+
+## Coverage
+
+| Acceptance criterion | Cases |
+|---|---|
+| REQ-011 AC1 | U-2 |
+| REQ-011 AC8 | U-2 |
+| REQ-011 AC9 | U-2 |
+| REQ-011 AC10 | U-3, F-2 |
+| REQ-012 AC1 | F-2 |
+| REQ-012 AC2 | U-4, F-1, U-12 |
+| REQ-012 AC3 | U-6, F-3 |
+| REQ-012 AC4 | F-2 |
+| REQ-012 AC5 | F-2, P-3 |
+| REQ-012 AC6 | U-5 |
+| REQ-012 AC7 | F-2, F-3 |
+| REQ-012 AC8 | U-6 |
+| REQ-012 AC9 | U-7, I-1 |
+| REQ-012 AC10 | U-7, I-1 |
+| REQ-012 AC12 | U-9, I-1 |
+| REQ-012 AC13 | U-6 |
+| REQ-012 AC14 | U-7, I-1 |
+| REQ-012 AC15 | U-7, I-1 |
+| REQ-014 AC3 | U-1 |
+| REQ-014 AC4 | U-1, U-8 |
+| REQ-014 AC5 | U-6 |
+| REQ-014 AC8 | U-8 |
+| REQ-014 AC9 | U-8 |
+| REQ-015 AC4 | U-1 |
+| REQ-020 AC1 | U-10 |
+| REQ-020 AC5 | U-10 |
+
+## Unit
+
+| Case | Component | Checks | Expected |
+|---|---|---|---|
+| U-1 | States of a member | Every transition of the state diagram of DES-008: joining, up, down, leaving; a node marked down that still serves; a node that returns during a plan | Each state as UX-002 shows it; `joining` becomes `up` once every replica is ready or reported offline |
+| U-2 | Number of replicas | Clusters of 1 to 5 nodes with 3 configured, nodes joining and failing | The smaller of configured and members, counting down members; replicas added as nodes join, with no request waiting for a copy |
+| U-3 | Placement in domains | Domains with equal and unequal numbers of nodes; fewer domains than replicas | Spread as evenly as possible over domains; `shards_sharing_domain` reports the shards that share one |
+| U-4 | Nodes that fail | Stop a node; with and without a free node | Marked down after 30 s; plans written within 10 s of that; under-replicated and "No re-replication target" logged every 10 minutes when no node is free |
+| U-5 | Settling | Imbalances that last 4 and 6 minutes with `settle-minutes` 5 | The first moves nothing; the second starts moves |
+| U-6 | Decommissioning | Too few other nodes up; progress; cancel at each step; the node goes down while leaving | `DECOMMISSION_WOULD_UNDER_REPLICATE` with both numbers; `replicas_remaining` falls; cancel makes it `up` again; no shard ever has fewer replicas than before |
+| U-7 | Removing a dead node | The simulator of ADR-006 with every rule of DES-007: clusters of 2 and 3, replicas behind, interval sync, several dead nodes, removals one after another | Safe removals go ahead; others are refused with the shards at risk; a forced removal settles every listed shard, which accepts writes again |
+| U-8 | Status | Each count against a known cluster; more than 1,000 problem shards | Every member with state, replica count and data size; the counts of under-replicated, unavailable and damaged shards; up to 1,000 named and a note when there are more |
+| U-9 | Status without a majority | On a voter and on another node | `no_majority` and the last known numbers |
+| U-10 | Audit | Decommission, cancel, removal and forced removal | Each writes its event in the same command, with the confirmation and without the list of shards |
+| U-11 | Confirmation | The list changes between two removal calls | `WouldLoseData` with the new list; the old confirmation does not work |
+| U-12 | Failures that last | More than half the nodes fail in one fault and stay down | No one is marked down during the first 30 s of a new coordinator, nor for 5 minutes during the hold; after that they are marked down and can be removed |
+| U-13 | Plans | A target fails; a source fails before the joint change; a target's disk becomes `LOW` | The plan picks another target, becomes a replacement, or stops new moves to that node |
+| U-14 | Plans that cannot go on | A shard without a majority with a plan; a replica that does not answer during removal; the node of a chosen replica fails after the removal command | The plan waits and status shows the shard unavailable; the replica counts as down, which may give `WouldLoseData`; the shard waits, and removing that node too chooses again |
+
+## Functional
+
+| Case | Acceptance criterion | Steps | Expected |
+|---|---|---|---|
+| F-1 | REQ-012 AC2 | Stop one node of five under load | Marked down after 30 s; each of its shards starts getting a new replica within 1 minute |
+| F-2 | REQ-012 AC1, AC4, AC5, AC7; REQ-011 AC10 | Add a node under load, with failure domains | Data within 10% of the mean in the time of REQ-012 AC1; the rate held; p99 within twice its steady value; no failed request; never two replicas of a shard in one domain |
+| F-3 | REQ-012 AC3, AC7 | Decommission a node under load until it is safe to remove | No request fails; no shard has fewer replicas during the move |
+
+## Integration
+
+| Case | Components or systems | Checks | Expected |
+|---|---|---|---|
+| I-1 | `cluster`, `replication` and `metadata` in the simulator | Removal with a crash of the coordinator after each step, and without a majority of the records | The next coordinator continues; each removal has its audit event; the confirmation stays the same while other records change |
+| I-2 | Coordinator changes | Kill the leader of the records group after each step of each plan, also after a cancelled decommission | Plans continue or are undone as DES-008 says; nothing is done twice |
+| I-3 | Rebalancing while nodes fail | Moves under way when a target or source fails, and half the nodes cut off at once | The rules of U-12 and U-13 hold; no acknowledged write is lost |
+
+## Security
+
+| Case | Threat or control | Checks | Expected |
+|---|---|---|---|
+| S-1 | Who may call | Each operation without cluster admin; without a majority, with the recovery secret | `PERMISSION_DENIED`; with the secret, status and removal only |
+| S-2 | Wrong reports | A member reports wrong sizes in its heartbeats | Data may move badly, but every move adds before it removes; nothing is lost |
+| S-3 | Forced removal | A forced removal without confirmation, and with one that no longer matches | Refused; nothing changes |
+
+## Performance
+
+Budgets of DES-008 (proposed).
+
+| Case | Budget | Load | Expected |
+|---|---|---|---|
+| P-1 | Plans for a failed node's shards within 10 s of marking it down | 100,000 shards | Within the budget |
+| P-2 | `GetClusterStatus` 200 ms at p95 | 100,000 shards | Within the budget |
+| P-3 | Moving data at the rate of `artemis.rebalance.max-rate-mib-per-s` on each node | Several moves at once | Within 10% over a minute |
+| P-4 | Removal that needs no new epoch in 1 s; without a majority in one lease period and one call | Clusters of 3 and 5 | Within the budgets |
+
+## Use cases
+
+| Case | Use case | Steps | Expected |
+|---|---|---|---|
+| UC-1 | UX-002 O4 Check cluster health | Status with nodes down, shards under-replicated and damaged | The numbers and names that UX-002 shows |
+| UC-2 | UX-002 O6 A node goes down | Stop a node and wait | Its replicas are rebuilt; `under_replicated_shards` falls to 0 |
+| UC-3 | UX-002 O14 Remove a dead node | Remove a dead node that can lose nothing; then one that can, without and with confirmation | The first goes; the second is refused with the shards at risk, then goes with confirmation and is audited |
+
+## Test data and environments
+
+- The simulator of ADR-006 with seeds; clusters of 1 to 5 nodes in one test process; failure domains as labels.
+- The reference cluster for F-2, F-3 and the budgets.
+- No real data and no secrets.

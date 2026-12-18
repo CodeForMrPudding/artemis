@@ -125,7 +125,7 @@ Decoding gives exactly what was encoded:
 
 | Operation | What it checks | Used for |
 |---|---|---|
-| `open` | Kind, flags, each size against its limit, and the sum against the bytes that are there | Bytes whose checksum has just been verified |
+| `open` | Kind, flags, each size against its limit, and that the size of the entry equals the bytes given | Bytes whose checksum has just been verified |
 | `check` | All of that. Also finite components, the magnitude, UTF-8, sorted and unique field names, and zeros in filler and unused fields. The fields must fill `metadataSize` exactly, and their number must be `fieldCount` | Entries from another node, before they enter the log |
 
 **Changes to the value types:**

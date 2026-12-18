@@ -6,7 +6,7 @@ status: draft
 owner: smari
 created: 2026-12-18
 links:
-  requirements: [REQ-004, REQ-005, REQ-021]
+  requirements: [REQ-001, REQ-004, REQ-005, REQ-021]
   designs: [DES-003]
   ux: [UX-002]
   changes: [CR-002]
@@ -30,7 +30,8 @@ Searches that use `math` are in TST-004 and TST-002.
 | REQ-005 AC4 | U-7 |
 | REQ-005 AC5 | U-2, U-3, U-4, I-1 |
 | REQ-021 AC2 | P-1, P-2 |
-| REQ-021 AC3 | P-3 |
+| REQ-001 AC4 | U-1, U-2, at 4,096 dimensions |
+| REQ-021 AC3 | Not tested here: the write rate is tested in TST-005 P-1 and P-2, TST-007 P-1 and TST-004 P-4 |
 
 ## Unit
 
@@ -50,8 +51,12 @@ Searches that use `math` are in TST-004 and TST-002.
 | U-12 | Manhattan histogram | The scale against a sorted list of all components | Within 1/128 of the 99.9% value |
 | U-13 | `Codes.dot`, `Codes.manhattan` | Codes at ±127 and 4,096 dimensions, against plain loops | Equal; no overflow |
 | U-14 | `Codes.estimate` | Each formula, also the added component of `dot`, on vectors whose components are whole multiples of the scale | Equal to the distance from the full vectors |
-| U-15 | Known answers | The chosen implementation made to differ; the plain one made to differ; both at start and at the check every 10 minutes | The plain version with an error log and the metric; then a stop with "Distance check failed" of UX-002 |
-| U-16 | Choice at start | Without `jdk.incubator.vector`; registers of 128, 256 and 512 bits; wider ones | The plain version with a warning; otherwise the widest version up to 512 bits |
+| U-15 | Known answers at start | The chosen implementation made to differ; the plain one made to differ | The plain version with an error log and the metric; a stop with "Distance check failed" of UX-002 |
+| U-15a | The check while running | A settable clock: the check at 10 and 20 minutes, after the code is compiled; the chosen implementation made to differ then; the plain one made to differ then | The check runs every 10 minutes; the first failure switches to the plain version; the second stops the node with "Distance check failed" |
+| U-15b | Switching under load | 16 threads score while the implementation is replaced | Every score has the bits of the plain version; no mixed or partial result |
+| U-16 | Choice at start | Without `jdk.incubator.vector`; registers below 128 bits; of 128, 256 and 512 bits; wider ones | The plain version with a warning; the plain version; otherwise the widest version up to 512 bits |
+| U-17 | `PreparedQuery.of`, `Kernels.scoreRows` | Offsets of many rows in one segment; a results array; cosine of equal and opposite vectors | One score for each row, equal to `score` for that row; cosine kept within −1 to 1 |
+| U-18 | The pairs of known answers | The 64 stored pairs | They cover all four metrics, every remainder from 0 to 31, and products below the smallest normal float32 |
 
 ## Functional
 
@@ -82,7 +87,7 @@ Budgets of DES-003 (proposed), one thread, 768 dimensions.
 |---|---|---|---|
 | P-1 | A full vector from memory in 400 ns; in cache in 80 ns | 300,000 rows in order; 64 rows in cache | Within the budgets, on the virtual machine and in a native image |
 | P-2 | A code in 160 ns; the plain version in 700 ns; a fallback in 2 µs | The same | Within the budgets |
-| P-3 | The check of known answers in 1 ms | At start | Within the budget |
+| P-3 | The check of known answers in 1 ms | At start, and while serving every 10 minutes | Within the budget both times |
 
 A poor result in the native image reopens ADR-014 and ADR-004, as DES-003 says.
 

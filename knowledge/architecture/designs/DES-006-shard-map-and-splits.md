@@ -11,7 +11,7 @@ links:
   designs: [ARCH-001, DES-001, DES-002, DES-005, DES-007, DES-008, DES-009, DES-010, DES-011, DES-013]
   standards: [STD-003]
   plans: []
-  test_specs: []
+  test_specs: [TST-006]
   changes: [CR-002]
   code: []
   tests: []

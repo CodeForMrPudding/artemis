@@ -1,0 +1,162 @@
+---
+id: TST-007
+type: test-spec
+title: Replication — test specification
+status: draft
+owner: smari
+created: 2026-12-18
+links:
+  requirements: [REQ-002, REQ-004, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-018, REQ-019, REQ-021]
+  designs: [DES-007]
+  ux: [UX-001, UX-002]
+  changes: [CR-002]
+  tests: []
+---
+
+## Scope
+
+The `replication` module of DES-007: `RaftCore`, writing, elections, handing over, the recovery steps 1 to 11, reading, changing replicas, split, storage allowances and `continueFrom` after removing a dead node. Replication and consensus are a protected area (AGENTS.md), so each statement of ADR-016 and each recovery step has a case.
+
+Three tools test it, each at its own level:
+
+| Tool | What it runs | Where |
+|---|---|---|
+| The checking program `tools/recovery-model/RecoveryModel.java` | A model of the recovery steps and changes of replicas | I-1 |
+| The simulator of ADR-006 | The real `RaftCore` with simulated time, disks and network, from seeds | U-1 to U-16 |
+| The crash simulator of TST-005 | The real code with a model disk | I-2 |
+
+Choosing which node to remove, and deciding a removal, is in TST-008 and TST-009.
+
+## Coverage
+
+| Acceptance criterion | Cases |
+|---|---|
+| REQ-002 AC3 | I-4 |
+| REQ-002 AC8 | U-2, F-4 |
+| REQ-002 AC9 | U-3, F-4 |
+| REQ-004 AC10 | I-4 |
+| REQ-009 AC2 | I-1, I-2, U-7 |
+| REQ-009 AC4 | U-9, F-1 |
+| REQ-009 AC7 | I-2, U-8 |
+| REQ-009 AC8 | F-3 |
+| REQ-010 AC3 | U-12, I-4, P-3 |
+| REQ-011 AC2 | U-1, U-2, U-6 |
+| REQ-011 AC3 | F-1 |
+| REQ-011 AC4 | F-1, P-2 |
+| REQ-011 AC5 | U-4, F-2 |
+| REQ-011 AC9 | U-11 |
+| REQ-012 AC3 | U-11, I-3 |
+| REQ-012 AC7 | U-11, I-3 |
+| REQ-012 AC9 | U-14 |
+| REQ-012 AC10 | U-14 |
+| REQ-012 AC14 | U-15 |
+| REQ-012 AC15 | U-15 |
+| REQ-013 AC1 | U-10, I-5 |
+| REQ-013 AC2 | U-10, I-5 |
+| REQ-013 AC3 | U-10, I-5 |
+| REQ-018 AC6 | S-1 |
+| REQ-018 AC7 | S-1 |
+| REQ-019 AC2 | U-13 |
+| REQ-021 AC3 | P-1 |
+
+## Unit
+
+Unit cases run the real `RaftCore` in the simulator of ADR-006: thousands of seeds in each build, with messages lost, repeated, delayed and reordered. Every case also checks the invariants of I-1: one leader for each term, no two committed entries at one position, every new leader holds every committed entry.
+
+| Case | Component | Checks | Expected |
+|---|---|---|---|
+| U-1 | Elections | Leaders fail at random; replicas `whole`, `unproven`, `damaged` and `new` | Only whole replicas count for a majority, except in the full election; the invariants hold |
+| U-2 | `write` | Followers delayed | Success only after a majority of whole replicas holds the entry durably |
+| U-3 | Repeats | The same put and the same delete sent twice | The replicas end in the same state as after one |
+| U-4 | Errors of `write`, `read`, `search` | Each error of the table of DES-007 caused once | The error, and whether `query` retries, as the table says |
+| U-5 | `OutcomeUnknown` | The deadline passes, or leadership is lost, after the entry is in the log; the majority is lost before and after that | `OutcomeUnknown` once in the log; `NoMajority` only before |
+| U-6 | Step 1, start | A damaged log; a missing directory; an unreadable state file; earlier damage named in the answers to the start question; a first creation; interval sync before the restart; an interrupted group cut off | `damaged`, `damaged`, `damaged`, `damaged`, `new` once and only after the records noted it, `unproven`, `unproven` |
+| U-6a | Step 3, failed sync | A sync of the log fails | The replica marks itself, stops, and reports to the cluster records |
+| U-6b | Step 4, loss numbers | A message with a higher number, one with a lower number, one with another mark; a lost state file | The leader forgets the confirmations, ignores the old one, stops counting the marked one; the replica takes one above the highest any replica heard |
+| U-6c | Step 5, rebuild | An incomplete replica offered entries by a follower, and by the leader | Only the leader's are taken; damaged files are deleted only when the leader offers to fill them |
+| U-6d | Step 6, ask for terms | A `damaged` replica with one replica that never answers; a `new` replica | The first keeps asking, from 1 s up to 30 s, and counts only after all answered; the second skips the step |
+| U-6e | Steps 7 and 9, barrier and mark | Barrier committed without the replica; the removal message late, twice, and with an old loss number | The mark is removed only with that number, that entry held and step 6 done, after a sync of the log |
+| U-6f | Step 8, after a full election | A full election with losses named in the votes | The leader removes its own mark at once; the barrier is its first entry |
+| U-6g | Step 10, step down | A leader without a majority for one election timeout | It stops leading; a full election can start |
+| U-6h | Step 11, contradicted | The leader's log contradicts an entry a follower applied | The follower marks itself `damaged`, or stays `new`, and rebuilds |
+| U-6i | The broken schedules | Each of the 19 `broken-...` schedules of the checking program, on the real code | No committed entry is lost |
+| U-7 | Order on disk, step 2 | See the crash points C-1 to C-5 | As there |
+| U-8 | Interval sync | Power loss on one and on several replicas under interval sync | A missing entry is excused only as DES-007 says |
+| U-9 | Damage | A damaged log or segment on one replica | It marks itself, stops serving, and is rebuilt only from the leader (step 5) |
+| U-10 | `read`, `search` | Strong reads and searches with a read index; bounded searches with a position under 1 s old; a follower too far behind | The read reflects every write acknowledged before it began; bounded misses at most the last second; `TooFarBehind` past 1 s |
+| U-11 | `changeReplicas`, `handOver` | Add, move and remove replicas; hand over to a target that is behind | A new replica never counts until whole, and no request waits for it; `TargetNotReady` for the target |
+| U-12 | `split` | The entry `Split` at each step, with a leader change after each | Both halves serve; the epochs of DES-006 |
+| U-13 | Storage allowance | Grant, use up, call back and split an allowance, with a leader change after each step | A put past the allowance gets `QuotaExceeded`; a delete never does; the sum never passes the quota |
+| U-14 | Can a removal lose a write? | Shards with and without a majority; n − m + 1 whole replicas, and one fewer; a cluster of two; a joint change | Safe exactly as DES-007 says; otherwise confirmation is needed |
+| U-15 | `continueFrom` | Repeated calls, and a crash after each of its three steps; no healthy replica left | The chosen replica goes on and accepts writes; others drop their state; the shard starts empty without one |
+| U-16 | Late messages | Messages of old terms, old epochs and removed replicas | `StaleEpoch`, or dropped and counted in a metric |
+| U-17 | A follower slow or down | A follower that falls behind the kept log | The leader goes on with a majority and sends a snapshot |
+| U-18 | The mark cannot be written | The state file cannot be written when a loss is found | The replica stops and reports to the cluster records; `NotServing`; the node logs that the disk must be replaced |
+| U-19 | Determinism of the apply path | The same log applied on three replicas, one of them from a snapshot | The same records, counts, epochs and allowances on all three |
+
+## Functional
+
+| Case | Acceptance criterion | Steps | Expected |
+|---|---|---|---|
+| F-1 | REQ-011 AC3, AC4; REQ-009 AC4 | Three nodes in one test while clients write: stop the leader of a shard; damage the files of one replica | No acknowledged write is lost; writes succeed again within 10 s; the damaged replica is rebuilt |
+| F-2 | REQ-011 AC5 | Stop two of three replicas | Writes and key reads get `UNAVAILABLE` naming the shard; a write already in the log gets `TIMEOUT` with `outcome_unknown` |
+| F-3 | REQ-009 AC8 | Damage one replica, then all of them, under reads and searches | First a normal answer, then `UNAVAILABLE` |
+| F-4 | REQ-002 AC8, AC9 | Delay the followers and watch when a put succeeds; send the same put and delete twice | Success only after a majority; the replicas are equal |
+
+## Integration
+
+| Case | Components or systems | Checks | Expected |
+|---|---|---|---|
+| I-1 | The checking program | Every case of DES-007, one at a time within 3 GB and 6 cores, and its 19 `broken-...` cases | No failure in the cases; a failure in every broken case. It runs after every change to the recovery steps or to changes of replicas |
+| I-2 | Crash simulator of TST-005 and `replication` | The crash points below, under both sync policies | Each as its row says; no committed entry lost, except as REQ-009 AC7 allows |
+
+### Crash points
+
+The crash simulator of TST-005 stops the real code before and after each sync and rename of these steps.
+
+| Case | Crash point | What the next start must find |
+|---|---|---|
+| C-1 | A loss found: before and after the mark and the higher `lossNumber` are synced | Before: nothing was cut, dropped or overwritten. After: the mark holds, and the cut may follow |
+| C-2 | A start: after the mark, before the whole log is synced | The mark holds; the next start syncs again |
+| C-3 | A start: after the log sync, before the new `run` is synced | No entry was confirmed in this run |
+| C-4 | A clean stop: before and after the log sync, and after `run` says it ended cleanly | The run counts as clean only when the log was synced first |
+| C-5 | `writeState` of term and vote: before and after the rename | The old or the new term and vote; never a vote forgotten after it was sent |
+| C-6 | `Split` applied: at each step of DES-005 | As TST-005 C-12 to C-14, and the epochs of the two shards agree with the log |
+| C-7 | Allowance returned: before and after the entry is synced | The allowance counted once, on one side |
+| C-8 | `continueFrom`: after each of its three steps | The call repeated goes on after the last finished step |
+| I-3 | `replication` and the cluster records | A leader fails after each entry of a change or split, before the cluster records know it | The next leader brings the records up to date; removed replicas delete their data; requests succeed again |
+| I-4 | `replication`, `query` and storage | Writes, reads and searches on both halves at every step of a split | Each confirmed write is found; no search misses a record; exact searches equal those over one shard |
+| I-5 | Recorded histories | Client histories of reads, searches and writes with faults | No read misses a write acknowledged before it began; bounded searches miss at most the last second |
+
+## Security
+
+| Case | Threat or control | Checks | Expected |
+|---|---|---|---|
+| S-1 | Sender and membership | One refused message for each check under Security of DES-007: a replica of another node, a group at another epoch, an election request from a replica that is not the leader | Refused and counted; nothing changes |
+| S-2 | Bounds | Terms, positions and loss numbers at 2⁶² and above; heartbeats for 10,000 and 10,001 groups; counts larger than the bytes left; allocated bytes counted as in TST-013 S-3 | The largest valid values are accepted; the others refused before memory is allocated |
+| S-3 | Data in logs | Logs of the cases above with marker bytes in records | No key, vector, metadata or payload |
+
+## Performance
+
+Budgets of DES-007 (proposed), on the reference cluster.
+
+| Case | Budget | Load | Expected |
+|---|---|---|---|
+| P-1 | 5,000 puts per second on one shard leader, 768 dimensions | 30 minutes at the default sync policy | Sustained (REQ-021 AC3) |
+| P-2 | A new leader within 5 s at p99 | Leaders stopped at random under load | Within the budget, inside the 10 s of REQ-011 AC4 |
+| P-3 | No request fails or waits over 1 s longer during a split | Load during a split | Within the budget (REQ-010 AC3) |
+| P-4 | A read index in 1 ms at p95; one heartbeat per pair of nodes each 200 ms; under 64 KiB for each idle replica | 10,000 idle shards | Within the budgets |
+
+## Use cases
+
+| Case | Use case | Steps | Expected |
+|---|---|---|---|
+| UC-1 | UX-002 O6 A node goes down, for the shards it led | Stop a node under load | Its shards elect new leaders and accept writes within 10 s |
+| UC-2 | UX-002 O7 Restart after a crash, recovery from other replicas | Damage one replica and restart its node | The node logs "Damage found, repairing", the replica is rebuilt, and the node becomes ready |
+
+## Test data and environments
+
+- The simulator of ADR-006, with seeds that every failure prints.
+- The checking program, run one case at a time within 3 GB and 6 cores (smari, 2026-12-16).
+- Three nodes in one test process for F-1 to F-4, and the reference cluster for P-1 to P-4.
+- Random records; no real data and no secrets.

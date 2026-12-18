@@ -39,22 +39,22 @@ Today's `RecordCodecTest` is disabled until the codec is built (CR-002 Impact as
 
 | Case | Component | Checks | Expected |
 |---|---|---|---|
-| U-1 | `encodePut`, `open`, `toRecord` | Random records from a fixed seed. Each size at 0, 1 and its limit; components −0.0, the smallest float32 above 0, and the largest float32; payload absent and payload empty | Decoding gives every bit back. An empty payload stays different from no payload |
+| U-1 | `encodePut`, `encodeDelete`, `encodeEvent`, `open`, `toRecord` | Random records from a fixed seed. Each size at 0, 1 and its limit; components −0.0, the smallest float32 above 0, and the largest float32; payload absent and payload empty | Decoding gives every bit back. A delete holds only its key; an event has its time as `order` and its content as payload. An empty payload stays different from no payload. Encoding the same record twice gives the same bytes |
 | U-2 | `Key`, `VectorRecord` | Keys of 0, 1, 1,024 and 1,025 bytes | 1 and 1,024 are accepted. The others throw `IllegalArgumentException` with the length and the limit, as STD-003 rule 3 says |
 | U-3 | `VectorRecord`, `check` | Dimensions 0, 1, 4,096 and 4,097 | 1 and 4,096 are accepted; the others are refused with the range |
 | U-4 | `VectorRecord` | 64 and 65 fields; names of 128 and 129 bytes; values of 1,024 and 1,025 bytes | The first of each pair is accepted; the second is refused, naming the field and the limit |
 | U-5 | `Payload` | 1,048,576 and 1,048,577 bytes | The first is accepted, the second refused with the limit |
 | U-6 | `VectorRecord` | NaN, +∞ and −∞ as the first, a middle and the last component, and two of them in one vector | Refused, naming the position of the first one |
-| U-7 | `VectorRecord` | A name or value with half of a surrogate pair | Refused like another bad value |
+| U-7 | `VectorRecord`, `check` | A name or value with half of a surrogate pair; bytes with overlong forms, CESU-8 forms, 0xC0 and 0xFF | Refused like another bad value |
 | U-8 | `sizeOf` | Each kind, with sizes that make each filler 0 to 7 bytes; the largest entry | `sizeOf` equals the formula of DES-013 and the bytes written. The largest is 1,140,000 |
 | U-9 | `encodePut` | Magnitude of random vectors, of vectors of zeros, and of vectors with components near the largest float32 | Equal to the squares added in float64 in order from component 0. Exactly 0 for zeros; never infinite |
 | U-10 | `encodePut` | The same metadata given in different orders | The bytes are equal, with names sorted as unsigned bytes |
 | U-11 | All | One file of expected bytes for each kind, kept in the repository | `encode` writes exactly these bytes, and `open` reads them back (ADR-004) |
 | U-12 | `check` | One entry for each rule of Layout, for each of the three kinds: kind, each flag bit, each size past its limit, a size that must be 0, `fieldCount` or `metadataSize` that does not match, names unsorted or repeated, filler not zero, a component not finite, a wrong magnitude, text that is not UTF-8 | Each throws `CorruptRecordException` naming the rule and the offset |
-| U-13 | `check`, `open` | Every single bit of an entry of each kind flipped; every shorter length | `check` fails, or the result is another valid entry. No read goes past the memory given, which is exactly as long as the entry |
+| U-13 | `check`, `open` | Every single bit of an entry of each kind flipped; every shorter length; one to eight extra bytes | `check` fails, or the result is another valid entry. Extra bytes are refused, because the size must equal the bytes given. No read goes past the memory given |
 | U-14 | `open` against `check` | Entries that break only the rules that `open` does not check | `open` accepts them and `check` refuses them, as the table of DES-013 says |
-| U-15 | `RecordView.metadataValue` | A field that exists, one that does not, and a name that is the start of another | The value, nothing, and nothing |
-| U-16 | `RecordView.toRecord` | Change the memory after `toRecord` | The record does not change |
+| U-15 | `RecordView.metadataValue` | A field that exists, one that does not, a name that is the start of another; metadata damaged after `open` | The value, nothing, nothing; `CorruptRecordException` |
+| U-16 | `RecordView.toRecord` | Change the memory after `toRecord`; damage it before | The record does not change; `CorruptRecordException` |
 | U-17 | `encodePut` | A target too small by one byte; targets at each multiple of 8; reading at addresses that are not | `IllegalArgumentException` for the first; the others work |
 | U-18 | `RecordView` | Eight threads read one view at once | All read the same values |
 
@@ -62,8 +62,8 @@ Today's `RecordCodecTest` is disabled until the codec is built (CR-002 Impact as
 
 | Case | Acceptance criterion | Steps | Expected |
 |---|---|---|---|
-| F-1 | REQ-002 AC1; REQ-003 AC1; REQ-022 AC1 | Put records with metadata and payloads through `StorageEngine`, then read each by key | Key, vector bits, metadata and payload are the same |
-| F-2 | REQ-002 AC2 | Put a record with fields `a` and `b`, then a record under the same key with field `c` only | The read gives `c` only, and the second vector |
+| F-1 | REQ-002 AC1; REQ-003 AC1; REQ-022 AC1 | Put records with metadata and payloads through `ShardStore.apply`, then read each with `get` (DES-005) | Key, vector bits, metadata and payload are the same |
+| F-2 | REQ-002 AC2 | Through `ShardStore`, put a record with fields `a` and `b`, then a record under the same key with field `c` only | The read gives `c` only, and the second vector |
 | F-3 | REQ-002 AC4, AC7; REQ-022 AC1 | Create records past each limit through the value types | Each message names the field, the size and the limit (STD-003 rule 3) |
 
 ## Integration
