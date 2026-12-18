@@ -16,7 +16,7 @@ links:
   decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019, ADR-020]
   designs: [ARCH-001, DES-001, DES-002, DES-003, DES-004, DES-005, DES-006, DES-007, DES-008, DES-009, DES-010, DES-011, DES-012, DES-013, PRD-001]
   ux: [UX-001, UX-002]
-  test_specs: [TST-002, TST-003, TST-004, TST-005, TST-006, TST-007, TST-008, TST-009, TST-010, TST-013]
+  test_specs: [TST-001, TST-002, TST-003, TST-004, TST-005, TST-006, TST-007, TST-008, TST-009, TST-010, TST-011, TST-012, TST-013, TST-014]
   guides: []
   standards: [STD-003]
   plans: []
@@ -113,6 +113,11 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 | Implementation plan | In this CR, ordered by PLAN-001 | — |
 
 **Links added to approved items.** REQ-001 to REQ-027, UX-001 and STD-003 got back-links to ARCH-001 and the decisions on 2026-12-16. Except for the items listed as changed above, their content is the same and they stay `approved` (STD-002).
+
+**Open questions from the test specifications** (smari):
+
+- REQ-021 sets a recall target for cosine only. TST-004 F-4 measures recall of `dot` and `manhattan` with skewed magnitudes and reports it, without a pass mark. Should they get a target?
+- The crash simulator draws 1,000 combinations from the seed beyond the exhaustive ones (TST-005, proposed). Confirm.
 
 **Points the designs must settle**, found in product review and too detailed for requirements:
 
@@ -497,6 +502,8 @@ Written at pre-development.
 | 1 | pre-development, test specifications | reliability | T1-B9, B11, B12: no cases for the check every 10 minutes and switching under load (TST-003); building on several threads, the order of jobs, damage under a running search and failed builds (TST-004) | DES-003; DES-004 | blocking | Fixed, not yet reviewed |
 | 1 | pre-development, test specifications | requirement-fit | T1-A3: no case for recall of `dot` and `manhattan` with skewed magnitudes | DES-004 Testing; REQ-004 AC8 | blocking | Fixed, not yet reviewed: recall measured and reported; REQ-021 has no target for them, so smari is asked for one |
 | 1 | pre-development, test specifications | all | T1-A4 to A14 and the advisories of the second reviewer: REQ-021 AC3 claimed by TST-003; weak mappings; parts of a shard; other kinds in TST-013; `StorageEngine` named; messages that belong to other modules; budgets; `ShardStore.check`; names from senders; permissions; links; commands of the checkers; extra bytes after an entry | review reports, round 1 | advisory | Fixed, not yet reviewed. DES-013 now says the size of an entry must equal the bytes given |
+| 2 | pre-development, test specifications | all | Round-1 fixes of TST-013, 005, 003 and 004 verified by two fresh reviewers: all resolved | review.md step 4 | — | Recorded |
+| 2 | pre-development, test specifications | all | T2-A1 to A12 and T2-B1 to B5: limits of compaction exactly at 15% and 30%; reports of opening; failed manifest renames; entries synced at once under interval; the log-entry cache; pages and blocks in the wrong place; layout and key lookup; `FULL`; wrong use; a settable clock; sizes in TST-013; constructors; allocation in `math`; the measure of errors; large magnitudes; filters without lists; read errors; the closing group; file numbers at start; reads while the log is written; two failures of the check split | review reports, round 2 | advisory | Fixed, not reviewed. Both reviewers passed round 2; TST-013, 005, 003 and 004 are `proposed` |
 
 ## Approvals
 

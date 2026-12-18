@@ -2,7 +2,7 @@
 id: TST-013
 type: test-spec
 title: Record format and codec — test specification
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-18
 links:
@@ -39,10 +39,11 @@ Today's `RecordCodecTest` is disabled until the codec is built (CR-002 Impact as
 
 | Case | Component | Checks | Expected |
 |---|---|---|---|
-| U-1 | `encodePut`, `encodeDelete`, `encodeEvent`, `open`, `toRecord` | Random records from a fixed seed. Each size at 0, 1 and its limit; components −0.0, the smallest float32 above 0, and the largest float32; payload absent and payload empty | Decoding gives every bit back. A delete holds only its key; an event has its time as `order` and its content as payload. An empty payload stays different from no payload. Encoding the same record twice gives the same bytes |
+| U-1 | `encodePut`, `encodeDelete`, `encodeEvent`, `open`, `toRecord` | Random records from a fixed seed. Each size at its smallest valid value, the next one up, and its limit, with 0 where it is allowed; components −0.0, the smallest float32 above 0, and the largest float32; payload absent and payload empty | Decoding gives every bit back. A delete holds only its key; an event has its time as `order` and its content as payload. An empty payload stays different from no payload. Encoding the same record twice gives the same bytes |
 | U-2 | `Key`, `VectorRecord` | Keys of 0, 1, 1,024 and 1,025 bytes | 1 and 1,024 are accepted. The others throw `IllegalArgumentException` with the length and the limit, as STD-003 rule 3 says |
 | U-3 | `VectorRecord`, `check` | Dimensions 0, 1, 4,096 and 4,097 | 1 and 4,096 are accepted; the others are refused with the range |
-| U-4 | `VectorRecord` | 64 and 65 fields; names of 128 and 129 bytes; values of 1,024 and 1,025 bytes | The first of each pair is accepted; the second is refused, naming the field and the limit |
+| U-4 | `VectorRecord` | 64 and 65 fields; names of 128 and 129 bytes; values of 1,024 and 1,025 bytes | The first of each pair is accepted; the second is refused with a message such as `metadata has 65 fields, max is 64` |
+| U-4a | `VectorRecord` constructors | The shorter constructors of today, and one with a payload | Both work; the payload is an `Optional<Payload>`, empty for the shorter ones |
 | U-5 | `Payload` | 1,048,576 and 1,048,577 bytes | The first is accepted, the second refused with the limit |
 | U-6 | `VectorRecord` | NaN, +∞ and −∞ as the first, a middle and the last component, and two of them in one vector | Refused, naming the position of the first one |
 | U-7 | `VectorRecord`, `check` | A name or value with half of a surrogate pair; bytes with overlong forms, CESU-8 forms, 0xC0 and 0xFF | Refused like another bad value |

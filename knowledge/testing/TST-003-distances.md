@@ -2,7 +2,7 @@
 id: TST-003
 type: test-spec
 title: Distances and exact top-k — test specification
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-18
 links:
@@ -38,7 +38,7 @@ Searches that use `math` are in TST-004 and TST-002.
 | Case | Component | Checks | Expected |
 |---|---|---|---|
 | U-1 | Each implementation: 512, 256 and 128 bits, and plain | Every metric, dimensions 1 to 4,096 with every remainder after 32, six kinds of data of the trial | Every implementation gives the bits of the plain one |
-| U-2 | Error bound | Every metric at 1, 768 and 4,096 dimensions, against the float64 reference, with the six kinds of data | Each error is below its bound in the table of DES-003, and below 1e-5 |
+| U-2 | Error bound | Every metric at 1, 768 and 4,096 dimensions, against the float64 reference, with the six kinds of data; each error measured as REQ-005 AC5 says: relative to ‖a‖ · ‖b‖ for `dot`, absolute for `cosine`, relative for `l2` and `manhattan` | Each error is below its bound in the table of DES-003, and below 1e-5 |
 | U-3 | Fallback limits | Overflow in a product and in a sum; for `dot` and `cosine`, ‖a‖ · ‖b‖ just above and below 2⁻¹⁰⁰; for `l2`, the sum of squares just above and below 2⁻¹⁰⁰, and equal vectors | The fallback runs exactly where DES-003 says; every score is finite and within its bound; `artemis_math_fallbacks_total` counts each |
 | U-4 | Fallback shape | Inputs that fall back, on every implementation | The same float64 bits everywhere |
 | U-5 | Scores and order | Each metric on small vectors with scores worked out by hand | The scores; higher is better for `cosine` and `dot`, lower for `l2` and `manhattan`; −0.0 equals 0.0 |
@@ -52,10 +52,11 @@ Searches that use `math` are in TST-004 and TST-002.
 | U-13 | `Codes.dot`, `Codes.manhattan` | Codes at ±127 and 4,096 dimensions, against plain loops | Equal; no overflow |
 | U-14 | `Codes.estimate` | Each formula, also the added component of `dot`, on vectors whose components are whole multiples of the scale | Equal to the distance from the full vectors |
 | U-15 | Known answers at start | The chosen implementation made to differ; the plain one made to differ | The plain version with an error log and the metric; a stop with "Distance check failed" of UX-002 |
-| U-15a | The check while running | A settable clock: the check at 10 and 20 minutes, after the code is compiled; the chosen implementation made to differ then; the plain one made to differ then | The check runs every 10 minutes; the first failure switches to the plain version; the second stops the node with "Distance check failed" |
+| U-15a | The check while running | A settable clock: the check at 10 and 20 minutes, after the code is compiled, with the chosen implementation made to differ | The check runs every 10 minutes; at the failure the node switches to the plain version |
+| U-15c | The plain version fails while running | The same, with the plain version made to differ after the switch | The node stops with "Distance check failed" |
 | U-15b | Switching under load | 16 threads score while the implementation is replaced | Every score has the bits of the plain version; no mixed or partial result |
-| U-16 | Choice at start | Without `jdk.incubator.vector`; registers below 128 bits; of 128, 256 and 512 bits; wider ones | The plain version with a warning; the plain version; otherwise the widest version up to 512 bits |
-| U-17 | `PreparedQuery.of`, `Kernels.scoreRows` | Offsets of many rows in one segment; a results array; cosine of equal and opposite vectors | One score for each row, equal to `score` for that row; cosine kept within −1 to 1 |
+| U-16 | Choice at start | Without `jdk.incubator.vector`, and a native image without `-H:+VectorAPISupport`; registers below 128 bits; of 128, 256 and 512 bits; wider ones | The plain version with a warning; the plain version; otherwise the widest version up to 512 bits |
+| U-17 | `PreparedQuery.of`, `Kernels.scoreRows` | Offsets of many rows in one segment; a results array; cosine of equal and opposite vectors; a query under `manhattan` against two files; allocated bytes counted | One score for each row, equal to `score` for that row; cosine kept within −1 to 1; the query's code uses each file's scale; no allocation for a comparison |
 | U-18 | The pairs of known answers | The 64 stored pairs | They cover all four metrics, every remainder from 0 to 31, and products below the smallest normal float32 |
 
 ## Functional

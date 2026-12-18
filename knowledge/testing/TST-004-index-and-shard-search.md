@@ -2,7 +2,7 @@
 id: TST-004
 type: test-spec
 title: Index and search inside a shard — test specification
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-18
 links:
@@ -31,7 +31,7 @@ Merging results of several shards is in TST-002; distances themselves are in TST
 | REQ-004 AC9 | U-4; the vector on request is in TST-002 U-19 |
 | REQ-004 AC10 | U-1, for segments of one shard; across shards in TST-002 U-16 |
 | REQ-004 AC11 | U-5 |
-| REQ-005 AC4 | U-6 |
+| REQ-005 AC4 | U-6; the all-zero query is refused in TST-002 U-5 |
 | REQ-005 AC6 | U-5 |
 | REQ-008 AC5 | I-4 |
 | REQ-006 AC1 | U-7, F-3 |
@@ -60,10 +60,11 @@ Merging results of several shards is in TST-002; distances themselves are in TST
 | U-4 | `read` | The hit of a search; a record whose bytes are damaged | The checked record of DES-013, the one that was scored, with its metadata; `Damaged` for the damaged one |
 | U-5 | Mode | Exact on request; a metric that is not the collection's default; every other search | `exact`, `exact`, `approximate`, also when all parts were scanned |
 | U-6 | Vectors of zeros | Stored vectors of zeros under each metric | Never returned under cosine, and never in a cosine graph; returned under the others |
-| U-7 | Filters | Against a plain loop: shares from 0.01% to 100%, one to five conditions, rows of one region, a field that does not exist, values that differ only in case | Only matching records, ordered as without filter; exact search returns min(k, eligible); an unknown field gives an empty result, not an error |
+| U-7 | Filters | Against a plain loop: shares from 0.01% to 100%, one to five conditions, rows of one region, a field that does not exist, values that differ only in case; memtables and segments without filter lists | Only matching records, ordered as without filter; exact search returns min(k, eligible); an unknown field gives an empty result, not an error |
 | U-8 | Records that change | Search while records are written, flushed, compacted and split | Each visible record is found by an exact search, and no other |
 | U-9 | Effort | Each effort from 1 to 10; large k | `ef` as the table of DES-004, and at least `k × (1 + effort ÷ 5)` |
 | U-10 | Walk or scan | Filtered searches around the estimate of `11 × ef ÷ share`, and walks that reach the limit | The choice and the limit of DES-004; when a walk stops, the scan answers |
+| U-11a | Large magnitudes | A stored vector whose magnitude is too large for float32 | `codes` holds the largest float32; the score uses the exact magnitude |
 | U-11 | Building | Codes and filter lists at once; a graph after a flush that waits for a merge, and after 60 s alone; after a compaction with 0%, 30% and 31% of rows gone; manhattan; dot with a larger magnitude | Published in the order of DES-004; built from an old graph or from nothing as it says |
 | U-12 | Graphs after merges | Ten merges in a row with up to 30% of the rows gone | Recall stays within 0.01 of a graph built from nothing |
 | U-13 | `IndexBuilder.check` | One file refused for each check of DES-004, also a link to a row that is not on its level; a valid file at its largest sizes | `CorruptRecordException` for each broken one; the valid one is accepted |
@@ -71,7 +72,7 @@ Merging results of several shards is in TST-002; distances themselves are in TST
 | U-15 | `waiting` | Rows without a graph and jobs in the queue, as builds start and end | Equal to the true counts; `artemis_index_rows_without_graph` and `artemis_index_jobs_waiting` follow (DES-011) |
 | U-16 | Deadline and closing | A deadline that passes in a scan and in a walk; a replica closed during a build | `DeadlinePassed` within 1,000 comparisons; the build stops within 100 ms and leaves nothing |
 | U-17 | Holding back | More than 200,000 and 400,000 visible rows without a graph | `mayCompact` refuses jobs whose segments all have graphs; the leader slows writes above 400,000 |
-| U-18 | Damage under a running search | Damage `codes`, `filters`, `graph`, `vectors` and `records` of a segment while searches run | Damaged index files: `storage` drops them, the search scans that segment, the caller sees nothing. Damaged vectors or records: `Damaged`, and nothing from the damaged data is returned |
+| U-18 | Damage and read errors under a running search | Damage `codes`, `filters`, `graph`, `vectors` and `records` of a segment while searches run; a read that fails with an I/O error | Damaged index files: `storage` drops them, the search scans that segment, the caller sees nothing. Damaged vectors or records: `Damaged`, and nothing from the damaged data is returned. A failed read: `IOException` |
 | U-19 | A build that fails | `build` fails, with a simulated clock | Repeated after 1 minute; searches scan the segment meanwhile |
 | U-20 | Building on several threads | Builds with 1 and 8 threads over many seeds, while searches run and the graph is published | Every graph passes `check`; no link lost; no deadlock; recall within 0.01 of a build on one thread |
 | U-21 | Order of jobs | Jobs of different sizes; one that waited 10 minutes | One job at a time using all build threads; smaller jobs first; the one that waited 10 minutes goes before the others |

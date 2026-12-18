@@ -1,0 +1,115 @@
+---
+id: TST-012
+type: test-spec
+title: Credentials, permissions and certificates — test specification
+status: draft
+owner: smari
+created: 2026-12-18
+links:
+  requirements: [REQ-012, REQ-014, REQ-016, REQ-017, REQ-018, REQ-020]
+  designs: [DES-012]
+  ux: [UX-001, UX-002]
+  changes: [CR-002]
+  tests: []
+---
+
+## Scope
+
+The `security` module of DES-012: API keys, secrets an operator chooses, permissions, lookup through the copy of the records, certificates and TLS, and secrets in memory. Security is a protected area (AGENTS.md); every control has a positive and a negative case.
+
+Storing credentials is in TST-009; the order of checks and limited mode in TST-001.
+
+## Coverage
+
+| Acceptance criterion | Cases |
+|---|---|
+| REQ-012 AC12 | U-6 |
+| REQ-014 AC6 | U-7 |
+| REQ-016 AC1 | U-1, U-2 |
+| REQ-016 AC2 | U-9, F-1 |
+| REQ-016 AC3 | S-1 |
+| REQ-016 AC4 | U-3, U-4, S-2 |
+| REQ-016 AC5 | U-5, UC-1 |
+| REQ-016 AC7 | U-5, U-6, UC-2 |
+| REQ-016 AC8 | U-9 |
+| REQ-016 AC9 | U-6, UC-2 |
+| REQ-017 AC1 | U-7 |
+| REQ-017 AC3 | U-7 |
+| REQ-017 AC5 | U-7 |
+| REQ-017 AC6 | U-7 |
+| REQ-017 AC9 | U-7 |
+| REQ-017 AC10 | U-7 |
+| REQ-017 AC11 | U-7 |
+| REQ-017 AC12 | U-7 |
+| REQ-018 AC1 | U-10, U-14 |
+| REQ-018 AC3 | U-10 |
+| REQ-018 AC4 | U-12 |
+| REQ-018 AC5 | U-11 |
+| REQ-018 AC6 | U-10 |
+| REQ-020 AC2 | S-1 |
+
+## Unit
+
+| Case | Component | Checks | Expected |
+|---|---|---|---|
+| U-1 | `ApiKeys.parse` | A valid key; a wrong secret; an id of the wrong form; a missing prefix; a value of 256 and 257 bytes; underscores in the secret; a secret that is not base64url or not 32 bytes | The id and secret; `Unauthenticated` with the reason, and the audit identity of UX-002, `unknown` for an unreadable id; over 256 bytes refused first; a value without the prefix treated as an operator-chosen secret |
+| U-2 | `ApiKeys.newSecret` | Many new secrets | 32 random bytes each, in base64url without padding; no two equal |
+| U-3 | `ApiKeys.hash` | Known secrets and salts | SHA-256 over the 16-byte salt and the secret, as ADR-013 says; the stored record holds salt and hash only |
+| U-4 | `ApiKeys.matches`, timing | Many comparisons of right and wrong secrets, and of known and unknown ids | The right result; no difference in time beyond noise, also for an unknown id |
+| U-5 | Secrets an operator chooses | Settings of 31, 32, 256 and 257 bytes; with a space, a newline, non-ASCII bytes, the prefix `artemis_` | 32 and 256 accepted; the others stop start-up with "Invalid secret", which states the rule and never the value |
+| U-6 | Comparing operator secrets | 1 and 10 such credentials, the match first or last; an 11th recovery; the recovery secret without a majority, used, and revoked | Every one compared with no early end; the 11th refused with "Recovery refused"; without a majority the secret allows status and removal only; a used one is refused |
+| U-7 | `Permissions.check` | Every operation of UX-001 and UX-002 against every kind of caller: none, read, write, admin on the collection or another, cluster admin; collections created later | The order of DES-012: `PERMISSION_DENIED` naming `cluster_admin` before any name for class A; `COLLECTION_NOT_FOUND` without permission and `PERMISSION_DENIED` naming the one needed for class B; class C allowed. The inclusions of the table, also for later collections |
+| U-8 | The table in code | The table of operations in `Permissions` against the table of DES-001 and UX-001 and UX-002 | Equal |
+| U-9 | Lookup | Without a lease; in limited mode; a credential revoked and a permission changed, with the lease at its age limit | `UNAVAILABLE` without a lease, except limited mode; the change works everywhere within 10 s |
+| U-10 | Certificate checks | A certificate of another authority, expired, not yet valid, without `urn:artemis:node:<id>`, naming another node id, a key that does not match | Each refused, with the message of UX-002 |
+| U-11 | Missing files | Each of the three settings missing, outside development mode and in it | "Certificate setting missing", except the one case of DES-001 |
+| U-12 | Reload | A file replaced; a file copied slowly; a handshake during the change; files that fail; an authority file that drops a valid authority | Used once the same in two reads 1 s apart; no handshake mixes old and new; "Certificate reloaded"; a failure keeps the current set and logs "Certificate reload failed" once an hour; the dropped authority is used and warned with "Authority dropped" |
+| U-13 | Expiry | A certificate 31, 30 and 1 days before its end, and after it | "Certificate expires soon" once a day from 30 days; after the end, "Certificate expired" each minute, readiness 503, and the metric shows when it ended |
+| U-14 | `TlsContexts` | Client port and node port | TLS 1.3 only; mutual on the node port; always the current certificate |
+| U-15 | Secrets in memory | Keep and drop secrets through `security` | Copies are cleared after use as DES-012 says |
+
+## Functional
+
+| Case | Acceptance criterion | Steps | Expected |
+|---|---|---|---|
+| F-1 | REQ-016 AC2; REQ-017 AC2, AC7 | Revoke a credential, change a permission and drop a collection during load on three nodes | Refused or changed on every node within 10 s; the new collection of the same name has no old permission |
+| F-2 | REQ-018 AC4 | Replace the certificate files on each node in turn during load | No request fails |
+
+## Integration
+
+| Case | Components or systems | Checks | Expected |
+|---|---|---|---|
+| I-1 | `security`, `api` and `metadata` | Every operation with each kind of credential through the order of checks | The results of U-7, with audit events of DES-009 |
+| I-2 | `security` and `transport` | Node certificates refused at the handshake | As TST-010 U-1 |
+
+## Security
+
+| Case | Threat or control | Checks | Expected |
+|---|---|---|---|
+| S-1 | No secret leaks | Search logs, metrics, events and errors of a full test run for every secret used | None found |
+| S-2 | Copies in memory | A heap dump after a collection | No copy of a secret that `security` keeps |
+| S-3 | Guessing | Many failed logins with operator-chosen secrets | Each audited as REQ-020 AC4 says; not slowed down (DES-012 Open questions) |
+| S-4 | A stolen node certificate | A certificate of a removed node; a new authority | Refused once removed; all connections close with the new authority |
+
+## Performance
+
+Budgets of DES-012 (proposed), at p95.
+
+| Case | Budget | Load | Expected |
+|---|---|---|---|
+| P-1 | Parsing, looking up and checking an API key 5 µs; deciding a permission 1 µs | Requests from all threads | Within the budgets |
+| P-2 | Comparing an operator-chosen secret with 10 such credentials in 20 µs | Repeated logins | Within the budget |
+| P-3 | A TLS handshake on the client port in 2 ms of one core | New connections | Within the budget |
+
+## Use cases
+
+| Case | Use case | Steps | Expected |
+|---|---|---|---|
+| UC-1 | UX-002 O0 First credential | Start a new cluster with `artemis.security.initial-admin-secret` | The first cluster admin works with that secret |
+| UC-2 | UX-002 O15 Recover a lost cluster admin | With a majority, then without one | A new cluster admin, audited; without a majority, the secret allows status and removal only |
+
+## Test data and environments
+
+- Test authorities and certificates made for each run: valid, expired, of another authority, without the node name, with a key that does not match.
+- Test secrets made for each run; never real ones.
+- Three nodes in one test process for F- cases.

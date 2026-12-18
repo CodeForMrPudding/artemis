@@ -2,7 +2,7 @@
 id: TST-005
 type: test-spec
 title: Storage — test specification
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-18
 links:
@@ -58,24 +58,27 @@ Unit cases run against the model `Disk` of the crash simulator unless they say o
 
 | Case | Component | Checks | Expected |
 |---|---|---|---|
-| U-1 | `append`, `sync` | Groups of 1 entry and of 3 MiB; an `append` over 3 MiB; `sync` at once and later | `sync` returns a position only after the model's sync covers it. Over 3 MiB throws an unchecked exception |
-| U-2 | Per-write policy | `replication` calls `sync` before confirming; entries that must be synced at once | Each confirmed entry is covered by a sync of the model before the confirmation |
+| U-1 | `append`, `sync` | Groups of 1 entry and of 3 MiB; an `append` over 3 MiB; a wrong position; a call after `close`; `sync` at once and later | `sync` returns a position only after the model's sync covers it. Over 3 MiB, a wrong position and a call after `close` throw unchecked exceptions |
+| U-2 | Per-write policy, and entries synced at once | `replication` calls `sync` before confirming; entries that must be synced at once, under per-write and under interval | Each confirmed entry is covered by a sync before the confirmation; entries that must be synced at once are synced before `append` returns, under both policies |
 | U-3 | Interval policy | Intervals of 1, 10 and 1,000 ms; a sync held back past the interval; a process kill | Background syncs start half an interval after the last began. While a write waits longer than the interval, `append` waits. A process kill loses nothing |
-| U-4 | Telling an interrupted write from damage | For every group in a log of several files, leave out each combination of up to 3 sectors, then change one byte. Include first pages, last pages and closing groups | `Interrupted` or `Damaged` as the table of DES-005 says. A changed byte is never taken for an interruption |
+| U-4 | Telling an interrupted write from damage | For every group in a log of several files, leave out each combination of up to 3 sectors, then change one byte. Include first pages, last pages and closing groups. Also a correct page placed at another position, file or shard | `Interrupted` or `Damaged` as the table of DES-005 says. A changed byte, and a page in the wrong place, are never taken for an interruption |
 | U-5 | The rule of a later group | A later group names as synced an entry that is missing | `Damaged` |
 | U-6 | Three more damage cases | A gap in file numbers; a last page naming a file that does not exist; a file whose size differs from its first page; a log that ends before the flushed position | `Damaged` in each |
-| U-7 | Damage in each type of file | In `keys`, `records`, `vectors`, index files, manifest, `state` and log: flip each bit of a small file, cut it at each sector, delete it | Each case reported with file and offset, or harmless. No read returns a wrong record |
+| U-7 | Damage in each type of file | In `keys`, `records`, `vectors`, index files, manifest, `state` and log: flip each bit of a small file, cut it at each sector, delete it. Also a correct block of another file or number | Each case reported with file and offset, or harmless. No read returns a wrong record |
 | U-8 | Log file sizes | A new replica; files filled one after another; a group larger than the next size; a start; the first flush after 10 minutes without a full memtable | 256 KiB, doubling to 64 MiB; at least twice the group; 256 KiB again after a start and after such a flush |
 | U-9 | Prepared file | A file half used | The next file is prepared, zero-filled and synced in the background before it is needed |
 | U-10 | Closing group | No `append` for 1 s | One closing group is written and synced with the synced and commit positions; none while entries keep coming |
 | U-11 | Keeping the log | `notNeededBefore` at several positions; kept files above and below 1 GiB | A file is deleted only when all its entries are flushed and not needed, or above 1 GiB when flushed. The oldest goes first; the newest is never deleted |
-| U-12 | `read`, `startFileAt` | `read` of a position kept, of one deleted, and of a damaged one; `startFileAt` followed by `append` | Entries with terms; `NoLongerKept`; `Damaged`. The cut starts a new file; nothing is overwritten; replaced entries are never read |
+| U-12 | `read`, `startFileAt` | `read` of a position kept, of one deleted, and of a damaged one; `startFileAt` followed by `append`; `startFileAt` at a start | Entries with terms; `NoLongerKept`; `Damaged`. The cut starts a new file with a higher number than any file there; nothing is overwritten; replaced entries are never read |
+| U-12a | Reading a log that is written | Readers of positions while one thread appends, the background sync runs and `notNeededBefore` deletes files | Every read gives the entries written, or `NoLongerKept`; never a part of a group |
+| U-12b | Opening a shard | Each report: `Missing`, `Intact`, `Interrupted`, and `Damaged` in log, segments and manifest | `openReplica` changes nothing on disk; the report names what is damaged; with damage nothing is applied and the files stay; otherwise the log is applied from the flushed position to the commit position |
 
 **Applying and reading**
 
 | Case | Component | Checks | Expected |
 |---|---|---|---|
-| U-13 | `apply`, `get` | Random puts, replacements and deletes from a seed against a plain map, with flushes and compactions in between | Every `get` equals the map; a deleted or never written key gives nothing |
+| U-13 | `apply`, `get` | Random puts, replacements and deletes from a seed against a plain map, with flushes and compactions in between; keys with equal `order`; events with equal times | Every `get` equals the map; a deleted or never written key gives nothing; equal `order` values are told apart by key |
+| U-13a | Layout of segments | Vectors of 768 and 3,277 dimensions; the lookup of keys with spread hashes and with times | A vector never crosses the end of a block; row r has the same number in every file; a lookup finds a key in one or two blocks for hashes, and halves after three misses |
 | U-14 | Applying twice | Entries at or before the applied position applied again | No change |
 | U-15 | Counts and sizes | `usage` and `storedSize` after puts, replacements and deletes, flushes and compactions | Equal to the map; bytes are the size of DES-013 |
 | U-16 | Entries outside the range | A `Put`, a `Delete` and an event whose `order` lies below and above the range; before and after a split; applied twice | No record, no count change, the same state on every replica |
@@ -83,12 +86,13 @@ Unit cases run against the model `Disk` of the crash simulator unless they say o
 | U-18 | Audit events by age | Events below the age limit, then the entry that removes them | They disappear from views and counts; events above the limit stay |
 | U-19 | `split`, `splitPoint` | Split at the point; delete and replace records in each half while both share files; one half deletes its links and the other reads; one key that holds most bytes | Each half keeps its records and counts; no old version or second copy appears; `splitPoint` gives none for the large key |
 | U-20 | Snapshots | Copy a replica with its graphs; break off a transfer at each piece; a snapshot while the disk is `LOW` | The copy has the same records and counts; a broken transfer leaves nothing and starts again; at `LOW` the snapshot is refused |
-| U-21 | Compaction rules | 4 segments within a factor of 4; a segment with 30% and 31% waste; shards at 14%, 15% and 30% waste, checked each 10 minutes; a segment with every row gone | Merged; rewritten from 31%; the shard brought to 10% from 15%; dropped |
+| U-21 | Compaction rules | 4 segments within a factor of 4; a segment with exactly 30% waste and one with more; shards with exactly 15% waste and with more, checked each 10 minutes; a segment with every row gone | Merged; only the segment above 30% rewritten; only the shard above 15% compacted, to at most 10%; dropped |
 | U-22 | Compaction limits | Several shards with jobs; a node writing at full rate | A quarter of the cores; at most 200 MiB per second; one job for each shard; reads past the cache; damaged blocks are never copied |
 | U-23 | Flush triggers | 64 MiB of memtable; 10 minutes after the first entry; three quarters of the supply; a shard of non-records after 64 MiB of log; before a split or snapshot | A flush in each case; the largest memtable first when the supply is short |
 | U-24 | Views | One thread applies; others compare each view with the map at its position, during flush, compaction and split | Each view equals the map at its position, also for deleted and replaced records |
 | U-25 | Lifetimes | A view open during a flush and a compaction; then closed; a snapshot reader open; a view open for 61 s | Memory and files stay while a view or reader holds them, and go after; one warning for the old view |
 | U-26 | Readers without locks | 16 reader threads and one applying thread for 10 million entries, on x86 and on ARM | No reader ever sees a record in part, or a position before its links |
+| U-27a | Cache of log entries | Followers nearly up to date read from memory; others from files | Hits and misses of the log-entry cache counted |
 | U-27 | Block cache | Many readers and few blocks; many readers of one missing block; 8 held blocks and a 9th; all held at the deadline; both halves after a split | One read for the waiters; the 9th waits for one to be released; `Overloaded` at the deadline; one copy of a shared block; hits and misses counted by type of file |
 | U-28 | Memory | Memtables that fill the supply; the log entries kept in memory, 8 MiB for each shard | `apply` waits for a flush instead of passing the supply; the shares follow DES-005 |
 | U-29 | Open files | 4,001 files in use | The least recently used is closed and opened again when needed |
@@ -104,7 +108,7 @@ Unit cases run against the model `Disk` of the crash simulator unless they say o
 | U-34 | Leftover files | Files before the first named file; files naming a later manifest; files in `trash/`; temporary directories; files no manifest names | Each ignored or deleted as DES-005 says |
 | U-35 | Unknown format version | A file with a version above the known one | The node stops with "Unknown file version" of UX-002 and changes nothing |
 | U-36 | Hard links and the lock | A file system without hard links; two `Storage.open` on one directory | `HardLinksMissing`; `DataDirectoryInUse` |
-| U-37 | Disk space | Free space just above and below each limit, and back by 1 GiB more; deletes, events and followers at `LOW`; a follower at `FULL` | The states of DES-005, without flapping. At `LOW` deletes and events go on, compaction starts only a job that fits. At `FULL` every `append` fails except for the cluster records; flushes go on |
+| U-37 | Disk space | Free space just above and below each limit, and back by 1 GiB more; deletes, events and followers at `LOW`; a follower at `FULL` | The states of DES-005, without flapping. At `LOW` deletes and events go on, compaction starts only a job that fits. At `FULL` every `append` fails except for the cluster records; flushes go on, and no compaction starts |
 
 ## Functional
 
@@ -123,7 +127,7 @@ Each crash point of DES-005 is a case. The crash simulator stops the program the
 
 | Case | Crash point | What the next start must find |
 |---|---|---|
-| C-1 | While a group is written | `Interrupted`; the entries before the group usable; none of the group was confirmed under per-write |
+| C-1 | While a group is written, also a closing group | `Interrupted`; the entries before the group usable; none of the group was confirmed under per-write |
 | C-2 | New log file: after the current file is synced, before the new one is renamed | The old file only; the prepared file deleted; the log as before |
 | C-3 | New log file: after the rename, before the directory sync | With or without the new file, a usable log; no confirmed entry missing |
 | C-4 | New log file: after the rename, before the last page of the old one names it | Both files used; the last page holds zeros or the number |
@@ -140,7 +144,7 @@ Each crash point of DES-005 is a case. The crash simulator stops the program the
 | C-15 | Snapshot: during pieces; after the new log file, before the manifest; after the manifest | `incoming/` and the early log file deleted; or the snapshot in effect |
 | C-16 | `createReplica`: before and after the rename | The replica absent, or complete |
 | C-17 | `clear`: before and after its manifest | The old store or an empty one; numbers above the highest found |
-| C-18 | `writeState`, any manifest: before and after the rename, before the directory sync | The old or the new version, each complete |
+| C-18 | `writeState`, any manifest: before and after the rename, before the directory sync; and a rename or directory sync that fails | The old or the new version, each complete; a failed rename or directory sync of a manifest gives `LogFailed` |
 | C-19 | `deleteReplica`, a file that cannot be deleted | The replica gone at the next start; the file retried from `trash/` |
 | C-20 | A failed sync of the log | `LogFailed` for this and every later call; no sync tried again |
 
@@ -176,7 +180,7 @@ It replaces `Disk` with a model in memory that records every write, sync, creati
 
 | Case | Components or systems | Checks | Expected |
 |---|---|---|---|
-| I-1 | Failing disk | `Disk` fails each read, write, sync, rename, deletion, link and opening once, then three times in a row | The table of Failure handling holds. A read is tried again after 100 ms, and a second failure is damage. A segment write is retried after 10 s and fails with `IOException` after three. A failed log write or sync gives `LogFailed` for good |
+| I-1 | Failing disk | On a settable clock, `Disk` fails each read, write, sync, rename, deletion, link and opening once, then three times in a row | The table of Failure handling holds. A read is tried again after 100 ms, and a second failure is damage. A segment write is retried after 10 s and fails with `IOException` after three. A failed log write or sync gives `LogFailed` for good |
 | I-2 | Too many open files or memory short | Opening fails for those reasons during `apply` | Not damage: `apply` stops before the entry, the applied position stays, `IOException`; `apply` repeated after 100 ms succeeds |
 | I-3 | Counts after a crash | Puts, replacements and deletes between any two steps of a compaction, flush and split, then a crash and the log applied again | Records and counts equal those of a replica that did not crash |
 | I-4 | Storage checker | `python tools/storage-model/storage_model.py`, every case one at a time, one core, about 2 GB | Exit code 0: no failure in `entries`, `views`, `split` and `refill`, and a failure found in each of the nine `broken-...` cases. Run by hand after every change to flush, compaction, split or refill, and in CI once it exists |
