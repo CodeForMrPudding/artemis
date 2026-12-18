@@ -7,7 +7,7 @@ owner: smari
 created: 2026-12-17
 links:
   ux: [UX-001, UX-002]
-  requirements: [REQ-014, REQ-016, REQ-017, REQ-018, REQ-020]
+  requirements: [REQ-012, REQ-014, REQ-016, REQ-017, REQ-018, REQ-020]
   decisions: [ADR-002, ADR-010, ADR-011, ADR-013]
   designs: [ARCH-001, DES-001, DES-007, DES-009, DES-010]
   standards: [STD-003]
@@ -40,7 +40,7 @@ The `security` module holds the rules for credentials, permissions and certifica
 | `Permissions` | Decides whether a caller may do an operation, and which error it gets |
 | `Certificates` | Loads, checks and reloads the node's certificate, key and authorities |
 | `TlsContexts` | Builds the TLS settings for the client port and the node port |
-| `CredentialLookup` | Declared here, implemented by `metadata` (ARCH-001): find a credential by id, and list those whose secret an operator chose |
+| `CredentialLookup` | Declared here, implemented by `metadata` (ARCH-001): give the stored record of a credential by id, list those whose secret an operator chose, and list the used recovery secrets. `security` alone compares secrets |
 
 `security` uses no other module (ARCH-001). It uses the cryptography of the JDK only (ADR-002).
 
@@ -70,7 +70,7 @@ ADR-013 decides the form: `artemis_<credential id>_<secret>`.
 | Secret | base64url without padding, decoded to 32 bytes. Another form fails like a wrong secret |
 | A value without the prefix | Treated as an operator-chosen secret (below) |
 
-**Hash.** SHA-256 over the 16-byte salt and the secret (ADR-013). The hash and salt are stored in the records; the secret never is (REQ-016 AC4).
+**Hash.** SHA-256 over a random salt of 16 bytes (proposed) and the secret, as ADR-013 decides. The hash and salt are stored in the records; the secret never is (REQ-016 AC4).
 
 **Comparing.** `MessageDigest.isEqual` compares in a time that does not depend on where the bytes differ. A credential id that does not exist is compared with a fixed dummy hash. A wrong id and a wrong secret therefore take the same time. Neither the id nor the reason reaches the client, who gets `UNAUTHENTICATED` either way (UX-001).
 
@@ -80,9 +80,9 @@ ADR-013 decides the form: `artemis_<credential id>_<secret>`.
 
 The first credential and recovery use a secret from a setting (REQ-016 AC5, AC7; UX-002 flows O0, O15).
 
-- The setting is checked at start-up: 32 to 256 bytes, or start-up stops with the message "Invalid secret" of UX-002, which never shows the value.
+- The setting is checked at start-up: 32 to 256 bytes of printable ASCII without spaces, not starting with `artemis_` (proposed). It can then travel in the `authorization` metadata, and is not taken for a generated key. Otherwise start-up stops with the message "Invalid secret" of UX-002, which states the rule and never shows the value.
 - The node keeps only its salt and hash in memory, and sends these, never the secret (DES-009).
-- A request that presents such a secret is compared with every credential of that kind in the copy. There are at most a few: the first one and recovered ones that were not revoked. Each comparison takes the same time.
+- A request that presents such a secret is compared with every credential of that kind in the copy. There are at most 10 (proposed): the first one and recovered ones that were not revoked. All of them are compared every time, with no early end, so the time does not show which matched.
 - Without a majority, the recovery secret of this node allows status and node removal (REQ-016 AC9). It is compared with the hash of the setting.
 
 ### Permissions
@@ -100,11 +100,11 @@ The identity of a request is its credential with the permissions from the copy (
 | `write` | Put and delete |
 | `read` | Get, search, describe |
 
-The table of operations and the permission each needs is the one of UX-001 and UX-002; `Permissions` holds it as code, one entry for each operation, and a test compares the two.
+The table of operations, their classes and the permission each needs is in DES-001. `Permissions` holds it as code, and a test compares the two. `Query` has no permission of its own: it takes that of the statement kind, which is known after parsing.
 
 ### Lookup
 
-`api` looks up the credential in the node's own copy of the records through `CredentialLookup` (DES-009). Without a lease, the lookup is not done and the request gets `UNAVAILABLE` (REQ-016 AC8). The lease is at most 9 s old, so a revoked credential or a changed permission works nowhere after 10 s (REQ-016 AC2, REQ-017 AC2).
+`api` looks up the credential in the node's own copy of the records through `CredentialLookup` (DES-009). Without a lease, the lookup is not done and the request gets `UNAVAILABLE` (REQ-016 AC8). The one exception is the limited mode of DES-001 for status and node removal. The lease is at most 9 s old, so a revoked credential or a changed permission works nowhere after 10 s (REQ-016 AC2, REQ-017 AC2).
 
 A dropped collection takes its permissions with it, and a new one has another id (DES-009), so no old permission applies to it (REQ-017 AC7).
 
@@ -125,20 +125,21 @@ A dropped collection takes its permissions with it, and a new one has another id
 
 A missing file stops start-up with the message "Certificate setting missing", except in development mode (REQ-018 AC5).
 
-**Reload** (REQ-018 AC4): the node reads the files again every 10 s (proposed) and when they change. A set that passes the checks is used for new connections, and the message "Certificate reloaded" is logged. A set that fails is logged with "Certificate reload failed", and the current one stays. DES-010 says what happens to connections between nodes. Client connections keep their certificate until they close.
+**Reload** (REQ-018 AC4): the node reads the files again every 10 s (proposed) and when they change. It uses files only when they are the same in two reads 1 s apart, so a copy in progress is not taken. A set that passes the checks becomes one unchanging object, which replaces the old one at once for new handshakes. No handshake therefore mixes old and new. It is used for new connections, and the message "Certificate reloaded" is logged. A set that fails is logged with "Certificate reload failed", and the current one stays. DES-010 says what happens to connections between nodes. Client connections keep their certificate until they close, at most 1 hour later (DES-001).
 
-**Expiry:** the node logs a warning each day from 30 days before its certificate ends (proposed), and the metric of DES-011 shows the days left.
+**Expiry:** the node logs a warning each day from 30 days before its certificate ends (proposed), and the metric of DES-011 shows the days left. After the end it keeps serving with it, logs an error each minute, and reports it in readiness. Peers and clients will refuse it, so the operator must replace it.
 
 | Port | TLS |
 |---|---|
-| Client | TLS 1.3, the node's certificate; clients need no certificate (ADR-010). In development mode, plaintext is accepted too, and start-up logs the message "Plaintext enabled" (REQ-018 AC1, AC2) |
+| Client | TLS 1.3, the node's certificate; clients need no certificate (ADR-010). In development mode, plaintext is accepted on the same port, as DES-001 says (REQ-018 AC1, AC2) |
 | Node | TLS 1.3, mutual, as DES-010 says (REQ-018 AC3) |
 
 Only the cipher suites of TLS 1.3 that the JDK enables by default are used.
 
 ### Secrets in memory
 
-- A secret read from a setting or a request is kept as bytes, not as a `String`. Its array is filled with zeros after use. Java may still have made copies, so this limits but does not end its life in memory.
+- From the moment `security` gets a secret, it keeps it as bytes, not as a `String`, and fills the array with zeros after use. gRPC and the configuration library hand it over as a `String` first, so copies remain until the garbage collector frees them. This limits the life of a secret in memory, but does not end it.
+- No handler logs request headers or bodies, and no exception message contains them.
 - `toString` of every type that holds a secret, key or hash shows only its kind and length (REQ-016 AC3).
 - Logs, metrics, audit events and errors never contain a secret, a hash, a salt or a private key (REQ-016 AC3, REQ-020 AC2).
 
@@ -152,7 +153,7 @@ Only the cipher suites of TLS 1.3 that the JDK enables by default are used.
 
 This design is the security of Artemis; its own risks are these:
 
-- **Fast hash:** SHA-256 is safe for generated secrets with 256 random bits. An operator-chosen secret can be weak, so GUIDE-002 tells operators to generate it randomly and to revoke its credential after setup (ADR-013).
+- **Fast hash:** SHA-256 is safe for generated secrets with 256 random bits. An operator-chosen secret can be weak, so GUIDE-002 tells operators to generate it randomly and to revoke its credential after setup (ADR-013). Failed attempts are audited but not slowed down; see Open questions.
 - **Timing:** comparisons take the same time, and a missing id is compared too.
 - **Who can hold cluster admin:** anyone who can change a node's configuration and restart it, through the recovery secret (REQ-016 AC7). UX-002 tells operators to protect those files.
 - **A stolen node certificate** gives a node's full power (ARCH-001). The remedy is removal and a new authority.
@@ -182,7 +183,10 @@ This design is the security of Artemis; its own risks are these:
 |---|---|---|
 | Keys | REQ-016 AC1, AC4 | Valid, wrong secret, wrong id, malformed, over 256 bytes, underscores in the secret: each gives the expected result and audit identity |
 | Timing | REQ-016 AC4 | Many comparisons of right and wrong secrets and ids: no difference beyond noise |
-| No secret leaks | REQ-016 AC3; REQ-020 AC2 | Search logs, metrics, events, errors and heap dumps of a test run for every secret used |
+| No secret leaks | REQ-016 AC3; REQ-020 AC2 | Search logs, metrics, events and errors of a test run for every secret used; in a heap dump after a collection, no copy that `security` keeps |
+| Secrets of the operator | REQ-016 AC5, AC7 | A secret with a space, a newline, non-ASCII bytes, or the prefix `artemis_`: start-up stops with the rule |
+| Recovery secret | REQ-016 AC7, AC9; REQ-012 AC12 | Used once, then revoked, then presented again in limited mode: refused |
+| Reload | REQ-018 AC4 | A file copied slowly, a handshake during the change, an expired certificate |
 | Permissions | REQ-017 AC1, AC3, AC5, AC6, AC9 to AC12; REQ-014 AC6 | Every operation of UX-001 and UX-002 against every kind of caller; the table in code against the table in UX |
 | Revocation | REQ-016 AC2; REQ-017 AC2, AC7 | Revoke, change and drop during load: refused everywhere within 10 s |
 | First credential and recovery | REQ-016 AC5, AC7, AC9 | Flows O0 and O15 of UX-002, with and without a majority |
@@ -190,4 +194,6 @@ This design is the security of Artemis; its own risks are these:
 
 ## Open questions
 
-- (smari) Confirm the numbers (proposed): files read every 10 s, a warning from 30 days before expiry, and the budgets.
+- (smari) Confirm the numbers (proposed): a salt of 16 bytes, at most 10 credentials with an operator-chosen secret, files read every 10 s, a warning from 30 days before expiry, and the budgets.
+- (smari) Confirm the rule for operator-chosen secrets (proposed): printable ASCII without spaces, not starting with `artemis_`.
+- (smari) Should repeated failed logins from one address be slowed down, for example by 1 s after 10 in a minute? Without it, a weak operator-chosen secret can be guessed at network speed. The design does not slow them down (proposed).

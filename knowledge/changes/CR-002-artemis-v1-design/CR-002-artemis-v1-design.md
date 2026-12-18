@@ -451,6 +451,16 @@ Written at pre-development.
 | 2 | pre-development, design | reliability | Q2-B5: the node cannot know the size of the answer before it fetches; no error for a replica's answer over the limit | REQ-008 AC7 | blocking | Fixed, not yet reviewed |
 | 2 | pre-development, design | security | Q2-B6: search ids of two nodes can collide at a replica; kept views have no limit | lenses.md security | blocking | Fixed, not yet reviewed |
 | 2 | pre-development, design | all | Q2-A1 to A5 and Q2-B7 to B14: the flag of a write; one table for all errors; same error for filters in both forms; the day of a shard without a point; source of shard ids; equal epochs; reserved calls and `fetch` in DES-010; shared waits; deadline in DES-010; logs without keys; repeats after an expired view | review reports, round 2 | advisory | Fixed, not yet reviewed |
+| 3 | pre-development, design | all | DES-006 and DES-002 round-2 fixes verified by the reviewers of DES-001 and DES-012: resolved, except Q2-A4 and Q2-B8 partly and Q2-B13 not, all three fixed now | review.md step 4 | — | Recorded |
+| 1 | pre-development, design | requirement-fit, reliability | P1-A1, P1-B2: the client port opens only after the replicas, so status and node removal cannot be reached while a restarted node recovers | REQ-012 AC12; UX-002 | blocking | Fixed, not yet reviewed: limited mode from the start |
+| 1 | pre-development, design | requirement-fit | P1-A2: the rule for cluster admin missed operations that name a collection not yet existing; mixed operations not classified | REQ-017 AC10 | blocking | Fixed, not yet reviewed: a table of classes |
+| 1 | pre-development, design | requirement-fit | P1-A3: request id and salt size unmarked; ADR-013 cited wrongly | lenses.md (invented facts) | blocking | Fixed, not yet reviewed |
+| 1 | pre-development, design | reliability | P1-B1: a lease lost after the commit of a write turned its answer into `UNAVAILABLE` | REQ-011 AC5; DES-002 | blocking | Fixed, not yet reviewed |
+| 1 | pre-development, design | security | P1-B3: a used recovery secret still worked without a lease | REQ-012 AC12; REQ-016 AC7 | blocking | Fixed, not yet reviewed |
+| 1 | pre-development, design | security | P1-B4: with the audit file unwritable, a caller without access could tell whether a collection exists | REQ-017 AC5 | blocking | Fixed, not yet reviewed. The timing difference that remains goes to smari |
+| 1 | pre-development, design | security, reliability | P1-B5: the client port had no limits on handshakes, headers and HTTP/2 abuse | lenses.md security | blocking | Fixed, not yet reviewed |
+| 1 | pre-development, design | reliability | P1-B6: DES-001 and DES-002 gave different limits; bodies were not counted before reading | REQ-008 AC8 | blocking | Fixed, not yet reviewed |
+| 1 | pre-development, design | all | P1-A4 to A10 and P1-A1 to A11 of the second reviewer: audit of hidden collections; recovery identity; status codes and deadlines; settings owners; tests; secret format; lookup and comparison; `Query`; reload and expiry; secrets in memory; start-up rows and shutdown; development mode; failed logins; tiny deadlines and views | review reports, round 1 | advisory | Fixed, not yet reviewed. Slowing failed logins goes to smari |
 
 ## Approvals
 

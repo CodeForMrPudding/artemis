@@ -150,7 +150,7 @@ Without the flag, and for reads and searches, the answer follows the last thing 
 
 | Last answer of the shard | Code for the client |
 |---|---|
-| `NotServing`, `NoMajority`, `Damaged`, `NotSent`, `DiskFull`, `NotLeader`, `StaleEpoch`, `TooFarBehind`, `Expired`, a malformed answer, or `DeadlinePassed` from `awaitChange` | `UNAVAILABLE`, naming the shard in `missing_shards` (REQ-011 AC5) |
+| `NotServing`, `NoMajority`, `Damaged`, `NotSent`, `DiskFull`, `NotLeader`, `StaleEpoch`, `TooFarBehind`, `Expired`, a malformed answer, `DeadlinePassed` from `awaitChange` or a replica, and `Refused`, `NotMember`, `OldStart` or `WrongCluster` from `transport` | `UNAVAILABLE`, naming the shard in `missing_shards` (REQ-011 AC5) |
 | `Overloaded` | `OVERLOADED` |
 | `QuotaExceeded` | `STORAGE_QUOTA_EXCEEDED` |
 | `ResponseTooLarge` | `RESPONSE_TOO_LARGE` |
@@ -164,7 +164,7 @@ Without the flag, and for reads and searches, the answer follows the last thing 
 4. The node merges as below.
 5. If the request asked for vectors or payloads and more than one shard answered, the node fetches them for the final k only (`fetch`). It asks the shards that found them. Each replica keeps its view for this, so the fetched record is the one that was scored.
 
-**Kept views.** The key of a kept view is the sending node's member number, its start number and the search id. Two searches therefore never share one. A view is released after `fetch`, when the search is cancelled or fails, or after 5 s (proposed). A node keeps at most 1,000 such views (proposed); beyond that a search keeps none, and its `fetch` gets `Expired`. A search whose `fetch` gets `Expired` is repeated once on that shard, and then ends by the rules of "Errors at the deadline".
+**Kept views.** The key of a kept view is the sending node's member number, its start number and the search id. Two searches therefore never share one. A view is released after `fetch`, when the search is cancelled or fails, or after 5 s (proposed). A node keeps at most 1,000 such views, and at most 100 for one sending node (proposed); beyond that a search keeps none, and its `fetch` gets `Expired`. A search whose `fetch` gets `Expired` is repeated once on that shard, and then ends by the rules of "Errors at the deadline".
 
 **Picking a replica:**
 
@@ -187,7 +187,7 @@ Among those, the node prefers the replica on its own node. Next it prefers the o
 
 **A shard that keeps failing.** The node counts, for each shard, the attempts that failed: `NotSent`, `AnswerLost`, `NotServing`, `NoMajority`, `Damaged`, or no answer in time. After 3 in a row without a success, within 1 s (proposed), it answers for that shard at once for the next second. Then it lets one attempt through. A request then ends by the rules of "Errors at the deadline". A search gets `UNAVAILABLE` naming the shard, or a partial result.
 
-In addition, at most 1,000 requests of one node may wait for one shard (proposed). Further ones end at once in the same way. A dead shard therefore cannot fill the node's limit of 10,000.
+In addition, at most 1,000 requests of one node may wait for one shard (proposed). Further ones end at once in the same way. A dead shard therefore cannot fill the node's limit of DES-001. Attempts with less than 100 ms left when they were sent (proposed) do not count, so tiny deadlines cannot trip the rule.
 
 **Partial results** (REQ-011 AC6, AC7): with `allow_partial`, shards that have not answered before the deadline go into `missing_shards`, and the answer has `partial: true`. Without it, the search fails by the rules of "Errors at the deadline", naming those shards.
 
@@ -209,7 +209,7 @@ The deadline that `api` gives is a time on the node's steady clock. Every call t
 
 | Limit on one node (proposed) | What happens beyond it |
 |---|---|
-| 10,000 requests under way, 1 GiB of request bodies held while they wait, and 1 GiB of shard answers held for merging | New requests get `OVERLOADED` at once (REQ-008 AC8) |
+| The requests and bodies of DES-001, which owns those limits; and 1 GiB of shard answers held for merging | New requests get `OVERLOADED` at once (REQ-008 AC8) |
 | 1,000 requests waiting for one shard | See "A shard that keeps failing" |
 | 500 searches under way for one collection | New searches of that collection get `OVERLOADED` |
 | 10,000 calls to other nodes that are open | New calls wait in `transport` until their deadline; the limits above keep their number bounded |

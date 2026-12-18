@@ -80,7 +80,7 @@ flowchart LR
 | `RecordsGroup.changeEverywhere` | The same | The same, once every serving node knows the change | The same |
 | `RecordsGroup.leading` | A listener | Called when this node starts and stops leading, with the term | — |
 | `ServingLease.remaining` | — | Time that is left, or nothing | — |
-| `CredentialLookup.find` | API key | Identity and permissions, or nothing | — |
+| `CredentialLookup` | Credential id; or none | The stored record of that credential with its permissions; the credentials whose secret an operator chose; the used recovery secrets. `security` compares (DES-012) | — |
 | `MemberLookup.member` | Node id, member number | Current, removed or unknown | — |
 | `RightToServe.check` | Shard, epoch | See DES-007 | — |
 | `StorageAllowance.request`, `returned` | See DES-007 | See DES-007 | — |
@@ -95,10 +95,10 @@ The names without `Exception` are expected outcomes, so they are checked excepti
 
 | Record | Fields |
 |---|---|
-| Cluster | Random 128-bit cluster id, records epoch, configured replicas, next number for members, collections and shards |
+| Cluster | Random 128-bit cluster id, records epoch, configured replicas, next number for members, collections and shards (the counters that DES-006 and DES-008 use) |
 | Member | Number, node id, address, failure domain, state (UX-002), highest start number |
 | Collection | Id, name, dimension, metric, effort, index settings, secret for the key hash (ADR-008), storage quota |
-| Shard | Id, collection id, range of the hash, epoch, replicas with number, member and role, next replica number, work in progress |
+| Shard | Id, collection id, range of the hash, epoch, replicas with number, member and role, next replica number, work in progress, and the time before which no split is tried (DES-006) |
 | Damage report | Shard, replica number, loss number (DES-007) |
 | Credential | Id, name, time of creation, salt, hash, whether an operator chose the secret, cluster admin, permissions by collection id |
 | Used recovery secret | Salt and hash |
@@ -308,7 +308,7 @@ ADR-019 decides the method. Administration by a cluster admin uses no allowance 
 - An id never repeats, so an event that is sent twice is stored once.
 - **Combining floods** (REQ-020 AC4): on each node and in each minute, the first 100 denials, failed logins and refused administration requests become events one by one. Further ones are counted by client address and operation, in at most 100 events, and one more event counts the rest. These become events within 1 s after the minute ends. A node that fails loses the counts of its current minute, as REQ-020 AC8 allows.
 - **Changes** reach the audit shard within 1 s while it is available (REQ-020 AC7). The leader copies them as soon as they are committed.
-- **When `audit/` cannot be written,** the request gets `UNAVAILABLE` instead of its denial. A denial is therefore never answered without its event.
+- **When `audit/` cannot be written,** the request gets `UNAVAILABLE` instead of its denial, so a denial is never answered without its event. The one exception is a refusal answered with `COLLECTION_NOT_FOUND`: it keeps that answer and is counted in memory, so it does not reveal that the collection exists (DES-001).
 - **Local file:** up to 256 MiB in files of 16 MiB (proposed), each with the group format of DES-005. Beyond that, the node counts in one event for each operation.
 - **10,000 waiting events** in the records stop further changes (ADR-018). Revoking a credential, recovery and node removal still work.
 

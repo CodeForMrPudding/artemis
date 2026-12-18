@@ -132,7 +132,7 @@ flowchart LR
 | `view` | — | `ShardView`, to be closed | `Damaged` |
 | `storedSize` | Hash and key | Size of the record that is there, or 0 | `Damaged` |
 | `usage` | Range of `order` | Records and bytes in it; for the whole shard also bytes on disk | `Damaged` |
-| `splitPoint` | — | The hash with half the bytes on each side | `Damaged` |
+| `splitPoint` | — | The hash with half the bytes on each side, or none when one key holds more than half | `Damaged` |
 | `split` | Position, hash, ids of the second replica, its state file | The second replica, opened | `Damaged`, `IOException` |
 | `flush` | — | Flushed position | `IOException` |
 | `openSnapshot` | — | `Snapshot`, to be closed | `Damaged`, `IOException` |
