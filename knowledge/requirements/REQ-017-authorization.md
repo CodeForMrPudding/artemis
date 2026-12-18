@@ -8,12 +8,12 @@ created: 2026-12-15
 priority: must
 milestone: v1
 links:
-  decisions: []
+  decisions: [ADR-007, ADR-013, ADR-018]
   requirements: [REQ-001, REQ-014, REQ-016, REQ-020, REQ-024]
-  designs: [PRD-001]
+  designs: [ARCH-001, DES-001, DES-002, DES-009, DES-012, PRD-001]
   ux: [UX-001, UX-002]
-  test_specs: []
-  guides: []
+  test_specs: [TST-001, TST-002, TST-009, TST-012, TST-014]
+  guides: [GUIDE-001, GUIDE-002]
   standards: []
   plans: []
   pipelines: []

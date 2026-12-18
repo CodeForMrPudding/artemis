@@ -8,12 +8,12 @@ created: 2026-12-15
 priority: must
 milestone: v1
 links:
-  decisions: []
+  decisions: [ADR-010, ADR-011, ADR-015, ADR-017, ADR-020]
   requirements: [REQ-008, REQ-009, REQ-014, REQ-018, REQ-020]
-  designs: [PRD-001]
+  designs: [ARCH-001, DES-001, DES-004, DES-005, DES-006, DES-008, DES-009, DES-011, PRD-001]
   ux: [UX-002]
-  test_specs: []
-  guides: []
+  test_specs: [TST-001, TST-004, TST-005, TST-008, TST-009, TST-011, TST-014]
+  guides: [GUIDE-002]
   standards: []
   plans: []
   pipelines: []
@@ -26,6 +26,7 @@ acceptance:
   - AC3: A sampled request's trace covers the receiving node, query planning and each shard contacted, across nodes; the sampling rate is configurable
   - AC4: A liveness endpoint reports whether the process runs; a readiness endpoint reports ready once the node has joined and each of its shards is either recovered or reported offline (REQ-009 AC4), and not ready before that
   - AC5: The health and metrics endpoints listen on their own port, need no credential, and expose no collection names, keys, vectors, metadata or payloads
+  - AC6: The readiness endpoint reports not ready while the node refuses client requests because it cannot confirm the cluster's records (REQ-016 AC8)
 ---
 
 ## Why

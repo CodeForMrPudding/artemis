@@ -8,12 +8,12 @@ created: 2026-12-15
 priority: must
 milestone: v1
 links:
-  decisions: []
+  decisions: [ADR-010, ADR-011, ADR-013]
   requirements: [REQ-015, REQ-016, REQ-023]
-  designs: [PRD-001]
+  designs: [ARCH-001, DES-001, DES-007, DES-009, DES-010, DES-012, PRD-001]
   ux: [UX-001, UX-002]
-  test_specs: []
-  guides: []
+  test_specs: [TST-001, TST-007, TST-009, TST-010, TST-012, TST-014]
+  guides: [GUIDE-001, GUIDE-002]
   standards: []
   plans: []
   pipelines: []
@@ -26,6 +26,8 @@ acceptance:
   - AC3: Node-to-node traffic is encrypted and mutually authenticated; a node whose certificate is not signed by the cluster's certificate authority (proposed) cannot join or send any request
   - AC4: Certificates can be replaced on each node without restarting the cluster (proposed)
   - AC5: A node without its own certificate, private key and certificate authority refuses to start and names the missing setting, except a one-node cluster in development mode, which needs none and cannot be joined until they are set (proposed)
+  - AC6: A connection from a node that claims another node id than its certificate names is refused
+  - AC7: A node that is not a current member of the cluster is refused everything except what it needs to form or join a cluster
 ---
 
 ## Why

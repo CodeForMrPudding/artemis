@@ -6,10 +6,11 @@ status: approved
 owner: smari
 created: 2026-12-15
 links:
+  decisions: [ADR-009, ADR-010]
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-011, REQ-013, REQ-014, REQ-016, REQ-017, REQ-018, REQ-019, REQ-021, REQ-022]
-  designs: [PRD-001]
-  test_specs: []
-  guides: []
+  designs: [ARCH-001, DES-001, DES-002, DES-003, DES-007, DES-009, DES-011, DES-012, DES-013, PRD-001]
+  test_specs: [TST-001, TST-002, TST-004, TST-007, TST-009, TST-012, TST-014]
+  guides: [GUIDE-001]
   changes: [CR-002]
 ---
 
@@ -22,7 +23,7 @@ The developer meets Artemis through two equivalent surfaces (REQ-007 AC5):
 - **Statements:** one-line text in the query language, sent to a collection.
 - **Structured requests:** the same operations as typed fields, sent through the client API (REQ-008).
 
-The wire protocol that carries both (gRPC, HTTP+JSON or both) is an architecture decision planned in CR-002. This specification fixes the operations, fields, states and words, not the encoding. Operation names, field names, grammar additions and error codes in this document are proposed; once approved they are a stable contract.
+Both travel over gRPC, which ADR-010 chose; DES-001 maps them onto it. This specification fixes the operations, fields, states and words, not the encoding. Operation names, field names, grammar additions and error codes in this document are proposed; once approved they are a stable contract.
 
 ## Flows
 
@@ -109,7 +110,10 @@ Rules:
 - A metadata field given twice, or a `WITH` option given twice, is a `SYNTAX_ERROR` at the second one. `EFFORT` together with `EXACT` is also a `SYNTAX_ERROR`, because exact mode has no effort setting.
 - `offset` in a `SYNTAX_ERROR` counts Unicode code points from 0 at the start of the statement.
 - Keywords, metric names and options are case-insensitive, also in structured requests; keys, field names and values are case-sensitive (REQ-007 AC3). Reserved words: `GET`, `PUT`, `DELETE`, `TOP`, `WHERE`, `AND`, `EXACT`, `WITH`, `VECTOR`, `PAYLOAD`, `PARTIAL`, `BOUNDED`, `EFFORT`. An unquoted identifier is never a reserved word; a field with one of these names is written quoted.
-- Numbers in a vector are read as the nearest float32 value, ties to even (REQ-007 AC6). A number that is finite in decimal but overflows float32 is rejected with `NON_FINITE_COMPONENT`.
+- Numbers in a vector are read as the nearest float32 value, ties to even (REQ-007 AC6). A number that is finite in decimal but overflows float32 is rejected with `NON_FINITE_COMPONENT`. A number or integer of more than 100 characters is a `SYNTAX_ERROR` (proposed).
+- A filter has at most 64 conditions, with field names of at most 128 bytes and values of at most 1,024 bytes, as metadata allows (proposed). A filter beyond these gives `INVALID_ARGUMENT` for `filter`, in statements and structured requests alike.
+- In a structured request, `effort` together with `exact` gives `INVALID_ARGUMENT` for `effort`, and a `consistency` other than `strong` or `bounded` gives `INVALID_ARGUMENT` for `consistency`.
+- A `SYNTAX_ERROR` names the kind of token found, never its text, so it does not repeat a key or a value.
 - `TOP` defaults to 10 (REQ-004 AC4). `EXACT` selects exact mode; without it the search is approximate, except on a metric with no index, which is searched in exact mode (REQ-004 AC7, AC8; REQ-005 AC6). `WITH VECTOR` and `WITH PAYLOAD` add those to results (REQ-004 AC9, REQ-022 AC2). `WITH PARTIAL` accepts partial results (REQ-011 AC7). `WITH BOUNDED` selects bounded consistency (REQ-013 AC3). `WITH EFFORT n` sets the recall-versus-latency setting for this search, from 1 (fastest) to 10 (highest recall) (REQ-021 AC4).
 - Statement text over 1 MiB is rejected before parsing (REQ-007 AC4). Payload bytes are set through structured requests only; statements have no payload literal (proposed).
 - Every statement runs exactly as the structured request it maps to (REQ-007 AC5): the same checks, permissions, errors and response.
@@ -135,7 +139,7 @@ Permissions are `read`, `write` or `admin` on a collection, or cluster admin (RE
 | `Put` | `write` | `collection`, `key`, `vector`, `metadata` (optional, default `{}`), `payload` (optional bytes) | — |
 | `Get` | `read` | `collection`, `key` | `found`, `consistency`; when found: `key`, `vector`, `metadata`, `payload` |
 | `Delete` | `write` | `collection`, `key` | — |
-| `Search` | `read` | `collection`, `vector`, `metric` (optional), `k` (optional), `filter[]` of `{field, value}` (optional), `exact` (default false), `effort` (optional, 1 to 10; refused together with `exact`), `include_vector`, `include_payload`, `allow_partial` (all default false), `consistency` (`strong` default, or `bounded`) | `results[]`: `key`, `score`, `metadata`, and `vector`, `payload` when asked; `metric`, `mode` (`approximate`, `exact`), `consistency`, `partial`, `missing_shards[]` |
+| `Search` | `read` | `collection`, `vector`, `metric` (optional), `k` (optional), `filter[]` of `{field, value}` (optional), `exact` (default false), `effort` (optional, 1 to 10; refused together with `exact`), `include_vector`, `include_payload`, `allow_partial` (all default false), `consistency` (`strong` default, or `bounded`) | `results[]`: `key`, `score` (float64, DES-003), `metadata`, and `vector`, `payload` when asked; `metric`, `mode` (`approximate`, `exact`), `consistency`, `partial`, `missing_shards[]` |
 | `Query` | as the mapped operation | `collection`, `statement` | the response of the operation the statement maps to |
 
 Every request may carry `deadline_ms` (default 30000; REQ-008 AC5, AC6). Every response, success or error, carries `request_id` (REQ-008 AC2), which also appears in the node's logs for that request.
@@ -171,7 +175,7 @@ Every error response has `code`, `message`, `retryable`, `request_id` and, where
 
 | Code | Retryable | Message | Extra fields |
 |---|---|---|---|
-| `SYNTAX_ERROR` | no | Syntax error at offset {offset}: expected {expected}, found {found}. Fix the statement at that position. | `offset` |
+| `SYNTAX_ERROR` | no | Syntax error at offset {offset}: expected {expected}, found {found}. Fix the statement at that position. ({found} is a kind of token, such as `string` or `number`.) | `offset` |
 | `STATEMENT_TOO_LARGE` | no | Statement is {size} bytes; the limit is 1 MiB. Shorten it, or send the same operation as a structured request. | |
 | `REQUEST_TOO_LARGE` | no | Request is {size} bytes; the limit is 16 MiB. Send a smaller request. | |
 | `RESPONSE_TOO_LARGE` | no | The response would be {size} bytes; the limit is 64 MiB. Lower k, or leave out vectors and payloads. | |

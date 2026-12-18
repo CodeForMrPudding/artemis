@@ -10,10 +10,10 @@ milestone: v1
 links:
   decisions: []
   requirements: [REQ-002]
-  designs: [PRD-001]
+  designs: [ARCH-001, DES-002, DES-013, PRD-001]
   ux: [UX-001]
-  test_specs: []
-  guides: []
+  test_specs: [TST-002, TST-013, TST-014]
+  guides: [GUIDE-001]
   standards: []
   plans: []
   pipelines: []
