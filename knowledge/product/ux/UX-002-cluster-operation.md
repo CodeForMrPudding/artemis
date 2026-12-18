@@ -8,7 +8,7 @@ created: 2026-12-15
 links:
   decisions: [ADR-010, ADR-011, ADR-012, ADR-013, ADR-020]
   requirements: [REQ-002, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021]
-  designs: [ARCH-001, DES-001, DES-005, DES-008, DES-009, DES-010, DES-012, PRD-001]
+  designs: [ARCH-001, DES-001, DES-005, DES-008, DES-009, DES-010, DES-011, DES-012, PRD-001]
   test_specs: []
   guides: []
   changes: [CR-002]
@@ -149,7 +149,7 @@ Audit `operation` values: `collection.create`, `collection.drop`, `node.join`, `
 |---|---|
 | `/health/live` | 200 while the process runs (REQ-015 AC4) |
 | `/health/ready` | 200 once the node has joined and each of its shards is recovered or reported offline; 503 with the reason before that, and while the node cannot confirm the cluster's records (REQ-015 AC4, AC6) |
-| `/metrics` | Metrics in Prometheus text format, with the families REQ-015 AC1 lists; metric names and log field names are set in the observability design (planned in CR-002) |
+| `/metrics` | Metrics in Prometheus text format, with the families REQ-015 AC1 lists; metric names and log field names are set in DES-011 |
 
 The endpoints listen on `artemis.monitoring.port`, need no credential and use no TLS. They show shard ids but never collection names, keys or data (REQ-015 AC5).
 

@@ -9,7 +9,7 @@ links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-013, REQ-017, REQ-022]
   ux: [UX-001]
   decisions: [ADR-010, ADR-011, ADR-017]
-  designs: [ARCH-001, DES-001, DES-004, DES-006, DES-007, DES-010, DES-013]
+  designs: [ARCH-001, DES-001, DES-003, DES-004, DES-006, DES-007, DES-010, DES-011, DES-013]
   standards: [STD-003]
   plans: []
   test_specs: []
@@ -70,7 +70,7 @@ flowchart LR
 | `run` | Plan, collection id, caller, deadline | The response of UX-001 | The codes of UX-001, as the tables below say |
 | `ShardEndpoint.write` | Shard, epoch, key, vector, metadata, payload or delete, deadline | Position | The errors of DES-007 `write` |
 | `ShardEndpoint.read` | Shard, epoch, key, deadline | Record or not-found | The errors of DES-007 `read` |
-| `ShardEndpoint.search` | Shard, epoch, search plan, consistency, search id, deadline | Up to k hits with key, score, metadata, and the sizes of vector and payload | The errors of DES-007 `search`; `ResponseTooLarge` with the size |
+| `ShardEndpoint.search` | Shard, epoch, search plan, consistency, search id, deadline | Up to k hits with key, score (float64, DES-003), metadata, and the sizes of vector and payload | The errors of DES-007 `search`; `ResponseTooLarge` with the size |
 | `ShardEndpoint.fetch` | Search id, keys | Vectors and payloads of those hits, from the same view | `Expired`, `ResponseTooLarge`, the errors of DES-007 `read` |
 
 The errors are expected outcomes, so they are checked exceptions, as in DES-007.

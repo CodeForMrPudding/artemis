@@ -9,7 +9,7 @@ links:
   ux: [UX-001, UX-002]
   requirements: [REQ-012, REQ-014, REQ-016, REQ-017, REQ-018, REQ-020]
   decisions: [ADR-002, ADR-010, ADR-011, ADR-013]
-  designs: [ARCH-001, DES-001, DES-007, DES-009, DES-010]
+  designs: [ARCH-001, DES-001, DES-007, DES-009, DES-010, DES-011]
   standards: [STD-003]
   plans: []
   test_specs: []
@@ -127,7 +127,7 @@ A missing file stops start-up with the message "Certificate setting missing", ex
 
 **Reload** (REQ-018 AC4): the node reads the files again every 10 s (proposed) and when they change. It uses files only when they are the same in two reads 1 s apart, so a copy in progress is not taken. A set that passes the checks becomes one unchanging object, which replaces the old one at once for new handshakes. No handshake therefore mixes old and new. It is used for new connections, and the message "Certificate reloaded" is logged. A set that fails is logged with "Certificate reload failed", at most once an hour while the same failure lasts, and the current one stays. A new authority file that drops an authority which is still valid is used, but logged as a warning, because a copy cut short looks the same. DES-010 says what happens to connections between nodes. Client connections keep their certificate until they close, at most 1 hour later (DES-001).
 
-**Expiry:** the node logs a warning each day from 30 days before its certificate ends (proposed), and the metric of DES-011 (not yet written) shows the days left. After the end it keeps serving with it, logs an error each minute, and readiness answers 503 `certificate expired` (DES-001). Peers and clients will refuse it, so the operator must replace it.
+**Expiry:** the node logs a warning each day from 30 days before its certificate ends (proposed), and the metric `artemis_certificate_expiry_timestamp_seconds` of DES-011 shows when it ends. After the end it keeps serving with it, logs an error each minute, and readiness answers 503 `certificate expired` (DES-001). Peers and clients will refuse it, so the operator must replace it.
 
 | Port | TLS |
 |---|---|

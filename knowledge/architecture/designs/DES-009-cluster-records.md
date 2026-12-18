@@ -9,7 +9,7 @@ links:
   ux: [UX-001, UX-002]
   requirements: [REQ-001, REQ-009, REQ-011, REQ-012, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020]
   decisions: [ADR-006, ADR-007, ADR-008, ADR-010, ADR-011, ADR-012, ADR-013, ADR-018, ADR-019]
-  designs: [ARCH-001, DES-001, DES-005, DES-006, DES-007, DES-008, DES-010, DES-012, DES-013]
+  designs: [ARCH-001, DES-001, DES-005, DES-006, DES-007, DES-008, DES-010, DES-011, DES-012, DES-013]
   standards: [STD-003]
   plans: []
   test_specs: []
@@ -308,7 +308,7 @@ ADR-019 decides the method. Administration by a cluster admin uses no allowance 
 - An id never repeats, so an event that is sent twice is stored once.
 - **Combining floods** (REQ-020 AC4): on each node and in each minute, the first 100 denials, failed logins and refused administration requests become events one by one. Further ones are counted by client address and operation, in at most 100 events, and one more event counts the rest. These become events within 1 s after the minute ends. A node that fails loses the counts of its current minute, as REQ-020 AC8 allows.
 - **Changes** reach the audit shard within 1 s while it is available (REQ-020 AC7). The leader copies them as soon as they are committed.
-- **When `audit/` cannot be written,** the request gets `UNAVAILABLE` instead of its denial, so a denial is never answered without its event. The one exception is a refusal answered with `COLLECTION_NOT_FOUND`: it keeps that answer and is counted in memory, so it does not reveal that the collection exists (DES-001).
+- **When `audit/` cannot be written,** the request gets `UNAVAILABLE` instead of its denial, so a denial is never answered without its event. The one exception is a refusal answered with `COLLECTION_NOT_FOUND`: it keeps that answer and is counted in memory, so it does not reveal that the collection exists (DES-001; REQ-020 AC10).
 - **Local file:** up to 256 MiB in files of 16 MiB (proposed), each with the group format of DES-005. Beyond that, the node counts in one event for each operation.
 - **10,000 waiting events** in the records stop further changes (ADR-018). Revoking a credential, recovery and node removal still work.
 

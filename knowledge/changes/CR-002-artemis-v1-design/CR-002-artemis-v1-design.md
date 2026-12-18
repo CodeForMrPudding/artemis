@@ -10,11 +10,11 @@ pipeline: PIPE-001
 entry_stage: product
 entry_step:
 stage: pre-development
-handoff: smari
+handoff:
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027, REQ-028]
   decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019, ADR-020]
-  designs: [ARCH-001, DES-001, DES-002, DES-004, DES-005, DES-006, DES-007, DES-008, DES-009, DES-010, DES-012, DES-013, PRD-001]
+  designs: [ARCH-001, DES-001, DES-002, DES-003, DES-004, DES-005, DES-006, DES-007, DES-008, DES-009, DES-010, DES-011, DES-012, DES-013, PRD-001]
   ux: [UX-001, UX-002]
   test_specs: []
   guides: []
@@ -22,7 +22,7 @@ links:
   plans: []
   pipelines: []
   changes: [CR-001]
-  code: [tools/index-trial/IndexTrial.java, tools/log-model/log_model.py, tools/records-model/records_model.py, tools/recovery-model/RecoveryModel.java, tools/storage-model/storage_model.py]
+  code: [tools/index-trial/IndexTrial.java, tools/log-model/log_model.py, tools/math-trial/MathTrial.java, tools/records-model/records_model.py, tools/recovery-model/RecoveryModel.java, tools/storage-model/storage_model.py]
   tests: []
 ---
 
@@ -95,6 +95,9 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 | DES-005, DES-013 | Storage, and the record format it builds on | Written on 2026-12-17, reviewed together. `tools/log-model/log_model.py` checks the rule for interrupted writes, and `tools/storage-model/storage_model.py` how flush, compaction, split and crashes work together |
 | UX-001 | Changed: limits on numbers and conditions in statements, codes for `effort` with `exact` and for `consistency`, and token kinds in syntax errors (from the review of DES-002) | Returns to `draft`; approved again with this stage |
 | ADR-001 | Changed: Linux is the platform for production | From the review of DES-005 |
+| DES-003, DES-011 | Distances and exact top-k; metrics, logs, traces and health endpoints | Written on 2026-12-17 and 2026-12-18, reviewed together. `tools/math-trial/MathTrial.java` checks that every register width gives the same bits, and the error bound that ADR-014 asks for |
+| UX-001, DES-002 | Changed: scores are float64 (DES-003) | UX-001 is already back in `draft` |
+| REQ-020 | Changed: AC10 allows a refusal answered `COLLECTION_NOT_FOUND` to be counted while the local audit file fails | Already back in `draft`; approved again with this stage |
 | DES-001, DES-012 | Client API and the node; credentials, permissions and certificates | Written on 2026-12-17, reviewed together |
 | DES-006, DES-002 | Shard map and splits; queries | Written on 2026-12-17, reviewed together |
 | DES-010, DES-008 | Messages between nodes; membership, placement and node removal | Written on 2026-12-17, reviewed together |
@@ -119,11 +122,11 @@ Everything is new; the knowledge base holds only CR-001's policy and standards.
 - The sector tags and recorded positions of the log, so that an interrupted write is told from damage (ADR-016). Settled in DES-005.
 - How the cluster records keep reports of damaged replicas, and how a starting node gets them back (DES-007 step 3). Settled in DES-009.
 - Connections: a receiver drops everything from earlier connections of a restarted node (DES-007 step 4). Settled in DES-010.
-- Which caches exist, so that the hit rates of REQ-015 AC1 measure something. DES-005 settles those of storage; DES-011 names the metrics.
+- Which caches exist, so that the hit rates of REQ-015 AC1 measure something. Settled: DES-005 names the caches, DES-011 the metrics.
 - How replicas report a disk that is low, and which replica a leader then hands over to (DES-005, DES-007). Settled: the node heartbeat of DES-010 carries it.
 - The leader's node computes the hash of a key itself (DES-013), and `query` sends a search again to the halves of a shard that was split meanwhile (DES-007). Settled in DES-006 and DES-002.
 - The content of an audit event, and the entry that removes events by age (DES-005, DES-013). Settled in DES-009.
-- Distances between codes (DES-004; DES-003), and reading the metadata of results from the replicas that found them (DES-004; DES-002).
+- Distances between codes (DES-004; DES-003), and reading the metadata of results from the replicas that found them (DES-004; DES-002). Settled in DES-003 and DES-002.
 - The id of the second shard is written to the cluster records before a split (DES-009). Settled in DES-006.
 - How two nodes given up by a forced removal, which look like a majority of the old cluster when they return together, learn of the removal and stop. Only the gap smari accepted may remain (REQ-012 AC11 and its known limit; ADR-005, ADR-007). Settled in DES-009.
 - A down node that was not removed itself, but whose copies of some shards were given up by a forced removal, may return; it must not serve those copies (REQ-012 AC14; ADR-005, ADR-007). Settled in DES-009 by the epoch.
@@ -254,6 +257,14 @@ Made by smari on 2026-12-17, in conversation, on the hand-off after round 2 of D
 |---|---|---|
 | Who checks the fixes of round 2? | The reviewers of DES-001 and DES-012, with Q2-B1 to B14 and Q2-A1 to A5 on their list | Reviews |
 | Which designs come next? | DES-001 and DES-012, then DES-003 and DES-011 | Impact assessment |
+
+Made by smari on 2026-12-17, in conversation, on the hand-off after round 2 of DES-001 and DES-012.
+
+| Question | Decision | Recorded in |
+|---|---|---|
+| May a refusal answered `COLLECTION_NOT_FOUND` be counted instead of written while the local audit file fails? | Yes; REQ-020 names the exception | REQ-020 AC1, AC10; DES-001; DES-009 |
+| Who checks the fixes of round 2? | The reviewers of DES-003 and DES-011, with P2-B1 to B9 and P2-A2 to A7 on their list | Reviews |
+| Which designs come next? | DES-003 and DES-011, the last two; then test specifications, guides and the implementation plan | Impact assessment |
 
 **Questions these decisions close in approved items.** Their text is unchanged, so they stay `approved`: REQ-008 (HTTP and JSON beside gRPC: no, ADR-010), REQ-016 (credentials that carry a secret: yes, ADR-013), REQ-001 and UX-001 (index settings: ADR-009).
 
@@ -462,7 +473,7 @@ Written at pre-development.
 | 1 | pre-development, design | reliability | P1-B6: DES-001 and DES-002 gave different limits; bodies were not counted before reading | REQ-008 AC8 | blocking | Fixed, not yet reviewed |
 | 1 | pre-development, design | all | P1-A4 to A10 and P1-A1 to A11 of the second reviewer: audit of hidden collections; recovery identity; status codes and deadlines; settings owners; tests; secret format; lookup and comparison; `Query`; reload and expiry; secrets in memory; start-up rows and shutdown; development mode; failed logins; tiny deadlines and views | review reports, round 1 | advisory | Fixed, not yet reviewed. Slowing failed logins goes to smari |
 | 2 | pre-development, design | all | DES-001 and DES-012 round-1 fixes verified by two fresh reviewers: resolved, or partly where the findings below continue | review.md step 4 | — | Recorded |
-| 2 | pre-development, design | requirement-fit | P2-A1: keeping `COLLECTION_NOT_FOUND` when the audit file fails makes an exception to REQ-020 AC1 that it does not allow | REQ-020 AC1; REQ-017 AC5 | blocking | Two requirements conflict here; goes to smari |
+| 2 | pre-development, design | requirement-fit | P2-A1: keeping `COLLECTION_NOT_FOUND` when the audit file fails makes an exception to REQ-020 AC1 that it does not allow | REQ-020 AC1; REQ-017 AC5 | blocking | smari decided on 2026-12-17: REQ-020 AC10 names the exception |
 | 2 | pre-development, design | security, reliability | P2-B1: handshake slots have no limit for one address | REQ-008 AC8 | blocking | Fixed, not yet reviewed: 8 for one address |
 | 2 | pre-development, design | reliability | P2-B2: an administration change that committed was answered `UNAVAILABLE` after the lease ended, which loses a new credential's secret | REQ-008 AC3 | blocking | Fixed, not yet reviewed: a result that came back is answered |
 | 2 | pre-development, design | all | P2-A2 to A7 and P2-B3 to B9: secret rule in UX-002; cap of operator credentials; second check in limited mode; readiness states; development mode with seeds; criteria and records; bodies per credential; floods from many addresses; authority files; expiry in readiness; start-up signals; `BadStart` | review reports, round 2 | advisory | Fixed, not yet reviewed. UX-002 changed. Floods from many addresses are left to a firewall, as GUIDE-002 will say |
@@ -482,6 +493,8 @@ Asked of smari:
 1. **REQ-017 AC5 against REQ-020 AC1.** When a node cannot write its local audit file, may a refusal that answers `COLLECTION_NOT_FOUND` be counted instead of written, and REQ-020 AC1 name that exception (recommended)? Otherwise the answer `UNAVAILABLE` tells such a caller that the collection exists.
 2. **Review.** The reviewers of the next designs check these fixes too (recommended), or a separate review first?
 3. **Next designs.** DES-003 (distances) and DES-011 (observability), the last two designs (recommended)? Then the test specifications, the guides and the implementation plan.
+
+smari accepted all three recommendations the same day.
 
 History, newest first:
 

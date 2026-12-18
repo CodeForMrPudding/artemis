@@ -9,7 +9,7 @@ links:
   ux: [UX-002]
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-015, REQ-019, REQ-020, REQ-021, REQ-023]
   decisions: [ADR-001, ADR-003, ADR-004, ADR-008, ADR-016, ADR-017, ADR-018, ADR-020]
-  designs: [ARCH-001, DES-001, DES-004, DES-006, DES-007, DES-008, DES-009, DES-010, DES-013]
+  designs: [ARCH-001, DES-001, DES-003, DES-004, DES-006, DES-007, DES-008, DES-009, DES-010, DES-011, DES-013]
   standards: [STD-003]
   plans: []
   test_specs: []
@@ -404,7 +404,7 @@ Not included are the Java heap and the writes that wait, up to 64 MiB for each b
 
 **Open files:** at most 4,000 files are open at a time, log files included (proposed). The one not used for the longest time is closed, and opened again when needed.
 
-**Cache hit rates** (REQ-015 AC1) exist for two caches: the block cache, by type of file, and the last log entries in memory. DES-011 names the metrics.
+**Cache hit rates** (REQ-015 AC1) exist for two caches: the block cache, by type of file, and the last log entries in memory. DES-011 names the metrics, `artemis_cache_requests_total` and `artemis_cache_bytes`.
 
 ## Opening a shard
 

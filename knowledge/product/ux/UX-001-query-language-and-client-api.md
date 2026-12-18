@@ -8,7 +8,7 @@ created: 2026-12-15
 links:
   decisions: [ADR-009, ADR-010]
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-011, REQ-013, REQ-014, REQ-016, REQ-017, REQ-018, REQ-019, REQ-021, REQ-022]
-  designs: [ARCH-001, DES-001, DES-002, DES-007, DES-009, DES-012, DES-013, PRD-001]
+  designs: [ARCH-001, DES-001, DES-002, DES-003, DES-007, DES-009, DES-011, DES-012, DES-013, PRD-001]
   test_specs: []
   guides: []
   changes: [CR-002]
@@ -139,7 +139,7 @@ Permissions are `read`, `write` or `admin` on a collection, or cluster admin (RE
 | `Put` | `write` | `collection`, `key`, `vector`, `metadata` (optional, default `{}`), `payload` (optional bytes) | — |
 | `Get` | `read` | `collection`, `key` | `found`, `consistency`; when found: `key`, `vector`, `metadata`, `payload` |
 | `Delete` | `write` | `collection`, `key` | — |
-| `Search` | `read` | `collection`, `vector`, `metric` (optional), `k` (optional), `filter[]` of `{field, value}` (optional), `exact` (default false), `effort` (optional, 1 to 10; refused together with `exact`), `include_vector`, `include_payload`, `allow_partial` (all default false), `consistency` (`strong` default, or `bounded`) | `results[]`: `key`, `score`, `metadata`, and `vector`, `payload` when asked; `metric`, `mode` (`approximate`, `exact`), `consistency`, `partial`, `missing_shards[]` |
+| `Search` | `read` | `collection`, `vector`, `metric` (optional), `k` (optional), `filter[]` of `{field, value}` (optional), `exact` (default false), `effort` (optional, 1 to 10; refused together with `exact`), `include_vector`, `include_payload`, `allow_partial` (all default false), `consistency` (`strong` default, or `bounded`) | `results[]`: `key`, `score` (float64, DES-003), `metadata`, and `vector`, `payload` when asked; `metric`, `mode` (`approximate`, `exact`), `consistency`, `partial`, `missing_shards[]` |
 | `Query` | as the mapped operation | `collection`, `statement` | the response of the operation the statement maps to |
 
 Every request may carry `deadline_ms` (default 30000; REQ-008 AC5, AC6). Every response, success or error, carries `request_id` (REQ-008 AC2), which also appears in the node's logs for that request.

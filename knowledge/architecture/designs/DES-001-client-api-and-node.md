@@ -9,7 +9,7 @@ links:
   requirements: [REQ-008, REQ-009, REQ-011, REQ-012, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020]
   ux: [UX-001, UX-002]
   decisions: [ADR-001, ADR-004, ADR-007, ADR-010, ADR-013, ADR-015, ADR-018, ADR-019]
-  designs: [ARCH-001, DES-002, DES-005, DES-006, DES-007, DES-008, DES-009, DES-010, DES-012]
+  designs: [ARCH-001, DES-002, DES-003, DES-005, DES-006, DES-007, DES-008, DES-009, DES-010, DES-011, DES-012]
   standards: [STD-003]
   plans: []
   test_specs: []
@@ -30,7 +30,7 @@ The `api` module takes every client request on the client port and checks it in 
 | REQ-016 AC1, AC5, AC6, AC8 | Order of checks, Start-up |
 | REQ-017 AC1, AC4, AC5, AC10 | Permissions of the operations, Order of checks, Audit |
 | REQ-019 AC1, AC3, AC5 | Order of checks: limits |
-| REQ-020 AC1, AC4 | Audit |
+| REQ-020 AC1, AC4, AC10 | Audit |
 | REQ-012 AC12; REQ-016 AC9 | Limited mode |
 | REQ-014 AC7 | Settings |
 | REQ-015 AC4, AC6 | Start-up, Readiness |
@@ -108,7 +108,7 @@ Each request passes these steps in this order. The first that fails answers.
 
 A name that does not exist is not audited (UX-002).
 
-**When the event cannot be written,** DES-009 answers `UNAVAILABLE`. That would tell a caller without access that a collection exists. So a refusal that answers `COLLECTION_NOT_FOUND` keeps its answer, and its event is counted in memory as a combined event instead. REQ-020 AC1 does not allow this exception yet, and REQ-017 AC5 forbids the other answer: smari decides (Open questions). Other refusals answer `UNAVAILABLE`, as DES-009 says.
+**When the event cannot be written,** DES-009 answers `UNAVAILABLE`. That would tell a caller without access that a collection exists. So a refusal that answers `COLLECTION_NOT_FOUND` keeps its answer, and its event is counted in memory as a combined event instead (REQ-020 AC10). Other refusals answer `UNAVAILABLE`, as DES-009 says.
 
 ### Limited mode
 
@@ -160,7 +160,7 @@ Each module reads its group of settings through a configuration record (STD-003 
 | `artemis.cluster.*`, `artemis.rebalance.*` | `cluster` | DES-006, DES-008. `node` passes node id, addresses and seeds to `metadata` and `transport` |
 | `artemis.security.*`, `artemis.tls.*` | `security` | DES-012 |
 | `artemis.audit.*` | `metadata` | DES-009 |
-| `artemis.monitoring.*`, `artemis.observability.*` | `observability` | DES-011, not yet written |
+| `artemis.monitoring.*`, `artemis.observability.*` | `observability` | DES-011 |
 
 `node` checks them all before anything starts (REQ-014 AC7):
 
@@ -207,9 +207,9 @@ With `artemis.tls.allow-plaintext-clients` (REQ-018 AC1):
 | All three | Any | Client port accepts TLS and plaintext |
 | Some | Any | Start-up stops with "Certificate setting missing" |
 
-A connection whose first bytes are neither TLS nor HTTP/2 closes within the 5 s of the handshake.
-- With all three, TLS and plaintext share the client port; the first bytes of a connection show which.
-- Start-up logs "Plaintext enabled" (REQ-018 AC2). Authentication still applies (REQ-016 AC6).
+With all three, TLS and plaintext share the client port, and the first bytes of a connection show which. A connection whose first bytes are neither TLS nor HTTP/2 closes within the 5 s of the handshake.
+
+Start-up logs "Plaintext enabled" (REQ-018 AC2). Authentication still applies (REQ-016 AC6).
 
 ### Readiness
 
@@ -234,7 +234,7 @@ On `SIGTERM`, or when the operator stops the service:
 4. Replicas stop taking entries. Then logs are synced, and each replica records that it ended cleanly (DES-007 `run`).
 5. Connections close, and the process ends.
 
-`node` installs its own handler for the stop signal, so a second `SIGTERM` ends the process at once. A stop signal during start-up stops it at once too; the next start recovers as after a crash. So does a total of 60 s (proposed). The next start then recovers as after a crash.
+`node` installs its own handler for the stop signal, so a second `SIGTERM` ends the process at once. So do a stop signal during start-up and a total of 60 s (proposed). The next start then recovers as after a crash.
 
 ## Constraints
 
@@ -287,13 +287,12 @@ On `SIGTERM`, or when the operator stops the service:
 | Signals | REQ-009 AC1 | A stop signal at each step of start-up |
 | Settings | REQ-014 AC7 | Unknown key in the file, unknown variable, each invalid value, each secret: message and outcome |
 | Start-up and readiness | REQ-015 AC4, AC6; REQ-016 AC5, AC6; REQ-018 AC1, AC2, AC5 | Each state of readiness; each start-up failure of UX-002; development mode with none, some and all certificates, and with seeds but no certificates; a plaintext client in normal mode is refused; no first credential |
-| Audit | REQ-020 AC1, AC4; REQ-017 AC4, AC5 | A failed login, a denial and a refused change each have their event before the answer; with the audit file unwritable, the answer for a caller without access is the same as for a missing name |
+| Audit | REQ-020 AC1, AC4, AC10; REQ-017 AC4, AC5 | A failed login, a denial and a refused change each have their event before the answer; with the audit file unwritable, the answer for a caller without access is the same as for a missing name |
 | Unexpected exception | REQ-008 AC3 | `INTERNAL` with the request id, and the log line |
 | Shutdown | REQ-009 AC1 | Stop under load: no acknowledged write lost; leaders moved; clean end recorded; a second `SIGTERM` and the 60 s limit |
 
 ## Open questions
 
-- (smari) REQ-017 AC5 and REQ-020 AC1 conflict when the local audit file cannot be written: a caller without access must get `COLLECTION_NOT_FOUND`, and every denial must be written. The design keeps the answer and counts the event in memory (proposed). That needs REQ-020 AC1 to name this exception. The other way is to keep REQ-020 as it is and accept that `UNAVAILABLE` reveals the collection in this case.
 - (smari) A refusal of a caller without access writes an audit event, and a missing name does not, so the answer to the first may take a few milliseconds longer. Accept that (proposed), or write an event for missing names too? REQ-017 already asks about response times.
 - (smari) Confirm the request id of 16 random bytes in base32 (proposed).
 - (smari) Confirm the limits (proposed): deadlines from 1 to 600,000 ms; 10,000 requests and 1 GiB of bodies; 10,000 connections and 256 from one address; handshakes of 5 s, 64 at once.
