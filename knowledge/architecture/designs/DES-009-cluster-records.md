@@ -227,7 +227,7 @@ stateDiagram-v2
 When the records group has a majority, removing a node is a normal change, and DES-008 settles its shards. Without a majority, the node that gets `RemoveNode` does this itself (REQ-012 AC12):
 
 1. **Ask.** It asks every member for its copy of the records: term and last position of its log, mark, records epoch, and the same for its replicas of every shard. A member that does not answer within 5 s counts as not up (proposed).
-   - The member chosen in step 4 answers with the records it had before, as long as its group has not started. It alone knows that, because it writes the group's first entry once all members have taken over. Every other member answers with the records it took over. A group that never started therefore never counts as the newest records.
+   - The member chosen in step 4 answers with the records it had before, as long as its group has not started. It alone knows that, because it writes the group's first entry once all members have taken over. It syncs its records before, and the fact that the group has not started, in its identity file, so a restart keeps them. Both end when that first entry is committed. Every other member answers with the records it took over. A group that never started therefore never counts as the newest records.
    - Only answers of members that the newest records among the answers list are used. The others were removed, and are told so.
 2. **Judge.** It decides with the rule of DES-007 whether the records, or any shard, could lose a write. If so, and the request has no matching `confirmation`, it refuses with the list (UX-002). Nothing has changed.
    - The `confirmation` is a hash of the records epoch, the nodes to remove, the shards at risk and the other nodes that are down. Any change in these gives another value.
@@ -285,6 +285,8 @@ ADR-019 decides the method. Administration by a cluster admin uses no allowance 
 | Requests per second | For 1 s, counted from the question. The leader divides the limit among the nodes that ask, by what each used in the last second. Shares are whole requests and add up to at most the limit; a node that gets none waits 1 s. A new leader proves that it leads and waits 1 s before it gives any (ADR-019) | Memory of the leader |
 | Requests per day | 1% of the quota, at least one. The command names the day by cluster time. Applying it takes the recorded day when the named one is earlier, and at most the recorded day plus one when it is later. What is handed out on one day never passes the quota | The records |
 | Storage | What the shard asks for, or 1% of the quota up to 64 MiB, whichever is more (proposed). In records or in bytes, as the quota is set (REQ-019 AC2) | The records, then the shard's log |
+
+**The readiness table** of DES-010 is kept by the leader in memory and built from the node heartbeats. Its version names the leader's term, so a new leader's table is fetched whole.
 
 **Cluster time** never goes back. Commands carry it, so the records hold its last value, and a new leader starts from there. It is the middle value of the clocks of the day that the voters report with their answers, the leader's included. Only answers younger than 5 s count (proposed). With an even number the lower middle counts. With fewer answers than a majority, cluster time goes on from its last value by the leader's steady clock. It names the day of daily quotas and the age of old audit events. One wrong clock therefore changes neither. Lease answers carry it, so every node knows it.
 

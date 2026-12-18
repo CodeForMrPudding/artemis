@@ -10,7 +10,7 @@ pipeline: PIPE-001
 entry_stage: product
 entry_step:
 stage: pre-development
-handoff:
+handoff: smari
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027, REQ-028]
   decisions: [ADR-001, ADR-002, ADR-003, ADR-004, ADR-005, ADR-006, ADR-007, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-013, ADR-014, ADR-015, ADR-016, ADR-017, ADR-018, ADR-019, ADR-020]
@@ -406,6 +406,11 @@ Written at pre-development.
 | 1 | pre-development, design | reliability | T1-B5: what a removal still has to do is not in the records, and the wait for leases has no start | REQ-012 AC14, AC15 | blocking | Fixed, not yet reviewed: plan `continue` |
 | 1 | pre-development, design | reliability | T1-B6: no member can tell whether a group started, which the fix of D9-2-B1 needs | REQ-012 AC9, AC10, AC14 | blocking | Fixed, not yet reviewed: only the chosen member, which writes the start, answers with its records before. The checker already modelled this |
 | 1 | pre-development, design | all | T1-A4 to A10 and T1-A7 to A17 of the second reviewer: messages for `cluster`; status fields and states as UX-002; removing surplus replicas; tests; leaders; links; backoff; mass down marking; plans per shard; caps on copies; repeats and queues; numbers that jump; renewal; envelope sizes; cluster time after a new leader | review reports, round 1 | advisory | Fixed, not yet reviewed. Leaders stay an open question for smari. Links to designs not yet written follow later |
+| 2 | pre-development, design | all | DES-010 and DES-008 round-1 fixes verified by two fresh reviewers: resolved, or partly where the findings below continue | review.md step 4 | — | Recorded |
+| 2 | pre-development, design | reliability | T2-B1: on Control, one group with a full queue stops the reader, and heartbeats of all other groups wait behind it | REQ-011 AC4 | blocking | Fixed, not yet reviewed: Control never stops reading; such a message is dropped, and Raft repeats it |
+| 2 | pre-development, design | security, reliability | T2-B2: before `Hello` there is no limit on connections, size or time | ADR-011; lenses.md security | blocking | Fixed, not yet reviewed: 4 KiB within 5 s, 16 connections, 32 handshakes |
+| 2 | pre-development, design | reliability | T2-B3: the hold on marking many nodes down never ends, so their replicas are never replaced and they cannot be removed | REQ-012 AC2, AC9 | blocking | Fixed, not yet reviewed: after 5 minutes they are marked down anyway |
+| 2 | pre-development, design | all | T2-A1 to A5 and T2-B4 to B14: wording of the domain rule; owner of the readiness table; the voters' notes; problem shards; criteria; transfer of records; readiness versions across leaders; adding an authority; start numbers that jump; what the confirmation holds; durability of the chosen member's state; limits for the whole node; repeats of calls; a new member's checks; cancelled plans; tests | review reports, round 2 | advisory | Fixed, not yet reviewed |
 
 ## Approvals
 
@@ -415,7 +420,15 @@ Written at pre-development.
 
 ## Hand-off
 
-Nothing is open. History, newest first:
+**2026-12-17, to smari, after round 2 of DES-010 and DES-008.** Three blocking findings, T2-B1 to B3, so the two-round limit applies. All are fixed on branch `cr-002-artemis-v1-design-pre-development`, with the advisories, and no reviewer has seen these fixes. The requirement-fit and architecture-standards reviewer passed round 2.
+
+Asked of smari:
+
+1. **Review.** The reviewers of the next designs check these fixes too (recommended), or a separate review first?
+2. **ARCH-001.** May `metadata` and `cluster` use `transport` (recommended)? Both send messages between nodes, and no cycle arises.
+3. **Next designs.** DES-006 (shard map and splits) and DES-002 (queries), which settle the open points that the designs so far leave to them (recommended), or another order?
+
+History, newest first:
 
 **2026-12-17, to smari, after round 2 of DES-004 and DES-009.** Two blocking findings, D9-2-B1 and D9-2-B2, so the two-round limit applies. Both are fixed on branch `cr-002-artemis-v1-design-pre-development`, with the advisories, and no reviewer has seen these fixes. The requirement-fit and architecture-standards reviewer passed round 2.
 

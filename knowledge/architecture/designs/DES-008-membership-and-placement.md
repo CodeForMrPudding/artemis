@@ -103,7 +103,7 @@ stateDiagram-v2
 - **Ready:** a node reports each replica as recovered, still catching up, or offline because it is damaged without a healthy copy (REQ-015 AC4, REQ-009 AC4). It is `up` once none is still catching up.
 - **Down:** ADR-012 decides it. The coordinator writes it to the records. A node marked down keeps its replicas in their sets until they are replaced.
 - **Back:** a heartbeat from a node that is down makes it `joining`, and then `up` as above. A node that went down while `leaving` comes back the same way, and its decommission is cancelled (UX-002).
-- **Many at once:** each voter starts its notes about other nodes when its own copy is confirmed, not before (ADR-012). A new coordinator marks nobody down during its first 30 s (proposed). When more than half of the nodes would be marked down at once, the coordinator only logs it and waits. That many failures at once more likely mean a network fault, or a cluster that is still starting.
+- **Many at once:** each voter starts its notes about other nodes when its own copy is confirmed, not before (ADR-012). A new coordinator marks nobody down during its first 30 s (proposed). When more than half of the nodes would be marked down at once, the coordinator logs it and waits. That many failures at once more likely mean a network fault, or a cluster that is still starting. If the same nodes are still silent after 5 minutes (proposed), it marks them down anyway. Their replicas are then replaced, and the operator can remove them (REQ-012 AC2, AC9).
 
 ### Number of replicas
 
@@ -141,7 +141,7 @@ Every minute (proposed) the coordinator compares the data of the nodes that are 
 - **Groups:** nodes of the same failure domain form a group. When all domains have the same number of nodes, or there are none, the whole cluster is one group (REQ-012 AC1, REQ-011 AC10).
 - **Start:** a node whose data differs by more than 10% from the mean of its group, for longer than `artemis.rebalance.settle-minutes` (REQ-012 AC6). Only from 10 replicas per node on (REQ-012 AC1).
 - **Goal:** until the node is within 5% of the mean (proposed). Two limits that differ prevent moves back and forth.
-- **What moves:** a replica goes from the node with the most data to the node with the least, in the same group. A node never gets a second replica of one shard. A move never gives a failure domain more replicas of the shard than it had (Placement rule 2); if it would, the next node with little data is tried. The coordinator picks the replica whose size brings both closest to the mean.
+- **What moves:** a replica goes from the node with the most data to the node with the least, in the same group. A node never gets a second replica of one shard. After a move, the target's failure domain holds at most as many replicas of the shard as the source's domain held before (Placement rule 2). Otherwise the next node with little data is tried. The coordinator picks the replica whose size brings both closest to the mean.
 - **How:** a move is a plan like a replacement: add on the target, catch up, then one joint change removes the replica from the source. The number of replicas of the shard never falls (REQ-012 AC3, AC7). If the source leads the shard, it hands over first.
 - **At most** 2 moves for rebalancing at a time in which a node sends or receives (proposed). All plans together send at most 4 snapshots from a node, and a node receives at most 4 (proposed). Further plans wait.
 
@@ -159,7 +159,7 @@ Every minute (proposed) the coordinator compares the data of the nodes that are 
 2. Otherwise the member becomes `leaving`. Every replica on it gets a move to another node, placed as above. A voter of the records group is replaced in the same way (DES-009).
 3. The node stays a member and keeps serving until its last replica has moved. Then the coordinator removes it from the records, and `safe_to_remove` is true (REQ-012 AC3).
 4. `waiting_reason` names why moves stop, for example that no node can take a replica (UX-002).
-5. `cancelDecommission` stops the plans that have not reached their joint change, and removes their learners. The node becomes `up`, and rebalancing may give it replicas again (REQ-012 AC13).
+5. `cancelDecommission` turns each plan that has not reached its joint change into a `remove` plan for its learner, in the same command. The node becomes `up`, and rebalancing may give it replicas again (REQ-012 AC13).
 
 `replicas_remaining` counts its replicas that have not moved (REQ-014 AC5).
 
@@ -171,8 +171,8 @@ Every minute (proposed) the coordinator compares the data of the nodes that are 
 
 1. **Judge each shard of the node.** A shard that still has a majority loses nothing: its replica is replaced by the plan of "Nodes that fail". For any other shard the coordinator asks every replica that is up for its state, and applies the rule of DES-007 "Removing a dead node" (n − m + 1 whole replicas). Replicas that do not answer within 5 s count as down (proposed), and the list names them.
 2. **At risk?** If any shard could lose a write, and the request has no matching `confirmation`, the call fails with `WouldLoseData`. The answer lists each such shard, its collection, whether it would start empty, and the other down nodes that hold copies of it (REQ-012 AC10). Nothing has changed.
-   - The `confirmation` is a hash of the node, the records epoch, the other down nodes, and each shard of the list with its epoch. Other changes of the records do not change it, so a busy cluster does not refuse the repeat. If anything in it changes, the operator gets a new list.
-   - The command of step 3 names the versions of the member and shard records it was based on (DES-009). If they moved, the call starts again from step 1.
+   - The `confirmation` is a hash of the node, the records epoch and the other down nodes. For each shard of the list it also holds the epoch, whether the shard starts empty, and the replica it continues from. Other changes of the records do not change it, so a busy cluster does not refuse the repeat. If anything in it changes, the operator gets a new list.
+   - The command of step 3 names the versions of the records it was based on (DES-009). These are the member record, and the records and damage reports of the listed shards. If they moved, the call starts again from step 1. Plans of shards that kept a majority do not count, so a busy cluster does not refuse the command.
 3. **One command** writes the removal, its audit event, and for each shard without a majority a plan `continue` with:
    - a new epoch, with the first part raised (DES-009 "The epoch of a shard");
    - the replica to continue from, chosen by the rule of DES-007, or none: then the shard starts empty;
@@ -201,7 +201,7 @@ Every shard of the node is accepting writes again after step 4, or at once for s
 | `unavailable_shards` | Shards without a majority of replicas that are up and whole |
 | `damaged_shards` | Shards with a replica offline because of damage (damage reports, DES-009) |
 | `shards_sharing_domain` | Shards with two replicas in one domain |
-| `problem_shards[]`, `problem_shards_truncated` | The shards of the three counts above, at most 1,000, sorted by id; and whether there are more |
+| `problem_shards[]`, `problem_shards_truncated` | The shards counted in `under_replicated_shards`, `unavailable_shards` or `damaged_shards`, at most 1,000, sorted by id. Each with its collection, its nodes and its problems. And whether there are more |
 | `rebalance` | `moves_in_progress`: plans that copy data; `bytes_remaining`: their bytes left |
 | `cluster_records` | `ok` while the answering node has a lease, otherwise `no_majority` |
 
@@ -262,10 +262,11 @@ With 100 nodes and 100,000 shards, one evaluation reads every shard once, in abo
 | Members going and coming | REQ-012 AC2; REQ-014 AC3; REQ-015 AC4 | A node marked down that still serves; a node that returns during a plan; half the nodes cut off at once; rebalancing while nodes fail; states as UX-002 shows them |
 | Status without a majority | REQ-012 AC12 | On a voter and on another node: `no_majority` and the last known numbers |
 | Status | REQ-014 AC4, AC8, AC9 | Each count against a known cluster; more than 1,000 problem shards |
-| Coordinator changes | ARCH-001 | Kill the leader of the records group after each step of each plan |
+| Coordinator changes | ARCH-001 | Kill the leader of the records group after each step of each plan, also after a cancelled decommission |
+| Failures that last | REQ-012 AC2, AC9 | More than half of the nodes fail in one fault and stay down: after the wait they are marked down, and can be removed |
 
 ## Open questions
 
 - (smari) Confirm the numbers for rebalancing (proposed): every minute, a goal of 5%, 2 moves at a time for each node, and one handover per second.
-- (smari) Confirm the other numbers (proposed): the log message every 10 minutes, 5 s for answers during removal, plans in batches of 1,000, 4 snapshots at a time, 30 s before a new coordinator marks nodes down, and the performance budgets.
+- (smari) Confirm the other numbers (proposed): the log message every 10 minutes, 5 s for answers during removal, plans in batches of 1,000, 4 snapshots at a time, 30 s before a new coordinator marks nodes down, 5 minutes for failures of many nodes, and the performance budgets.
 - (smari) Should leadership be spread over the nodes (proposed)? No requirement asks for it, but writes cost the leader most.

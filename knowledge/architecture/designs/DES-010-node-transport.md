@@ -28,7 +28,8 @@ The `transport` module carries every message between nodes. It sets up mutual TL
 | REQ-012 AC4, AC5 | Bulk data |
 | REQ-012 AC11 | Membership checks: the records epoch |
 | REQ-011 AC4 | Connections: heartbeats never wait behind data |
-| REQ-008 AC4, AC5, AC7 | Messages, Sizes, Deadlines and retries |
+| REQ-008 AC4, AC5, AC7, AC8 | Messages, Sizes, Deadlines and retries |
+| REQ-014 AC1 to AC3 | Identity: `Hello` of nodes without identity |
 
 ADR-011 decides the method: gRPC with Protocol Buffers on the node port, with mutual TLS 1.3 and separate connections.
 
@@ -78,6 +79,8 @@ Each node opens its own connections to each other member; answers come back on t
 3. The side that opens the connection knows which member it wants, and refuses a certificate that names another one. Host names are not checked, because addresses change and node ids do not.
 4. The first message on every connection is `Hello`. Nothing else is accepted before the receiver has accepted it.
 
+**Before `Hello`.** A `Hello` has at most 4 KiB, and must arrive within 5 s of the TLS handshake (proposed); otherwise the connection closes. A node keeps at most 16 connections without an accepted `Hello`, and at most 2 for each address. It runs at most 32 TLS handshakes at once (proposed). Until a smaller limit before reading is proved (see Sizes), these connections can make a node hold at most 1 GiB for 5 s.
+
 | `Hello` of | Fields | The receiver checks |
 |---|---|---|
 | A member | Cluster id, node id, member number, start number, records epoch | All checks of the next section |
@@ -85,7 +88,7 @@ Each node opens its own connections to each other member; answers come back on t
 
 The receiver refuses a `Hello` whose node id differs from the certificate (REQ-018 AC6). Each connection keeps its accepted `Hello`, and every message on it is checked against it.
 
-Changed certificate files are read again and used for new connections (REQ-018 AC4). Old connections are renewed after 50 to 70 minutes, chosen at random (proposed). The node first opens the new connection and asks the old one to stop taking calls. It closes the old one when its calls and streams have ended. A changed authority file closes all connections at once.
+Changed certificate files are read again and used for new connections (REQ-018 AC4). Old connections are renewed after 50 to 70 minutes, chosen at random (proposed). The node first opens the new connection and asks the old one to stop taking calls. It closes the old one when its calls and streams have ended. A changed authority file closes the connections whose peer is no longer signed by one of its authorities. Adding an authority therefore closes none.
 
 ### Membership checks
 
@@ -95,7 +98,7 @@ Every message from a member passes these checks before the receiving module sees
 |---|---|
 | Cluster id is this cluster's | `WrongCluster`, and the connection closes |
 | The node is a current member in the receiver's copy (`MemberCheck`) | `NotMember`, with the records epoch and whether the node was removed |
-| Start number is the highest the receiver knows for that member, and at most 1,000 above the one in the records (proposed) | `OldStart`. A higher one is learnt, and the receiver closes every older connection of that member and drops what still waits on them (DES-007 step 4) |
+| Start number is not lower than the highest the receiver knows for that member, and at most 2^62 | `OldStart`, or `BadStart` above 2^62. A higher one is learnt, and the receiver closes every older connection of that member and drops what still waits on them (DES-007 step 4) |
 | Records epoch: an older one | `OldRecords`, with the newer epoch. The sender learns it (DES-009) |
 | Records epoch: a newer one | The receiver handles the message. It believes the newer epoch only after it has fetched those records from the sender and checked them (DES-009). Epochs above 2^62 are refused |
 
@@ -110,7 +113,7 @@ The checks run when a connection opens, and again for each message on it, becaus
 | `StartQuestion` | The question of a starting node |
 | `Join` | Joining |
 
-A node whose copy is not confirmed accepts only Raft messages of its own groups and `StartQuestion`. From current members it also accepts the steps of a removal (DES-009).
+A node whose copy is not confirmed accepts only Raft messages of its own groups and `StartQuestion`. From current members it also accepts the steps of a removal (DES-009). A node that has just joined has no copy yet. Until it has one, it checks the cluster id and the certificate of Raft messages for its own groups, but not membership.
 
 ### Messages
 
@@ -119,20 +122,22 @@ Every message is a Protocol Buffers message of the package `artemis.node.v1`. Fi
 | Message | Connection | Sent by, to | Repeated by transport | Largest size (proposed) |
 |---|---|---|---|---|
 | Group heartbeats, votes, read positions, terms, loss numbers, mark removal (DES-007) | Control | `replication` | No; Raft repeats | 1 MiB |
+| Answer of a voter to node heartbeats: when it last heard from each node, and its clock of the day (ADR-012; DES-009) | Control | each voter, to the leader of the records group | No | 1 MiB |
 | Node heartbeat: shard sizes, progress, rows without a graph, disk state, clock of the day, and the lease question (ADR-012; DES-004, DES-005, DES-009) | Control | each node, to every voter of the records group | No | 1 MiB |
 | Answer of the leader: lease, cluster time, and the changes of the readiness table since the version the node has | Control | the leader of the records group | No | 1 MiB |
 | Log entries and their answers | Entries | `replication` | No; Raft repeats | 4 MiB |
 | Write, read, search on a shard | Requests | `query`, to a replica | Reads and searches yes; writes no, because `query` handles them by the errors of DES-007 | 17 MiB in, 64 MiB out (REQ-008 AC4, AC7) |
 | Readiness table, whole | Requests | any node, to the leader | Yes | 16 MiB |
+| Records, whole: for a takeover, or to check a newer records epoch (DES-009) | Bulk, as a snapshot | a member, to a member that asks | No; asked again | 64 MiB. At most one fetch at a time from each sender, and one a minute for a newer epoch (proposed) |
 | Change of the records, and the operations of `cluster` (DES-009, DES-008) | Requests | any node, to the leader | No | 1 MiB |
 | State of a replica, for a removal (DES-008) | Requests | the coordinator, to replicas | Yes | 64 KiB |
 | Damage report (DES-007 step 3) | Requests | any node, to every node | Yes | 4 KiB |
-| Removal steps: ask, promise, withdraw, take over (DES-009) | Requests | the asking node | Ask yes, the others no | 16 MiB |
+| Removal steps: ask, promise, withdraw, take over (DES-009). The records themselves come by the row above | Requests | the asking node | Ask yes, the others no | 16 MiB |
 | Change of replicas, handing over, split, continue (DES-007) | Requests | `cluster`, to a replica | Yes; each is safe to repeat | 64 KiB |
 | Start question, seeds, join | Requests | a starting node | Yes | 64 KiB |
 | Snapshot: manifest, then pieces | Bulk | the leader of a shard, to a new replica | No; the receiver starts again (DES-005) | 64 MiB for the manifest; a piece is 1 MiB with 16 bytes before it: offset, length and CRC32C checksum |
 
-**The readiness table** gives each node, for every replica, its size, its progress and its rows without a graph (ADR-012, ADR-017). The leader of the records group builds it from the node heartbeats. It gives it a version that rises with each change, and sends each node only what changed since that node's version. A node that is too far behind fetches the whole table. `query` uses it to prefer ready replicas, and `cluster` for status without a majority (DES-008).
+**The readiness table** gives each node, for every replica, its size, its progress and its rows without a graph (ADR-012, ADR-017). The leader of the records group builds it from the node heartbeats. Its version is the leader's term and a counter that rises with each change. The leader sends each node only what changed since that node's version, and a removed replica is sent as removed. A node whose version has another term, or is too far behind, fetches the whole table. `metadata` owns the table; this design only carries it. `query` uses it to prefer ready replicas, and `cluster` for status without a majority (DES-008).
 
 A piece of a snapshot whose checksum fails ends the transfer, and the receiver starts again (DES-005).
 
@@ -140,14 +145,14 @@ A piece of a snapshot whose checksum fails ends the transfer, and the receiver s
 
 - **The whole node:** gRPC refuses any message over 65 MiB from its length, before it reads the rest. That is the largest message of the table, with room for its envelope.
 - **Each message:** its own largest size is compared with the length that gRPC reports before the message is parsed. Inside a message, every count of a repeated field is compared with the bytes that are left before it is read.
-- **Memory:** gRPC holds a message in memory until it is complete, so the number of open calls is limited. A connection of a node without identity allows 1 call at a time, and the node keeps at most 4 such connections (proposed). Strangers can therefore make a node hold at most 260 MiB.
-- **Members** may open 16 calls at a time on Requests and 4 on Bulk (proposed). Members are trusted (ADR-011), and these limits keep a mistake from using all memory.
+- **Memory:** gRPC holds a message in memory until it is complete, so the number of open calls is limited. A connection of a node without identity allows 1 call at a time, and the node keeps at most 4 such connections (proposed). Strangers can therefore make a node hold at most 260 MiB. Their calls get a deadline of 10 s from the receiver, whatever the caller asks (proposed).
+- **Members** may open 16 calls at a time on Requests and 4 on Bulk (proposed). A node accepts at most 256 open calls from all members together, and holds at most 1 GiB of received messages not handled yet (proposed). Further calls wait, and further stream data is not read. Members are trusted (ADR-011), and these limits keep a mistake from using all memory.
 - Whether gRPC can refuse a smaller message for each call before reading it is checked by the first change to this module. If it can, the limits above shrink.
 
 ### Deadlines and retries
 
 - A call carries a deadline. It is the caller's deadline less 5 ms for the way back (proposed). A call with less than 10 ms left is not sent and fails with `DeadlinePassed`.
-- Only calls marked "repeated" in the table are sent again, and only after `Unreachable`. The waits are 10 ms, doubling up to 1 s, with a random part of 20% (proposed), until the deadline.
+- Only calls marked "repeated" in the table are sent again, and only after `Unreachable`. They are sent at most twice more, after 10 ms and 100 ms (proposed). A call to a node with no open connection fails with `Unreachable` at once, so the caller can try another node.
 - An answer `Overloaded` is never repeated by `transport`. The calling module decides whether to try another node.
 - Stream messages have no deadline. The modules that send them repeat what matters.
 
@@ -164,7 +169,7 @@ A piece of a snapshot whose checksum fails ends the transfer, and the receiver s
 | Entries to one node | 64 MiB | `replication` sends that node no more entries until it drains |
 | Control to one node | 4 MiB | A newer heartbeat of a group replaces an older one that waits. Other messages wait |
 | Requests to one node | 16 open calls | The call waits for a free one, until its deadline |
-| What a receiver has not handled yet, for each group | 8 MiB | The receiver stops reading that stream, and only that connection slows |
+| What a receiver has not handled yet, for each group | 8 MiB | On Entries and Bulk, the receiver stops reading that stream, and only that connection slows. On Control it never stops: a message for a group whose queue is full is dropped and counted. Raft repeats it, and the messages of the other groups go on |
 
 When a connection closes, the messages that wait for it are dropped. The modules repeat what they need on the next connection, so nothing old arrives late.
 
@@ -221,11 +226,13 @@ All budgets are proposed, on the reference cluster of REQ-021.
 | What | Criteria | How |
 |---|---|---|
 | Identity | REQ-018 AC3, AC6 | Certificates of another authority, with another node id, without the name, expired: each refused, with the log message once a minute |
-| Strangers | REQ-018 AC7; REQ-014 AC1 to AC3 | A node without identity: `Hello` with its node id, then only the four calls. A call before `Hello`: refused |
+| Strangers | REQ-018 AC7; REQ-014 AC1 to AC3 | A node without identity: `Hello` with its node id, then only the four calls. A call before `Hello`, a first message over 4 KiB, a `Hello` after 5 s, and many connections at once: refused or closed |
 | Membership | REQ-018 AC7; REQ-012 AC11 | A removed node and a node of another cluster: refused; a member removed while connected loses its connections |
 | Restarted node | DES-007 step 4 | Messages that arrive late on the connection before a restart are dropped; a start number far too high is refused |
 | Certificate change | REQ-018 AC4 | Replace the files during load; new connections use them; no request fails; a bulk stream is not cut. Change the authority: all connections close |
-| Heartbeats under load | REQ-011 AC4 | A follower that stops reading entries, and a snapshot at full rate: heartbeats stay within 50 ms |
+| Heartbeats under load | REQ-011 AC4 | A follower that stops reading entries, one group whose handler stalls on Control, and a snapshot at full rate: heartbeats of the other groups stay within 50 ms |
+| Readiness table | ADR-012; ADR-017 | Changes, removed replicas and a change of leader: every node ends with the leader's table |
+| Renewal | REQ-018 AC4 | Messages of Control and Entries keep their order across a renewed connection |
 | Sizes | REQ-008 AC4, AC7; ARCH-001 Security | One message just over each limit; counts that do not fit; a stranger that sends 64 MiB on `Join` and opens many connections: the node stays within the stated memory |
 | Breaks and queues | REQ-011 AC4 | Break each connection, stop answering pings, fill each queue: the outcomes of Failure handling |
 | Retries | REQ-008 AC5, AC8 | Only repeatable calls are repeated, only after `Unreachable`, and none after the deadline |
@@ -238,5 +245,6 @@ All budgets are proposed, on the reference cluster of REQ-021.
 - (smari) Confirm the times (proposed): pings each second with 2 s to answer, new connections after 100 ms up to 5 s, and renewal after 50 to 70 minutes.
 - (smari) Confirm also (proposed): bulk streams closed after 30 s, 10 s before the delay starts again, and a log line at most once a minute.
 - (smari) Confirm the sizes (proposed): the largest size of each message, 4 MiB of window for bulk streams, and a nesting of 100.
-- (smari) Confirm the limits on calls and queues (proposed): 1 call and 4 connections for strangers, 16 and 4 calls for members, and the queue sizes.
-- (smari) Confirm the deadlines and retries (proposed): 5 ms for the way back, 10 ms as the least, 10 ms doubling up to 1 s, a jump of 1,000 start numbers, and the performance budgets.
+- (smari) Confirm the limits on calls and queues (proposed): 1 call and 4 connections for strangers, with 10 s for their calls; 16 and 4 calls for members, 256 and 1 GiB for the node; and the queue sizes.
+- (smari) Confirm the limits before `Hello` (proposed): 4 KiB within 5 s, 16 connections and 2 for each address, 32 handshakes at once, and fetches of records once a minute.
+- (smari) Confirm the deadlines and retries (proposed): 5 ms for the way back, 10 ms as the least, two repeats after 10 ms and 100 ms, and the performance budgets.
