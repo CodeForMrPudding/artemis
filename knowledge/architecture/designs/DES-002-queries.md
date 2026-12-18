@@ -70,8 +70,8 @@ flowchart LR
 | `run` | Plan, collection id, caller, deadline | The response of UX-001 | The codes of UX-001, as the tables below say |
 | `ShardEndpoint.write` | Shard, epoch, key, vector, metadata, payload or delete, deadline | Position | The errors of DES-007 `write` |
 | `ShardEndpoint.read` | Shard, epoch, key, deadline | Record or not-found | The errors of DES-007 `read` |
-| `ShardEndpoint.search` | Shard, epoch, search plan, consistency, deadline | Up to k hits with key, score and metadata | The errors of DES-007 `search` |
-| `ShardEndpoint.fetch` | Search id, keys | Vectors and payloads of those hits, from the same view | `Expired`, the errors of DES-007 `read` |
+| `ShardEndpoint.search` | Shard, epoch, search plan, consistency, search id, deadline | Up to k hits with key, score, metadata, and the sizes of vector and payload | The errors of DES-007 `search`; `ResponseTooLarge` with the size |
+| `ShardEndpoint.fetch` | Search id, keys | Vectors and payloads of those hits, from the same view | `Expired`, `ResponseTooLarge`, the errors of DES-007 `read` |
 
 The errors are expected outcomes, so they are checked exceptions, as in DES-007.
 
@@ -113,7 +113,7 @@ In this order, after the checks of `api`:
 | k from 1 to 1,000; none means 10 (REQ-004 AC4) | `INVALID_TOP_K` |
 | Effort from 1 to 10, and not with `exact` | `INVALID_ARGUMENT` for `effort` |
 | `consistency` is `strong` or `bounded` | `INVALID_ARGUMENT` for `consistency` |
-| Filter: at most 64 conditions, names of at most 128 bytes, values of at most 1,024 bytes | `INVALID_ARGUMENT` for `filter` |
+| Filter: at most 64 conditions, names of at most 128 bytes, values of at most 1,024 bytes (UX-001) | `INVALID_ARGUMENT` for `filter`, in statements too, so both forms give the same error (REQ-007 AC5) |
 | A query vector that is not all zeros under cosine | `ZERO_VECTOR` |
 
 For statements, the parser has already given `SYNTAX_ERROR` where UX-001 says so. The value types of DES-013 check the same limits again.
@@ -131,6 +131,7 @@ For statements, the parser has already given `SYNTAX_ERROR` where UX-001 says so
 | `NotLeader` with a leader | Sends to that leader. After 3 redirects in a row it waits as below (proposed) |
 | `StaleEpoch` with a newer epoch | Waits for the map (DES-006 `awaitChange`), then routes again |
 | `StaleEpoch` with an older epoch | That replica is behind; waits as below and tries the leader again |
+| `StaleEpoch` with the same epoch | The leader has appended `Split` and refuses the moving half (DES-007); waits with `awaitChange` |
 | `NotServing`, `NoMajority`, `Damaged`, `NotSent` | Waits 10 ms, doubling up to 1 s (proposed), looks the shard up again, and tries again |
 | `AnswerLost` | A write may have entered the log. It is sent again as above; a put or delete twice gives the same state (REQ-002 AC9) |
 | `DiskFull`, `QuotaExceeded`, `Overloaded` | Answers at once: `UNAVAILABLE` naming the shard, `STORAGE_QUOTA_EXCEEDED`, `OVERLOADED` |
@@ -141,13 +142,19 @@ A key read meets damage only on the leader, because only the leader serves it (D
 
 ### Errors at the deadline
 
-`query` stops 5 ms before the deadline (DES-010), so that its answer arrives in time. It then answers by what it knows:
+`query` stops 5 ms before the deadline (DES-010), so that its answer arrives in time.
 
-| What it knows of the last attempt | Answer |
+**A write keeps one flag for the whole request.** It is set as soon as any attempt ends with `AnswerLost` or `OutcomeUnknown`, or is sent and gets no answer. From then on, every end of the request other than success answers `TIMEOUT` with `outcome_unknown: true` (UX-001). That holds at the deadline, for the rule of a shard that keeps failing, and after a later error. Only `COLLECTION_NOT_FOUND` stays as it is, because the record could not be read anyway.
+
+Without the flag, and for reads and searches, the answer follows the last thing the node knows of the shard:
+
+| Last answer of the shard | Code for the client |
 |---|---|
-| A write may be in the log: the last attempt ended with `AnswerLost`, or has no answer yet | `TIMEOUT` with `outcome_unknown: true` (UX-001) |
-| An error that says the shard cannot serve now: `NotServing`, `NoMajority`, `Damaged`, `NotSent`, `DiskFull` | `UNAVAILABLE`, naming the shard in `missing_shards` (REQ-011 AC5) |
-| A read or search still waiting for an answer | `TIMEOUT` (REQ-008 AC5) |
+| `NotServing`, `NoMajority`, `Damaged`, `NotSent`, `DiskFull`, `NotLeader`, `StaleEpoch`, `TooFarBehind`, `Expired`, a malformed answer, or `DeadlinePassed` from `awaitChange` | `UNAVAILABLE`, naming the shard in `missing_shards` (REQ-011 AC5) |
+| `Overloaded` | `OVERLOADED` |
+| `QuotaExceeded` | `STORAGE_QUOTA_EXCEEDED` |
+| `ResponseTooLarge` | `RESPONSE_TOO_LARGE` |
+| No answer yet | `TIMEOUT` (REQ-008 AC5) |
 
 ### Searches
 
@@ -155,7 +162,9 @@ A key read meets damage only on the leader, because only the leader serves it (D
 2. It sends each the search plan with a search id, k, the filter and the options.
 3. Each replica checks its right to serve and the epoch at its read position (DES-007). It searches its view (DES-004), and returns its best k by score and then key. Each hit has key, score and metadata (REQ-004 AC9).
 4. The node merges as below.
-5. If the request asked for vectors or payloads and more than one shard answered, the node fetches them for the final k only (`fetch`). It asks the shards that found them. Each replica keeps its view for this, for at most 5 s (proposed), so the fetched record is the one that was scored.
+5. If the request asked for vectors or payloads and more than one shard answered, the node fetches them for the final k only (`fetch`). It asks the shards that found them. Each replica keeps its view for this, so the fetched record is the one that was scored.
+
+**Kept views.** The key of a kept view is the sending node's member number, its start number and the search id. Two searches therefore never share one. A view is released after `fetch`, when the search is cancelled or fails, or after 5 s (proposed). A node keeps at most 1,000 such views (proposed); beyond that a search keeps none, and its `fetch` gets `Expired`. A search whose `fetch` gets `Expired` is repeated once on that shard, and then ends by the rules of "Errors at the deadline".
 
 **Picking a replica:**
 
@@ -176,11 +185,13 @@ Among those, the node prefers the replica on its own node. Next it prefers the o
 | `NoMajority`, for strong search | As above, until the deadline |
 | `CollectionNotFound` from the map | Answers `COLLECTION_NOT_FOUND` |
 
-**A shard that keeps failing.** Every replica of a shard may fail with `NoMajority` or `Damaged` 3 times within 1 s (proposed). The node then answers for that shard at once for the next second. A search then gets `UNAVAILABLE` naming it, or a partial result. Requests to a dead shard therefore do not fill the node.
+**A shard that keeps failing.** The node counts, for each shard, the attempts that failed: `NotSent`, `AnswerLost`, `NotServing`, `NoMajority`, `Damaged`, or no answer in time. After 3 in a row without a success, within 1 s (proposed), it answers for that shard at once for the next second. Then it lets one attempt through. A request then ends by the rules of "Errors at the deadline". A search gets `UNAVAILABLE` naming the shard, or a partial result.
+
+In addition, at most 1,000 requests of one node may wait for one shard (proposed). Further ones end at once in the same way. A dead shard therefore cannot fill the node's limit of 10,000.
 
 **Partial results** (REQ-011 AC6, AC7): with `allow_partial`, shards that have not answered before the deadline go into `missing_shards`, and the answer has `partial: true`. Without it, the search fails by the rules of "Errors at the deadline", naming those shards.
 
-**A defence:** a hit whose hash lies outside the range of the shard that was asked is dropped and logged. DES-007 prevents it, so it points to an error in Artemis.
+**A defence:** a hit whose hash lies outside the range of the shard that was asked is dropped. The node logs the shard, the replica and a count, never the key. DES-007 prevents such hits, so one points to an error in Artemis.
 
 **Merging:** all hits are sorted by score, best first, and by key in ascending unsigned byte order when scores are equal (REQ-004 AC6). The first k remain. Each shard returned its own first k in that order, so the result equals that of one shard with all records (REQ-004 AC10). The one exception is DES-004's limit on one tie of more than 10,000 records inside a shard, which is cut by row number.
 
@@ -188,7 +199,7 @@ Among those, the node prefers the replica on its own node. Next it prefers the o
 
 ### Size of the answer
 
-Each replica answers at most 64 MiB (DES-010). When the final answer would pass 64 MiB, the request fails with `RESPONSE_TOO_LARGE`, naming its size (REQ-008 AC7). The node knows the size of metadata after the merge, and of vectors and payloads before it fetches them.
+Each replica answers at most 64 MiB (DES-010); a replica whose answer would be larger answers `ResponseTooLarge` with the size. Every hit carries the sizes of its vector and payload. After the merge the node therefore knows the size of the final answer before it fetches anything. When it would pass 64 MiB, the request fails with `RESPONSE_TOO_LARGE`, naming its size (REQ-008 AC7).
 
 ### Deadlines
 
@@ -198,7 +209,8 @@ The deadline that `api` gives is a time on the node's steady clock. Every call t
 
 | Limit on one node (proposed) | What happens beyond it |
 |---|---|
-| 10,000 requests under way, and 1 GiB of request bodies held while they wait | New requests get `OVERLOADED` at once (REQ-008 AC8) |
+| 10,000 requests under way, 1 GiB of request bodies held while they wait, and 1 GiB of shard answers held for merging | New requests get `OVERLOADED` at once (REQ-008 AC8) |
+| 1,000 requests waiting for one shard | See "A shard that keeps failing" |
 | 500 searches under way for one collection | New searches of that collection get `OVERLOADED` |
 | 10,000 calls to other nodes that are open | New calls wait in `transport` until their deadline; the limits above keep their number bounded |
 
@@ -223,9 +235,9 @@ The tables above say what each answer causes. In addition:
 | Failure | What happens | What the caller sees |
 |---|---|---|
 | The node that took the request stops | The client loses the connection | The client library's error; a write's outcome is unknown (ADR-010) |
-| A replica returns a malformed answer | That replica counts as failed for this request, and the node logs it | As for `AnswerLost` |
+| A replica returns a malformed answer | That replica counts as failed for this request. The node logs the shard and the replica | As for `AnswerLost` |
 | A split while a search waits | The halves are searched instead | Nothing, or a little more time |
-| A replica's view expires before `fetch` | The search is repeated on that shard | A little more time |
+| A replica's view expires before `fetch` | The search is repeated once on that shard | A little more time, or the code of "Errors at the deadline" |
 
 ## Performance
 
@@ -245,7 +257,9 @@ The tables above say what each answer causes. In addition:
 | Hostile statements | REQ-007 AC4; ARCH-001 Security | 1 MiB of digits, exponents of a million digits, `TOP` with 50 digits, 80,000 conditions: refused at once, with the right code, and within the parsing budget |
 | Same result both ways | REQ-007 AC5 | Each statement against its structured request, including errors |
 | Checks | REQ-002 AC4 to AC7; REQ-004 AC3 to AC5; REQ-005 AC3, AC4; REQ-022 AC1 | One case at each limit and one past it, for each code of the table |
-| Writes and reads | REQ-002 AC1 to AC3, AC8 to AC10; REQ-003 AC1 to AC4; REQ-013 AC1 | Leader changes, splits and dropped collections at each step; a connection that breaks after a write was sent ends with `outcome_unknown`; repeats never write twice |
+| Writes and reads | REQ-002 AC1 to AC3, AC8 to AC10; REQ-003 AC1 to AC4; REQ-013 AC1 | Leader changes, splits and dropped collections at each step; a connection that breaks after a write was sent ends with `outcome_unknown`, also when later attempts fail otherwise; repeats never write twice; `StaleEpoch` with the same epoch during a split |
+| A dead shard | REQ-008 AC8; REQ-011 AC5 | Two of three nodes of a shard stop while clients write to many collections: other collections are not refused |
+| Kept views | REQ-004 AC9 | `fetch` after expiry, after the limit of views, and two nodes with the same search id |
 | A collection dropped and made again | REQ-017 AC7; REQ-001 AC6 | A put that waits while its collection is dropped and a new one of the same name is made: `COLLECTION_NOT_FOUND`, and the new one stays empty |
 | Searches | REQ-004 AC1 to AC11; REQ-006 AC1 to AC6; REQ-013 AC2 to AC4 | Many shards, many equal scores across shards, strong and bounded searches at each step of a split, damaged replicas |
 | Partial results and errors | REQ-011 AC5 to AC7; REQ-009 AC8 | Stop shards, with and without `allow_partial`; the answer at the deadline follows its table |
@@ -253,5 +267,6 @@ The tables above say what each answer causes. In addition:
 
 ## Open questions
 
-- (smari) Confirm the limits on statements (proposed): numbers and integers of at most 100 characters, and at most 64 conditions. They are new in UX-001.
-- (smari) Confirm the other numbers (proposed): 20 ms for 1 MiB of text, 3 redirects, waits of 10 ms up to 1 s, 5 s for a replica's view, 3 failures in 1 s, the limits on one node, and the budgets.
+- (smari) Confirm the limits on statements (proposed): numbers and integers of at most 100 characters, and at most 64 conditions with names and values as metadata allows. They are new in UX-001.
+- (smari) Confirm the other numbers (proposed): 20 ms for 1 MiB of text, 3 redirects, and waits of 10 ms up to 1 s.
+- (smari) Confirm also (proposed): 5 s and 1,000 views, 3 failures in 1 s, 1,000 requests for one shard, the limits on one node, and the budgets.

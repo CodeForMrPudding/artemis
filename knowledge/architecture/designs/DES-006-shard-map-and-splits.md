@@ -52,7 +52,7 @@ The cluster records hold the shards of every collection (DES-009). The shard map
 | `ShardMap.hash` | Collection id, key | The 64-bit hash | `CollectionNotFound` |
 | `ShardMap.shardOf` | Collection id, hash | Shard id, range, epoch, replicas with their state, last known leader | `CollectionNotFound` |
 | `ShardMap.shards` | Collection id | All its shards, as above | `CollectionNotFound` |
-| `ShardMap.awaitChange` | Collection id, shard, epoch, deadline | Returns once the node's copy names another epoch for that range. After 1 s (proposed) it reads the shard's record from the leader of the records group | `DeadlinePassed`, `CollectionNotFound` |
+| `ShardMap.awaitChange` | Collection id, shard, epoch, deadline | Returns once the node's copy names another epoch for that range. After 50 ms, and then every 100 ms (proposed), it reads the shard's record from the leader of the records group. All waits of one node for the same shard and epoch share one such read | `DeadlinePassed`, `CollectionNotFound` |
 
 Collections are named by their id, which is never used again (DES-009). A request that was checked for one collection can therefore never reach another with the same name.
 
@@ -72,7 +72,7 @@ The hash is the first 8 bytes of HMAC-SHA-256 over the key bytes, with the colle
 | Put, delete, key read | The one whose range holds the key's hash (REQ-010 AC5) |
 | Search | Every shard of the collection (REQ-010 AC6) |
 
-**A map that differs.** The map changes only through the records. A replica whose epoch differs from the request's answers `StaleEpoch` with its own (DES-007). If the replica's is newer, `query` waits with `awaitChange` and sends the request again. If it is older, the replica is behind, and `query` tries another replica or waits as for `NotServing`. The copy of a node is at most one lease behind (DES-009), and `awaitChange` asks the records leader after 1 s. The wait therefore stays inside REQ-010 AC3.
+**A map that differs.** The map changes only through the records. A replica whose epoch differs from the request's answers `StaleEpoch` with its own (DES-007). If the replica's is newer, `query` waits with `awaitChange` and sends the request again. If it is older, the replica is behind, and `query` tries another replica or waits as for `NotServing`. `awaitChange` asks the records leader after 50 ms and then every 100 ms. A write that meets a split therefore waits at most 650 ms at p99: the 500 ms of steps 3 and 4, and 150 ms more. That is inside REQ-010 AC3.
 
 ### A new collection
 
@@ -93,8 +93,8 @@ The coordinator of DES-008 checks the size of every shard each minute (proposed)
 
 **When:** a shard splits when its live records pass 8 GiB, or 10 million (REQ-010 AC3). Live means records that are visible: deleted rows and rows of the other half do not count, so a shard does not split again right after a split.
 
-1. **Plan.** The coordinator writes a plan `split` to the records: the shard, the id of the new shard, and the two new epochs. The id is therefore known before any replica creates it (DES-009). At most 2 splits run at a time for each node (proposed).
-2. **Point.** It asks the shard's leader for `splitPoint` (DES-005): the hash with half the bytes on each side. If there is none, because one key holds most bytes, the plan is removed, and the shard is not tried again for a day (proposed).
+1. **Plan.** The coordinator writes a plan `split` to the records: the shard, the id of the new shard, and the two new epochs. The id comes from the records' counter of shard ids in the same command, so it is never 0 and never used twice (DES-009). It is therefore known before any replica creates it. At most 2 splits run at a time for each node (proposed).
+2. **Point.** It asks the shard's leader for `splitPoint` (DES-005): the hash with half the bytes on each side. If there is none, because one key holds most bytes, the plan is removed. The shard's record notes the time, and the shard is not tried again for a day (proposed).
 3. **Entry.** It calls `split` on the leader (DES-007) with the point, the new shard's id and the two epochs. The leader divides the storage allowance and appends `Split`, which holds all of them. The new shard keeps the replica numbers of the old one, and its next replica number.
 4. **Records.** Once the entry is applied, the leader tells `cluster` at once, which writes both shards to the records. The repeat of DES-007 "The cluster records catch up with the log" covers a failure in between.
 5. **Done.** The plan is removed. Both shards have the same replicas; rebalancing moves them later (DES-008).
@@ -148,7 +148,8 @@ The fullest node holds at most 1.1 times the mean. The cluster is therefore full
 | Hash of a key | 1 µs at p95 |
 | Finding the shard of a hash, 10,000 shards in a collection | 1 µs at p95 |
 | Rebuilding the map after a change of the copy | 10 ms for 100,000 shards |
-| A split, steps 3 and 4 | 500 ms at p99, inside the 1 s of REQ-010 AC3 |
+| A split, steps 3 and 4 | 500 ms at p99 |
+| Longest wait of a request that meets a split | 650 ms at p99, inside the 1 s of REQ-010 AC3 |
 
 ## Testing
 
@@ -164,4 +165,4 @@ The fullest node holds at most 1.1 times the mean. The cluster is therefore full
 
 ## Open questions
 
-- (smari) Confirm the numbers (proposed): 16 prepared hash objects for each collection, a check of sizes each minute, 2 splits at a time for each node, a day before a shard without a point is tried again, 1 s before asking the records leader, and the budgets.
+- (smari) Confirm the numbers (proposed): 16 prepared hash objects for each collection, a check of sizes each minute, 2 splits at a time for each node, a day before a shard without a point is tried again, 50 ms and then every 100 ms before asking the records leader, and the budgets.

@@ -79,7 +79,14 @@ Each node opens its own connections to each other member; answers come back on t
 3. The side that opens the connection knows which member it wants, and refuses a certificate that names another one. Host names are not checked, because addresses change and node ids do not.
 4. The first message on every connection is `Hello`. Nothing else is accepted before the receiver has accepted it.
 
-**Before `Hello`.** The TLS handshake and the `Hello` must both be done within 5 s of the connection (proposed); otherwise it closes. A `Hello` has at most 4 KiB, and the connection allows one stream until it is accepted. A node keeps at most 16 connections without an accepted `Hello`, and at most 2 for each address. It runs at most 32 TLS handshakes at once, and keeps 8 of them for addresses of current members (proposed). Until a smaller limit before reading is proved (see Sizes), these connections can make a node hold at most 1 GiB for 5 s.
+**Before `Hello`.** The TLS handshake and the `Hello` must both be done within 5 s of the connection (proposed); otherwise it closes. A `Hello` has at most 4 KiB, and the connection allows one stream until it is accepted. Connections from the addresses of current members are counted apart from all others:
+
+| Without an accepted `Hello` (proposed) | From addresses of current members | From other addresses |
+|---|---|---|
+| Connections | 8 for each member | 16 together, 2 for each address |
+| TLS handshakes at once | 16 together | 16 together |
+
+Strangers who fill their slots therefore never stop a member from connecting again. Until a smaller limit before reading is proved (see Sizes), these connections can make a node hold at most 1 GiB for 5 s.
 
 | `Hello` of | Fields | The receiver checks |
 |---|---|---|
@@ -135,6 +142,7 @@ Every message is a Protocol Buffers message of the package `artemis.node.v1`. Fi
 | Removal steps: ask, promise, withdraw, take over (DES-009). The records themselves come by the row above | Requests | the asking node | Ask yes, the others no | 16 MiB |
 | Change of replicas, handing over, split, continue (DES-007) | Requests | `cluster`, to a replica | Yes; each is safe to repeat | 64 KiB |
 | Start question, seeds, join | Requests | a starting node | Yes | 64 KiB |
+| Vectors and payloads of a search's final hits (`fetch`, DES-002) | Requests | `query`, to the replica that found them | No; the view may be gone | 64 MiB |
 | Snapshot: manifest, then pieces | Bulk | the leader of a shard, to a new replica | No; the receiver starts again (DES-005) | 64 MiB for the manifest; a piece is 1 MiB with 16 bytes before it: offset, length and CRC32C checksum |
 
 **The readiness table** gives each node, for every replica, its size, its progress, its rows without a graph, and whether it leads its shard (ADR-012, ADR-017). The leader of the records group builds it from the node heartbeats. Its version is the leader's term and a counter that rises with each change. The leader sends each node only what changed since that node's version, and a removed replica is sent as removed. A node whose version has another term, or is too far behind, fetches the whole table. `metadata` owns the table; this design only carries it. `query` uses it to prefer ready replicas, and `cluster` for status without a majority (DES-008).
@@ -146,7 +154,7 @@ A piece of a snapshot whose checksum fails ends the transfer, and the receiver s
 - **The whole node:** gRPC refuses any message over 65 MiB from its length, before it reads the rest. That is the largest message of the table, with room for its envelope.
 - **Each message:** its own largest size is compared with the length that gRPC reports before the message is parsed. Inside a message, every count of a repeated field is compared with the bytes that are left before it is read.
 - **Memory:** gRPC holds a message in memory until it is complete, so the number of open calls is limited. A connection of a node without identity allows 1 call at a time, and the node keeps at most 4 such connections (proposed). Strangers can therefore make a node hold at most 260 MiB. Their calls get a deadline of 10 s from the receiver, whatever the caller asks (proposed).
-- **Members** may open 16 calls at a time on Requests and 4 on Bulk (proposed). On Requests and Bulk, a node accepts at most 256 open calls from all members together (proposed). It holds at most 1 GiB of received messages not handled yet (proposed). Further calls wait, and further bulk data is not read. The streams of Control and Entries do not count against these limits, and Control is never held up by them. Members are trusted (ADR-011), and these limits keep a mistake from using all memory.
+- **Members** may open 16 calls at a time on Requests and 4 on Bulk (proposed). On Requests and Bulk, a node accepts at most 256 open calls from all members together (proposed). It keeps 32 of them for calls of `cluster` and `metadata`, so these never wait behind searches. It holds at most 1 GiB of received messages not handled yet (proposed). Further calls wait, and further bulk data is not read. The streams of Control and Entries do not count against these limits, and Control is never held up by them. Members are trusted (ADR-011), and these limits keep a mistake from using all memory.
 - Whether gRPC can refuse a smaller message for each call before reading it is checked by the first change to this module. If it can, the limits above shrink.
 
 ### Deadlines and retries
@@ -199,7 +207,7 @@ The gRPC library of Micronaut runs on Netty. Each received message goes into the
 |---|---|---|
 | Connection breaks | Waiting calls fail, waiting stream messages are dropped, and the peer opens it again | `AnswerLost`, or `NotSent` for calls made while it is closed; the caller tries again or elsewhere |
 | Peer does not answer pings | Connection closed after 2 s | As above |
-| Deadline passes | The call is cancelled on both sides | `DeadlinePassed` |
+| Deadline passes | The call is cancelled on both sides | `AnswerLost` when it was sent; `DeadlinePassed` when it was not sent |
 | Message too large or malformed | Refused; logged with type and sender; counted in a metric | `Refused` |
 | Sender not a member, old start, wrong cluster | Refused | `NotMember`, `OldStart`, `WrongCluster` |
 | A member is removed while connected | Its connections close | `NotMember` on its next call |
@@ -227,6 +235,7 @@ All budgets are proposed, on the reference cluster of REQ-021.
 | What | Criteria | How |
 |---|---|---|
 | Identity | REQ-018 AC3, AC6 | Certificates of another authority, with another node id, without the name, expired: each refused, with the log message once a minute |
+| Members under a flood | REQ-011 AC4 | Strangers fill all their slots and stall their handshakes; a member that lost its connection opens it again at once |
 | Strangers | REQ-018 AC7; REQ-014 AC1 to AC3 | A node without identity: `Hello` with its node id, then only the four calls. A call before `Hello`, a first message over 4 KiB, a `Hello` after 5 s, and many connections at once: refused or closed |
 | Membership | REQ-018 AC7; REQ-012 AC11 | A removed node and a node of another cluster: refused; a member removed while connected loses its connections |
 | Restarted node | DES-007 step 4 | Messages that arrive late on the connection before a restart are dropped; a start number far too high is refused |
