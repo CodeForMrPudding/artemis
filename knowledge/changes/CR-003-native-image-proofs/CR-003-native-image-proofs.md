@@ -57,6 +57,7 @@ Made by smari on 2026-12-18, in conversation, on the hand-off after intake round
 | Memory for native-image builds | Up to 6 GB in all and 6 cores for each build, with nothing else running. Every run of a trial mode stays within 3 GB |
 | Proof on Windows only | Enough for step 0; Linux numbers come with CI or a Linux machine |
 | Speed rule | At least 70% of the virtual machine's speed in the image, for each of the three speeds |
+| The Vector API in cache, below 70% (Outcome, decision 2) | Not accepted. smari set a new goal the same day: Artemis is to be the fastest vector database. CR-004 decides whether production runs the virtual machine or a native image |
 
 ## Dependencies
 
@@ -86,7 +87,7 @@ Production runs on Linux (ADR-001), and this machine is Windows without WSL. The
 
 ## Open questions
 
-None open; see Decisions.
+- (smari) CRC32C in the native image (Outcome, decision 1): keep CRC32C at about 2 GB/s, or change the block checksum of DES-005 to XXH64 in a new CR at pre-development (recommended)? Linux numbers may still change the figures.
 
 ## Reviews
 
@@ -152,6 +153,6 @@ Measured on 2026-12-18 on smari's Windows machine: Intel i5-13600K, 20 threads, 
 **Decisions the failures reopen** (PLAN-001 step 0), for smari:
 
 1. **CRC32C in the native image** (DES-005, ADR-020, ADR-004). Every block read on a cache miss, every compaction and every snapshot checks a checksum. At 2 GB/s that costs about 30 µs for each 64 KiB block, and a compaction at 200 MiB/s about a tenth of a core. Ways forward: keep CRC32C and accept the cost; change the block checksum of DES-005 to one that is fast in plain Java, such as XXH64; or run the virtual machine in production instead of a native image (ADR-001).
-2. **The Vector API in cache** (ADR-014). From memory, where searches spend their time (DES-004), the image reaches 87%. Only the in-cache figure falls under 70%. Ways forward: accept, because searches read from memory; or measure again on Linux before deciding.
+2. **The Vector API in cache** (ADR-014). From memory, where searches spend their time (DES-004), the image reaches 87%. Only the in-cache figure falls under 70%. smari did not accept it, and moved the choice between the virtual machine and a native image to CR-004 (Decisions).
 
 Each would be decided in a new CR at pre-development, before PLAN-001 step 1 (the record format) and step 4 (storage) depend on it.
