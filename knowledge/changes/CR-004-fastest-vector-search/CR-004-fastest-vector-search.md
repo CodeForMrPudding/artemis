@@ -36,7 +36,7 @@ Then, on the proposal to open this CR: "yes, open CR-004 and put step 1 on hold"
 
 The goal changes what REQ-021 measures and how far it reaches. REQ-021 is approved, but every number in it is still marked proposed and listed for smari to set; this CR sets them. Each decision below was sound for a p95 of 20 ms, and each costs time against a p99 of a few milliseconds.
 
-REQ-021, REQ-013 and PRD-001 are approved. Editing them returns each to draft, and the CR asks smari to approve them again at the end of the product stage. The same holds for any approved item changed later, at pre-development.
+REQ-021 and PRD-001 were approved; editing them returned each to draft, and the CR asks smari to approve them again. REQ-009 and REQ-013 got only back-links, so they stay approved. The same holds for any approved item changed later, at pre-development.
 
 **Product stage, changed here:**
 
@@ -130,11 +130,12 @@ UX-001 and GUIDE-001 cite only REQ-021 AC4, whose meaning is unchanged, so they 
 | 1 | intake | requirement-fit | I1-3 to I1-6: approved items return to draft when edited; REQ-004 AC11 is not about partial results; why this CR cannot wait for CR-003; a reader of PLAN-001 alone would miss the hold | STD-002; REQ-004; AGENTS.md | advisory | Fixed |
 | 1 | intake | requirement-fit | I1-7 to I1-9: GUIDE-001 changes if search becomes bounded; the benchmark named as fact; the entry stage and cited figures confirmed | REQ-013; AGENTS.md | advisory | Fixed: GUIDE-001 linked, the leaderboard named as Zilliz's; nothing to fix in I1-9 |
 | 2 | intake | requirement-fit | I2-1, I2-2: the round 1 rows went stale; question 2 did not say that AC2's percentile and load are both replaced | change-requests.md; REQ-021 AC2 | advisory | Fixed. Round 2 passed with no blocking findings, so the CR moves to product |
-| 1 | product | requirement-fit | P1-1: AC2 did not say at which consistency a search is measured, and REQ-013 leaves the default open | REQ-013 AC2, AC3; ADR-005 | blocking | Fixed, not yet reviewed: AC2 is measured at REQ-013's default, with an open question tying the two |
-| 1 | product | requirement-fit | P1-2: the compared systems could change between runs, and "open-source" and "three" were not marked as proposals | CR-004 Decisions; authoring.md | blocking | Fixed, not yet reviewed: the set is fixed when measuring starts and named in the report; "three" is proposed; managed services are left out because they cannot run on the reference cluster |
-| 1 | product | requirement-fit | P1-3: "closest to surviving a power loss" could not be tested | REQ-009 AC5; authoring.md | blocking | Fixed, not yet reviewed: a write is acknowledged only once synced, by the documented setting or the most durable one, named in the report (proposed) |
-| 1 | product | requirement-fit | P1-4: ARCH-001 and TST-014 still state the old targets, and the CR had no list of them | ARCH-001; TST-014 | blocking | Fixed, not yet reviewed: listed under "Known to be out of date until pre-development"; UX-001 and GUIDE-001 confirmed unchanged |
+| 1 | product | requirement-fit | P1-1: AC2 did not say at which consistency a search is measured, and REQ-013 leaves the default open | REQ-013 AC2, AC3; ADR-005 | blocking | Fixed, verified in round 2: AC2 is measured at REQ-013's default, with an open question tying the two |
+| 1 | product | requirement-fit | P1-2: the compared systems could change between runs, and "open-source" and "three" were not marked as proposals | CR-004 Decisions; authoring.md | blocking | Fixed, verified in round 2: the set is fixed when measuring starts and named in the report; "three" is proposed; managed services are left out because they cannot run on the reference cluster |
+| 1 | product | requirement-fit | P1-3: "closest to surviving a power loss" could not be tested | REQ-009 AC5; authoring.md | blocking | Fixed, verified in round 2: a write is acknowledged only once synced, by the documented setting or the most durable one, named in the report (proposed) |
+| 1 | product | requirement-fit | P1-4: ARCH-001 and TST-014 still state the old targets, and the CR had no list of them | ARCH-001; TST-014 | blocking | Fixed, verified in round 2: listed under "Known to be out of date until pre-development"; UX-001 and GUIDE-001 confirmed unchanged |
 | 1 | product | requirement-fit | P1-5 to P1-10: searches during writes; AC4 said one data set; a set that does not fit; systems that cannot keep 3 copies; a sentence of 27 words in PRD-001; links to REQ-013; a count of open questions | authoring.md; STD-001 | advisory | Fixed: no writes during AC2 and AC5, with an open question on mixed load; AC4 covers each set; the cluster must hold both sets; the same 3 nodes; the sentence split; REQ-013 linked; the count added |
+| 2 | product | requirement-fit | P2-1 to P2-4: two sentences over 25 words in REQ-021; the CR implied REQ-013 returns to draft; stale review rows | STD-001; STD-002 | advisory | Fixed. Round 2 passed with no blocking findings: REQ-021 and PRD-001 are proposed, for smari's approval |
 
 ## Approvals
 
