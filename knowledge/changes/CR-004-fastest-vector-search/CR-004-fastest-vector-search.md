@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: product
 entry_step:
-stage: intake
+stage: product
 handoff:
 links:
   requirements: [REQ-004, REQ-005, REQ-006, REQ-013, REQ-015, REQ-021]
@@ -99,7 +99,7 @@ Filled in at pre-development.
 Each number is proposed in conversation by the agent on 2026-12-18. smari accepted the plan to open this CR with them as proposals, and sets them at the product stage.
 
 1. (smari) **The benchmark.** VectorDBBench, the open-source benchmark behind Zilliz's public leaderboard of vector databases, with its Cohere data sets of 1 million and 10 million vectors of dimension 768 (proposed).
-2. (smari) **Latency.** p99 at most 2 ms inside the server, from request received to answer sent, at recall@10 of at least 0.95, on both data sets (proposed).
+2. (smari) **Latency.** p99 at most 2 ms inside the server, from request received to answer sent, at recall@10 of at least 0.95, on both data sets (proposed). This replaces both the percentile and the 20 ms of REQ-021 AC2. AC2's load of 100 searches per second is replaced by the load smari sets in question 3.
 3. (smari) **Throughput.** The most searches per second per processor core of any system on that leaderboard, on the same class of hardware (proposed).
 4. (smari) **What "fastest" is measured against:** which systems, and their published runs or runs repeated by us on the same machines.
 5. (smari) **Where it is measured:** one node, or the reference cluster of REQ-021 with 3 replicas. The cluster adds replication and fan-out to every search.
@@ -109,10 +109,11 @@ Each number is proposed in conversation by the agent on 2026-12-18. smari accept
 
 | Round | Stage | Lens | Finding | Cites | Severity | Decision |
 |---|---|---|---|---|---|---|
-| 1 | intake | requirement-fit | I1-1: the impact search missed items that carry a latency, recall or memory choice: ADR-003, ADR-004, ADR-008, ADR-017, DES-009, DES-010, DES-011, DES-013, REQ-006, REQ-015, TST-002, TST-005, TST-013 | change-requests.md step 4; REQ-021 links | blocking | Fixed, not yet reviewed: each is linked and in the impact assessment, checked or reopened |
-| 1 | intake | requirement-fit | I1-2: the hold of step 1 claimed the record format depends on this CR, but DES-013 holds no compressed copy | PLAN-001; DES-013 | blocking | Fixed, not yet reviewed: the hold is a precaution, with the one case that would change DES-013; DES-013 and TST-013 linked |
+| 1 | intake | requirement-fit | I1-1: the impact search missed items that carry a latency, recall or memory choice: ADR-003, ADR-004, ADR-008, ADR-017, DES-009, DES-010, DES-011, DES-013, REQ-006, REQ-015, TST-002, TST-005, TST-013 | change-requests.md step 4; REQ-021 links | blocking | Fixed, verified in round 2: each is linked and in the impact assessment, checked or reopened |
+| 1 | intake | requirement-fit | I1-2: the hold of step 1 claimed the record format depends on this CR, but DES-013 holds no compressed copy | PLAN-001; DES-013 | blocking | Fixed, verified in round 2: the hold is a precaution, with the one case that would change DES-013; DES-013 and TST-013 linked |
 | 1 | intake | requirement-fit | I1-3 to I1-6: approved items return to draft when edited; REQ-004 AC11 is not about partial results; why this CR cannot wait for CR-003; a reader of PLAN-001 alone would miss the hold | STD-002; REQ-004; AGENTS.md | advisory | Fixed |
 | 1 | intake | requirement-fit | I1-7 to I1-9: GUIDE-001 changes if search becomes bounded; the benchmark named as fact; the entry stage and cited figures confirmed | REQ-013; AGENTS.md | advisory | Fixed: GUIDE-001 linked, the leaderboard named as Zilliz's; nothing to fix in I1-9 |
+| 2 | intake | requirement-fit | I2-1, I2-2: the round 1 rows went stale; question 2 did not say that AC2's percentile and load are both replaced | change-requests.md; REQ-021 AC2 | advisory | Fixed. Round 2 passed with no blocking findings, so the CR moves to product |
 
 ## Approvals
 
