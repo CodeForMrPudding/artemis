@@ -13,7 +13,7 @@ links:
   standards: [STD-003]
   plans: [PLAN-001]
   test_specs: [TST-013]
-  changes: [CR-002]
+  changes: [CR-002, CR-004]
   code: []
   tests: []
 ---
