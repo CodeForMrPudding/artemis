@@ -2,7 +2,7 @@
 id: REQ-013
 type: requirement
 title: Read consistency
-status: approved
+status: draft
 owner: smari
 created: 2026-12-15
 priority: must
@@ -22,7 +22,7 @@ links:
   tests: []
 acceptance:
   - AC1: A key read reflects every write to that key acknowledged before the read began (proposed)
-  - AC2: 'By default (strong, proposed), a search reflects every write acknowledged before the search began: new and replaced records are eligible, and a record deleted by such a write never appears'
+  - AC2: 'By default (strong), a search reflects every write acknowledged before the search began: new and replaced records are eligible, and a record deleted by such a write never appears'
   - AC3: A search may ask for bounded consistency (proposed); it then reflects every write acknowledged at least 1 s (proposed) before it began, possibly missing later ones
   - AC4: Every read and search response states the consistency level it was served at; writes have no consistency level
 ---
@@ -35,6 +35,8 @@ Clients must know whether a write they just made is visible. spec.md section 9 l
 
 Reads and searches are strongly consistent by default. Searches may opt into bounded staleness in exchange for lower latency and load spread across replicas.
 
+smari confirmed strong as the default for search on 2026-12-18 (CR-004). REQ-021 measures its latency target at it.
+
 ## Out of scope
 
 - Transactions across keys.
@@ -43,5 +45,4 @@ Reads and searches are strongly consistent by default. Searches may opt into bou
 ## Open questions
 
 - (smari) spec.md section 9 and spec/07 leave the consistency model open. Key reads that always see acknowledged writes (AC1) and an opt-in bounded search (AC3) are proposed. Confirm both.
-- (smari) Strong-by-default search (AC2, proposed) means recent writes must be searchable before an index catches up. Accept that cost, or make bounded the default for search?
 - (smari) Confirm the 1 s staleness bound (AC3, proposed).

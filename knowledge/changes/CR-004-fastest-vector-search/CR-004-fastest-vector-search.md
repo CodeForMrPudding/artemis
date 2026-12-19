@@ -36,7 +36,7 @@ Then, on the proposal to open this CR: "yes, open CR-004 and put step 1 on hold"
 
 The goal changes what REQ-021 measures and how far it reaches. REQ-021 is approved, but every number in it is still marked proposed and listed for smari to set; this CR sets them. Each decision below was sound for a p95 of 20 ms, and each costs time against a p99 of a few milliseconds.
 
-REQ-021 and PRD-001 were approved; editing them returned each to draft, and the CR asks smari to approve them again. REQ-009 and REQ-013 got only back-links, so they stay approved. The same holds for any approved item changed later, at pre-development.
+REQ-021, PRD-001 and REQ-013 were approved; editing them returned each to draft, and the CR asks smari to approve them again. REQ-009 got only back-links, so it stays approved. The same holds for any approved item changed later, at pre-development.
 
 **Product stage, changed here:**
 
@@ -44,13 +44,13 @@ REQ-021 and PRD-001 were approved; editing them returned each to draft, and the 
 |---|---|
 | REQ-021 | Sets the targets: a public benchmark, recall, p99 latency inside the server, searches per second per core and loading speed, against our own runs of the compared systems (Decisions) |
 | PRD-001 | States the goal: the fastest vector database, so that an agent's search returns almost at once. It becomes principle 5, which settles trade-offs of speed |
-| REQ-013 | Not changed at product. Whether a search is strong or bounded by default stays an open question of REQ-013 for smari. A strong search costs a round trip to the shard's leader (ADR-005), measured at pre-development |
+| REQ-013 | Confirms strong as the default for search (AC2), on smari's answer. A strong search costs a round trip to the shard's leader (ADR-005), measured at pre-development |
 | REQ-005 | Checked, likely unchanged. Its scope excludes quantized vectors only "as a client-visible type". Compressed copies inside the index, with final scores from float32, still meet AC5 |
 | REQ-004 | Checked, likely unchanged: a response still says whether it is exact or approximate (AC11). Partial results are REQ-011 AC7 and do not change |
 | REQ-009 | Checked, unchanged: loading is now compared with other systems (REQ-021 AC6), but only at the default sync policy, so an acknowledged write stays durable |
 | REQ-006 | Checked: AC6 holds filtered searches to the recall target of REQ-021, so it follows whatever recall this CR sets |
 | REQ-015 | Checked, likely unchanged: AC1 asks for latency by operation, which a 2 ms target needs as much as a 20 ms one |
-| UX-001 | Changes only if the default consistency of a search or the recall setting of REQ-021 AC4 changes |
+| UX-001 | Checked, unchanged: search stays strong by default, and REQ-021 AC4 keeps its meaning |
 
 **Pre-development, planned.** Each is reopened only if the targets set here require it.
 
@@ -77,7 +77,7 @@ REQ-021 and PRD-001 were approved; editing them returned each to draft, and the 
 
 **Entry stage:** product, under PIPE-001, because the change sets requirement targets and adds a product goal.
 
-**What does not apply:** no guide changes until a design changes what clients or operators do. GUIDE-001 changes if a search becomes bounded by default (REQ-013). Code is untouched: the only product code is the stub module `storage` and the start-up of `node`.
+**What does not apply:** no guide changes until a design changes what clients or operators do. GUIDE-001 stays as it is, because search stays strong by default (REQ-013). Code is untouched: the only product code is the stub module `storage` and the start-up of `node`.
 
 ## Decisions
 
@@ -90,7 +90,20 @@ Made by smari on 2026-12-18, in conversation, on the open questions of intake.
 | Where it is measured (question 5) | The reference cluster, with 3 replicas |
 | Write speed (question 6) | The goal covers writes as well as searches |
 
-**At the product stage:** REQ-021 takes the targets, with loading compared as AC6. PRD-001 gains the goal as principle 5. REQ-013 is not changed here: its open question on strong or bounded search stays with smari, and pre-development measures what a strong search costs.
+**At the product stage:** REQ-021 takes the targets, with loading compared as AC6. PRD-001 gains the goal as principle 5.
+
+Made by smari on 2026-12-18, in conversation, on the open questions of the product stage. smari accepted each recommendation.
+
+| Question | Decision |
+|---|---|
+| Default consistency of a search (REQ-013) | Strong. REQ-021 AC2 is measured at it. Pre-development measures what the trip to the leader costs |
+| Reference cluster (REQ-021) | 128 GiB of memory per node, so that every node holds both data sets with their graphs |
+| Searches during writes (REQ-021) | A new criterion, AC7: p99 within 4 ms while loading at half the AC6 rate |
+| Compared systems (REQ-021) | The three self-hostable systems on the leaderboard with the most searches per second at recall@10 of 0.95 or more |
+| Durability of the compared systems (REQ-021 AC6) | As written: each acknowledges a write only once it is synced to disk |
+| Write rate of a shard leader (REQ-021 AC3) | Kept as a floor of 5,000 puts per second, beside AC6 |
+| Recall-versus-latency setting (REQ-021 AC4) | Confirmed, per collection and per search |
+| Order of principles (PRD-001) | Confirmed: speed gives way to durability and to correct answers |
 
 ## PLAN-001 step 1 on hold
 
@@ -110,14 +123,14 @@ Filled in at pre-development.
 
 ## Open questions
 
-Questions 1 to 6 of intake were answered by smari on 2026-12-18 (Decisions). The open questions of the product stage are in their items: seven in REQ-021 and two in PRD-001.
+Questions 1 to 6 of intake and the eight of the product stage were answered by smari on 2026-12-18 (Decisions). PRD-001 keeps one older question, on delivery milestones, which this CR does not touch.
 
 ## Known to be out of date until pre-development
 
 These linked items still state the old targets. They are changed at pre-development, once REQ-021 is approved:
 
 - ARCH-001: the search budget divides a p95 of 20 ms at 100 searches per second, and the write rate cites REQ-021 AC3.
-- TST-014: P-1 uses 1 million vectors only; P-2 tests a p95 of 20 ms; no case covers AC5 or AC6.
+- TST-014: P-1 uses 1 million vectors only; P-2 tests a p95 of 20 ms; no case covers AC5, AC6 or AC7.
 
 UX-001 and GUIDE-001 cite only REQ-021 AC4, whose meaning is unchanged, so they stay as they are.
 
