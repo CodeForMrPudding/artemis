@@ -21,7 +21,7 @@ links:
   standards: []
   plans: [PLAN-001]
   pipelines: []
-  changes: [CR-002]
+  changes: [CR-002, CR-004]
   code: [node/build.gradle.kts, settings.gradle.kts, tools/native-trial/build.gradle.kts, tools/native-trial/src/main/java/io/artemis/trial/NativeTrial.java, tools/native-trial/src/main/java/io/artemis/trial/VectorMode.java, tools/native-trial/src/main/java/io/artemis/trial/CrcMode.java, tools/native-trial/src/main/java/io/artemis/trial/Xxh64.java, tools/native-trial/src/main/java/io/artemis/trial/ObservabilityMode.java, tools/native-trial/src/main/java/io/artemis/trial/Json.java, tools/native-trial/src/main/java/io/artemis/trial/GrpcMode.java, tools/native-trial/src/main/java/io/artemis/trial/TrialService.java, tools/native-trial/src/main/resources/logback.xml, tools/native-trial/src/main/resources/META-INF/native-image/io.artemis/native-trial/reachability-metadata.json]
   tests: []
 ---

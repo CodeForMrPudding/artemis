@@ -11,7 +11,7 @@ links:
   designs: [ARCH-001, DES-001, DES-002, DES-003, DES-007, DES-009, DES-011, DES-012, DES-013, PRD-001]
   test_specs: [TST-001, TST-002, TST-004, TST-007, TST-009, TST-012, TST-014]
   guides: [GUIDE-001]
-  changes: [CR-002]
+  changes: [CR-002, CR-004]
 ---
 
 ## Users and goals

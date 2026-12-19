@@ -13,7 +13,7 @@ links:
   standards: [STD-003]
   plans: [PLAN-001]
   test_specs: [TST-005]
-  changes: [CR-002, CR-003]
+  changes: [CR-002, CR-003, CR-004]
   code: [tools/log-model/log_model.py, tools/storage-model/storage_model.py]
   tests: []
 ---
