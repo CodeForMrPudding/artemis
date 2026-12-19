@@ -110,7 +110,16 @@ Filled in at pre-development.
 
 ## Open questions
 
-Questions 1 to 6 of intake were answered by smari on 2026-12-18 (Decisions). The open questions of the product stage are in REQ-021 and PRD-001.
+Questions 1 to 6 of intake were answered by smari on 2026-12-18 (Decisions). The open questions of the product stage are in their items: seven in REQ-021 and two in PRD-001.
+
+## Known to be out of date until pre-development
+
+These linked items still state the old targets. They are changed at pre-development, once REQ-021 is approved:
+
+- ARCH-001: the search budget divides a p95 of 20 ms at 100 searches per second, and the write rate cites REQ-021 AC3.
+- TST-014: P-1 uses 1 million vectors only; P-2 tests a p95 of 20 ms; no case covers AC5 or AC6.
+
+UX-001 and GUIDE-001 cite only REQ-021 AC4, whose meaning is unchanged, so they stay as they are.
 
 ## Reviews
 
@@ -121,6 +130,11 @@ Questions 1 to 6 of intake were answered by smari on 2026-12-18 (Decisions). The
 | 1 | intake | requirement-fit | I1-3 to I1-6: approved items return to draft when edited; REQ-004 AC11 is not about partial results; why this CR cannot wait for CR-003; a reader of PLAN-001 alone would miss the hold | STD-002; REQ-004; AGENTS.md | advisory | Fixed |
 | 1 | intake | requirement-fit | I1-7 to I1-9: GUIDE-001 changes if search becomes bounded; the benchmark named as fact; the entry stage and cited figures confirmed | REQ-013; AGENTS.md | advisory | Fixed: GUIDE-001 linked, the leaderboard named as Zilliz's; nothing to fix in I1-9 |
 | 2 | intake | requirement-fit | I2-1, I2-2: the round 1 rows went stale; question 2 did not say that AC2's percentile and load are both replaced | change-requests.md; REQ-021 AC2 | advisory | Fixed. Round 2 passed with no blocking findings, so the CR moves to product |
+| 1 | product | requirement-fit | P1-1: AC2 did not say at which consistency a search is measured, and REQ-013 leaves the default open | REQ-013 AC2, AC3; ADR-005 | blocking | Fixed, not yet reviewed: AC2 is measured at REQ-013's default, with an open question tying the two |
+| 1 | product | requirement-fit | P1-2: the compared systems could change between runs, and "open-source" and "three" were not marked as proposals | CR-004 Decisions; authoring.md | blocking | Fixed, not yet reviewed: the set is fixed when measuring starts and named in the report; "three" is proposed; managed services are left out because they cannot run on the reference cluster |
+| 1 | product | requirement-fit | P1-3: "closest to surviving a power loss" could not be tested | REQ-009 AC5; authoring.md | blocking | Fixed, not yet reviewed: a write is acknowledged only once synced, by the documented setting or the most durable one, named in the report (proposed) |
+| 1 | product | requirement-fit | P1-4: ARCH-001 and TST-014 still state the old targets, and the CR had no list of them | ARCH-001; TST-014 | blocking | Fixed, not yet reviewed: listed under "Known to be out of date until pre-development"; UX-001 and GUIDE-001 confirmed unchanged |
+| 1 | product | requirement-fit | P1-5 to P1-10: searches during writes; AC4 said one data set; a set that does not fit; systems that cannot keep 3 copies; a sentence of 27 words in PRD-001; links to REQ-013; a count of open questions | authoring.md; STD-001 | advisory | Fixed: no writes during AC2 and AC5, with an open question on mixed load; AC4 covers each set; the cluster must hold both sets; the same 3 nodes; the sentence split; REQ-013 linked; the count added |
 
 ## Approvals
 
