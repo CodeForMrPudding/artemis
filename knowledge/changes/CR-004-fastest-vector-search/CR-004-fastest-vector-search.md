@@ -12,7 +12,7 @@ entry_step:
 stage: product
 handoff:
 links:
-  requirements: [REQ-004, REQ-005, REQ-006, REQ-013, REQ-015, REQ-021]
+  requirements: [REQ-004, REQ-005, REQ-006, REQ-009, REQ-013, REQ-015, REQ-021]
   decisions: [ADR-001, ADR-003, ADR-004, ADR-005, ADR-008, ADR-009, ADR-014, ADR-017, ADR-020]
   designs: [ARCH-001, PRD-001, DES-002, DES-003, DES-004, DES-005, DES-007, DES-009, DES-010, DES-011, DES-013]
   ux: [UX-001]
@@ -42,11 +42,12 @@ REQ-021, REQ-013 and PRD-001 are approved. Editing them returns each to draft, a
 
 | Item | What changes |
 |---|---|
-| REQ-021 | Sets the targets: a public benchmark, recall, p99 latency inside the server, and searches per second per core, against the fastest published results (Open questions) |
-| PRD-001 | States the goal: the fastest vector database, so that an agent's search returns almost at once. It becomes the first principle that settles trade-offs of speed |
-| REQ-013 | Decides whether a search is strong or bounded by default. A strong search costs a round trip to the shard's leader (ADR-005); REQ-013 already asks this of smari |
+| REQ-021 | Sets the targets: a public benchmark, recall, p99 latency inside the server, searches per second per core and loading speed, against our own runs of the compared systems (Decisions) |
+| PRD-001 | States the goal: the fastest vector database, so that an agent's search returns almost at once. It becomes principle 5, which settles trade-offs of speed |
+| REQ-013 | Not changed at product. Whether a search is strong or bounded by default stays an open question of REQ-013 for smari. A strong search costs a round trip to the shard's leader (ADR-005), measured at pre-development |
 | REQ-005 | Checked, likely unchanged. Its scope excludes quantized vectors only "as a client-visible type". Compressed copies inside the index, with final scores from float32, still meet AC5 |
 | REQ-004 | Checked, likely unchanged: a response still says whether it is exact or approximate (AC11). Partial results are REQ-011 AC7 and do not change |
+| REQ-009 | Checked, unchanged: loading is now compared with other systems (REQ-021 AC6), but only at the default sync policy, so an acknowledged write stays durable |
 | REQ-006 | Checked: AC6 holds filtered searches to the recall target of REQ-021, so it follows whatever recall this CR sets |
 | REQ-015 | Checked, likely unchanged: AC1 asks for latency by operation, which a 2 ms target needs as much as a 20 ms one |
 | UX-001 | Changes only if the default consistency of a search or the recall setting of REQ-021 AC4 changes |
@@ -78,6 +79,19 @@ REQ-021, REQ-013 and PRD-001 are approved. Editing them returns each to draft, a
 
 **What does not apply:** no guide changes until a design changes what clients or operators do. GUIDE-001 changes if a search becomes bounded by default (REQ-013). Code is untouched: the only product code is the stub module `storage` and the start-up of `node`.
 
+## Decisions
+
+Made by smari on 2026-12-18, in conversation, on the open questions of intake.
+
+| Question | Decision |
+|---|---|
+| The targets (questions 1 to 3) | Accepted: VectorDBBench's Cohere sets of 1 million and 10 million vectors; p99 at most 2 ms inside the server at recall@10 of at least 0.95; the most searches per second per processor core |
+| What "fastest" is measured against (question 4) | Our own runs of the compared systems, on the same machines as Artemis |
+| Where it is measured (question 5) | The reference cluster, with 3 replicas |
+| Write speed (question 6) | The goal covers writes as well as searches |
+
+**At the product stage:** REQ-021 takes the targets, with loading compared as AC6. PRD-001 gains the goal as principle 5. REQ-013 is not changed here: its open question on strong or bounded search stays with smari, and pre-development measures what a strong search costs.
+
 ## PLAN-001 step 1 on hold
 
 smari put PLAN-001 step 1, the record format, on hold on 2026-12-18. The hold is a precaution. DES-013 changes only if this CR stores a compressed copy of the vector in each record; compressed vectors in the index and an index kept in memory change DES-004 and DES-005, not the codec.
@@ -96,14 +110,7 @@ Filled in at pre-development.
 
 ## Open questions
 
-Each number is proposed in conversation by the agent on 2026-12-18. smari accepted the plan to open this CR with them as proposals, and sets them at the product stage.
-
-1. (smari) **The benchmark.** VectorDBBench, the open-source benchmark behind Zilliz's public leaderboard of vector databases, with its Cohere data sets of 1 million and 10 million vectors of dimension 768 (proposed).
-2. (smari) **Latency.** p99 at most 2 ms inside the server, from request received to answer sent, at recall@10 of at least 0.95, on both data sets (proposed). This replaces both the percentile and the 20 ms of REQ-021 AC2. AC2's load of 100 searches per second is replaced by the load smari sets in question 3.
-3. (smari) **Throughput.** The most searches per second per processor core of any system on that leaderboard, on the same class of hardware (proposed).
-4. (smari) **What "fastest" is measured against:** which systems, and their published runs or runs repeated by us on the same machines.
-5. (smari) **Where it is measured:** one node, or the reference cluster of REQ-021 with 3 replicas. The cluster adds replication and fan-out to every search.
-6. (smari) **Write speed.** Does the goal also cover puts, or only searches? REQ-021 AC3 asks for 5,000 puts per second per shard leader (proposed).
+Questions 1 to 6 of intake were answered by smari on 2026-12-18 (Decisions). The open questions of the product stage are in REQ-021 and PRD-001.
 
 ## Reviews
 

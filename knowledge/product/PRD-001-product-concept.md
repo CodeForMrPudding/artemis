@@ -2,7 +2,7 @@
 id: PRD-001
 type: design
 title: Artemis product concept
-status: approved
+status: draft
 owner: smari
 created: 2026-12-15
 links:
@@ -60,6 +60,7 @@ This document turns `spec.md` sections 1 to 4 into the product definition. The a
 2. **Acknowledged means durable.** A write is acknowledged only once it will survive the failures REQ-009 and REQ-011 name.
 3. **No silent wrong answers.** Damaged data, unavailable shards and approximate results are always reported as such (REQ-009 AC3, REQ-011 AC6, REQ-004 AC11).
 4. **Built from the ground up.** Similarity search (`spec.md` section 1), storage and consensus (ADR-002) are written here, so their behavior is known and testable end to end.
+5. **The fastest vector database.** An LLM's search returns almost at once, and Artemis searches and loads data faster than the systems REQ-021 compares it with. Speed settles a trade-off between designs, but gives way to principles 2 and 3 (proposed): an acknowledged write stays durable, and no answer is silently wrong.
 
 ## Non-goals
 
@@ -73,4 +74,5 @@ The storage module holds the data model and the storage interface: `Key`, `Vecto
 
 ## Open questions
 
+- (smari) Speed gives way to durability and to correct answers (principle 5, proposed). Confirm the order.
 - (smari) The `v1` and `later` split follows `spec.md` section 2. Should v1 be cut further into delivery milestones (for example single-node first, then cluster)? PLAN-001 will propose an order.
