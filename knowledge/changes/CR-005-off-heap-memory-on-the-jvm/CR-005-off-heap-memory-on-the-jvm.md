@@ -10,7 +10,7 @@ pipeline: PIPE-001
 entry_stage: pre-development
 entry_step: architecture
 stage: pre-development
-handoff:
+handoff: smari
 links:
   requirements: [REQ-009, REQ-021, REQ-014]
   decisions: [ADR-001, ADR-004, ADR-014, ADR-020, ADR-021]
@@ -143,11 +143,17 @@ smari answered the three questions of intake on 2026-12-22 (Decisions). Still fo
 | 1 | pre-development | architecture-standards | PD1-9: replaced key tables and filter lists stay in the arena | DES-004; DES-005 | advisory | Fixed: they count as used until the arena closes |
 | 1 | pre-development | requirement-fit | PD1-10: U-27b fits REQ-009 AC8 loosely | REQ-009 | advisory | Fixed: U-27b also under AC3, a record never returned wrong |
 | 1 | pre-development | architecture-standards | PD1-11: a stray space in DES-004; ADR-004's decision date | STD-001 | advisory | Fixed the space. The date is set when smari approves |
-| 2 | pre-development | all four, one reviewer | PD2-1: a view took its count at its first search, so a view opened before R could find the old graph closed and search the new one, missing rows gone before R | REQ-013; DES-004 Rebuilding | blocking | Fixed, not reviewed: a view takes its count when it opens, on the newest graph whose R is at most its P; the shard publishes a list of live graphs; a view below every R opens again at a newer position; U-51 |
+| 2 | pre-development | all four, one reviewer | PD2-1: a view took its count at its first search, so a view opened before R could find the old graph closed and search the new one, missing rows gone before R | REQ-013; DES-004 Rebuilding | blocking | Fixed in part, round 3: a view takes its count when it opens, on the newest graph whose R is at most its P; the shard publishes a list of live graphs; a view below every R opens again at a newer position; U-51 |
 | 2 | pre-development | reliability | PD2-2: the new graph had no count before the swap, and nothing for a rebuild that fails or whose shard leaves | DES-004 | advisory | Fixed: the rebuilder's count passes to the index at the swap, or is given back; U-51 |
 | 2 | pre-development | reliability | PD2-3: the last giver needs acquire as well as release; a failed take must read with acquire; "gone" was not a value of the pointer | STD-003; AGENTS.md reliability lens | advisory | Fixed: an atomic add with acquire and release; the count read with acquire; the list is published as gone |
 | 2 | pre-development | reliability | PD2-4: a failed read after a claim left the block claimed and out of the table | ADR-020 | advisory | Fixed: the block is freed, the waiters get the checked error, the cache counts it; U-27b |
 | 2 | pre-development | reliability | PD2-5: the stress cases named no oracle, and ARM depends on CI | AGENTS.md reliability lens | advisory | Fixed: a mark in every piece or block, checked after each read; until CI has ARM the run is reported as not done |
+| 3 | pre-development | all four, one reviewer: the round 2 fixes | PD3-1: a view opened again at a later position skipped the epoch check and the right to serve, so after a `Split` it could search half the range | DES-007; REQ-013 AC2 | blocking | Fixed, not reviewed: the new view repeats both checks and fails with `StaleEpoch`; `query` routes again; U-51 |
+| 3 | pre-development | requirement-fit | PD3-2: when the reopen happens and who does it | DES-002; DES-005 | advisory | Fixed: at open, before any hit is scored or the view is kept; `storage` closes the old view and opens a new one |
+| 3 | pre-development | reliability | PD3-3: a graph at count 0 still in the list; no single writer of the list | ADR-004 | advisory | Fixed: only a count above 0 is live; the list changes by compare-and-set of a new copy |
+| 3 | pre-development | reliability | PD3-4: the users table lacked the rebuilder's count on the new graph | DES-004 | advisory | Fixed |
+| 3 | pre-development | reliability | PD3-5: no forced interleaving of the count drop and a view's compare-and-set | PD2-1 | advisory | Fixed: U-51 |
+| 3 | pre-development | reliability | PD3-6: whether waiters of a failed read get the error at once | DES-005 | advisory | Fixed: after the one retry |
 
 ## Approvals
 
@@ -155,6 +161,11 @@ smari answered the three questions of intake on 2026-12-22 (Decisions). Still fo
 |---|---|---|---|---|
 
 ## Hand-off
+
+**2026-12-22, to smari, after pre-development round 3.** smari allowed a third round on the round 2 fixes. It verified PD2-2 to PD2-5, and found that the fix of PD2-1 opened a view again without the epoch check (PD3-1).
+
+- **What is open:** the fix of PD3-1, not reviewed, with the advisory PD3-2 to PD3-6. They touch DES-004 (Arena lifetime), DES-005 (The block cache) and TST-004 U-51.
+- **Needed from smari:** a fourth round limited to these fixes, or approval of the stage as it stands.
 
 **2026-12-22, to smari, after pre-development round 2.** Round 2 verified PD1-1 to PD1-4 and raised one blocking finding, PD2-1, so the stage stops here as AGENTS.md requires.
 
