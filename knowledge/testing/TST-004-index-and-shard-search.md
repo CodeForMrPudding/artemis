@@ -14,6 +14,7 @@ links:
   changes: [CR-002, CR-004]
   tests: []
 ---
+
 ## Scope
 
 The `index` module of DES-004: the live graph of each shard (ADR-021), inserting right after apply with its tail (ADR-022), following the leader's link batches, rebuilding, checkpoints, opening a replica, `ShardSearcher` with filters and effort, and the checks of data from other nodes and from disk. `tools/index-trial/IndexTrial.java` is the trial these cases grow from.
@@ -43,10 +44,10 @@ CR-004 replaced the graphs per segment. Cases about them are struck through and 
 | REQ-006 AC4 | U-7 |
 | REQ-006 AC5 | U-7 |
 | REQ-006 AC6 | F-3 |
-| REQ-009 AC3 | U-26, U-30, S-4 |
-| REQ-011 AC9 | U-35, U-36, I-6, I-8 |
+| REQ-009 AC3 | U-26, U-30, S-4, U-47 |
+| REQ-011 AC9 | U-35, U-36, I-6, I-8, U-40, U-43, U-44 |
 | REQ-012 AC5 | I-6, for writes; latency during rebalancing in TST-008 F-2 |
-| REQ-013 AC2 | U-8, U-34, I-5, F-5 |
+| REQ-013 AC2 | U-8, U-34, I-5, F-5, U-43, U-44, U-45, U-46 |
 | REQ-015 AC1 | U-28 |
 | REQ-021 AC1 | F-2, U-25 |
 | REQ-021 AC2 | P-5 |
@@ -86,8 +87,8 @@ CR-004 replaced the graphs per segment. Cases about them are struck through and 
 | U-23 | ~~Parts of a shard~~ | Retired by CR-004. See U-33 | — |
 | U-24 | `Inserter` | Rows inserted in the order of apply; the random top level from the shard id and the row's position; links chosen by the published HNSW rule on codes | The same graph from the same rows and seeds; every row reachable from the entry row |
 | U-25 | Rebuild | 20% of the rows gone; just after a split; a dot-product row with a magnitude above L; manhattan with a new scale; searches during the swap | A new graph from the rows that count, numbered in the order of their old numbers; recall within 0.01 of a graph built from nothing; searches that hold the old graph finish on it; its memory returns after the last |
-| U-26 | Checks of link batches, graph files and checkpoints | One input refused for each check of DES-004 Security: a row at or above the count, a count above its slots, a level above the row's top level, a link to a row never named, an older term, a key over 1,024 bytes, a bad checksum; a valid input at its largest sizes | `CorruptRecordException` for each broken one, before memory is taken from it; the valid one is accepted |
-| U-27 | Memory | Codes and links fit but full vectors do not; codes do not fit either; `ef` at 3,000; 10,000 waiting tasks | Full vectors read through the block cache and `status` names the shard; the shard reported full; no more memory than DES-004 allows; the next search gets `Overloaded` |
+| U-26 | Checks of link batches, graph files and checkpoints | One input refused for each check of DES-004 Security: a row at or above the count, a count above its slots, a level above the row's top level, a link to a row never named, a key over 1,024 bytes, a batch over 2 MiB, a graph file larger than its row count allows, a bad checksum; a valid input at its largest sizes | `CorruptRecordException` for each broken one, before memory is taken from it; the valid one is accepted |
+| U-27 | Memory | Codes and links fit but full vectors do not; codes do not fit either; `ef` at 3,000; 10,000 waiting tasks | Full vectors read through the block cache and `status` names the shard; the shard reported full, and puts to it refused with `DiskFull`; no more memory than DES-004 allows; the next search gets `Overloaded` |
 | U-28 | `status` and metrics | Tail, memory, gone share and vectors on disk, as inserts, rebuilds and memory change | Equal to the true values; `artemis_index_tail_rows` and `artemis_index_memory_bytes` follow (DES-011) |
 | U-29 | The tail limit | Writes faster than inserts, on the leader | The tail stops at 4,096 rows; `replication` holds new writes until it is below; every row of the tail is found by searches meanwhile; `artemis_writes_held_seconds` records the waits |
 | U-30 | Damage under a running search | Damage the vectors or records in `storage` while searches run; a read that fails with an I/O error; a damaged checkpoint at start | Damaged vectors or records: `Damaged`, and nothing from them is returned. A failed read: `IOException`. A damaged checkpoint: ignored, as U-36 says |
@@ -100,6 +101,14 @@ CR-004 replaced the graphs per segment. Cases about them are struck through and 
 | U-37 | Checkpoints | Every 10 minutes and every 1 million inserts; a crash at each step of writing one | Written to a new file, synced and renamed; a crash leaves the old checkpoint or none, never a part |
 | U-38 | Split | A split of a shard with a graph | Both halves start from the parent's graph; the other half's rows never count; each half's leader rebuilds |
 | U-39 | Rows in memory | Pieces of 64 MiB filled and added; codes made on two replicas from the same puts | A row never moves once written; the codes are equal byte for byte |
+| U-40 | A follower that keeps failing | Three link batches or graph files refused in a row | The follower builds its graph itself from its rows, and reports it |
+| U-41 | A rebuild without room | A rebuild is due while less than a fifth of the index memory is free | It waits, `artemis_index_jobs_waiting` shows it, and it starts once memory is free |
+| U-42 | Making link batches | Inserts at 100, 1,000 and 10,000 rows per second; rows with long keys and many changed lists | A batch at least once a second, at most 1,000 rows and 2 MiB; sequence numbers from 1 in each term; each names its first row, last row and the end of the batch before; 64 MiB of batches kept |
+| U-43 | A gap in batches | One batch lost between two that arrive; then a gap older than the kept batches | The later batch is not applied; the follower's watermark stays, so the rows of the lost batch are scanned and found; it asks `batchesFrom`, and after `NotKept` the graph file |
+| U-44 | Naming rows | A key replaced while a batch naming its old row is in flight; a follower that restarted and asks for names | Each leader row maps to the follower row with the same key and adding position; a row made by `open` maps to the version that counted at the opening position; no link lands on the wrong row |
+| U-45 | The watermark | Inserts on many threads that finish out of order; walks during them | W moves past a row only when every row below is done; every row from W on is scanned; a row found by the walk and the scan counts once |
+| U-46 | Changes during a rebuild | Puts, replacements and deletes between R and the swap; searches that read the graph pointer and P around the swap | Deleted and replaced rows are gone in the new graph too; a search that sees the new graph has P at or after R and finds every row that counts; the new key table and filter lists match the rows |
+| U-47 | A checkpoint during inserts | Write a checkpoint while 14 threads insert; then `open` from it | Every link list in the file is whole; links to rows the file does not name are dropped; rows the file names come first, and W starts after them |
 
 ## Functional
 

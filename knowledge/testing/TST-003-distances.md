@@ -32,7 +32,7 @@ Searches that use `math` are in TST-004 and TST-002.
 | REQ-005 AC5 | U-2, U-3, U-4, I-1 |
 | REQ-021 AC2 | P-1, P-2 |
 | REQ-001 AC4 | U-1, U-2, at 4,096 dimensions |
-| REQ-021 AC3 | Not tested here: the write rate is tested in TST-005 P-1 and P-2, TST-007 P-1 and TST-004 P-4 |
+| REQ-021 AC3 | Not tested here: the write rate is tested in TST-005 P-1 and P-2, TST-007 P-1, and TST-004 P-8 and I-7 |
 
 ## Unit
 

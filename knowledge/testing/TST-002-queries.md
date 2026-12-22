@@ -73,15 +73,15 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | REQ-008 AC5 | U-13, U-23 |
 | REQ-008 AC7 | U-20 |
 | REQ-008 AC8 | U-21, U-26, I-2 |
-| REQ-009 AC8 | U-10, U-15 |
+| REQ-009 AC8 | U-10, U-15c |
 | REQ-010 AC5 | U-8 |
-| REQ-010 AC6 | U-15 |
+| REQ-010 AC6 | U-15a, U-28 |
 | REQ-011 AC5 | U-10, U-13, I-2 |
 | REQ-011 AC6 | U-18 |
 | REQ-011 AC7 | U-18 |
 | REQ-013 AC1 | U-9, I-1 |
 | REQ-013 AC2 | U-28, I-1 |
-| REQ-013 AC3 | U-15, I-1 |
+| REQ-013 AC3 | U-28, I-1 |
 | REQ-013 AC4 | U-9, U-19 |
 | REQ-017 AC7 | U-22 |
 | REQ-022 AC1 | U-5, F-1 |
