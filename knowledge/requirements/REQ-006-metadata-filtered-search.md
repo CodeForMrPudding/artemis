@@ -8,7 +8,7 @@ created: 2026-12-15
 priority: must
 milestone: v1
 links:
-  decisions: [ADR-009]
+  decisions: [ADR-009, ADR-021]
   requirements: [REQ-002, REQ-004, REQ-007, REQ-021]
   designs: [ARCH-001, DES-002, DES-004, PRD-001]
   ux: [UX-001]

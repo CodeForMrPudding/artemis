@@ -8,7 +8,7 @@ created: 2026-12-16
 decided: 2026-12-18
 links:
   requirements: [REQ-004, REQ-005, REQ-021]
-  decisions: [ADR-001, ADR-004, ADR-009]
+  decisions: [ADR-001, ADR-004, ADR-009, ADR-021]
   designs: [ARCH-001, DES-003, DES-004, DES-013]
   standards: []
   plans: []

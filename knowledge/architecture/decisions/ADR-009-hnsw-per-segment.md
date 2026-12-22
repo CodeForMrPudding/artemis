@@ -9,7 +9,7 @@ decided: 2026-12-18
 links:
   ux: [UX-001]
   requirements: [REQ-004, REQ-005, REQ-006, REQ-013, REQ-021]
-  decisions: [ADR-002, ADR-003, ADR-004, ADR-014, ADR-017, ADR-020]
+  decisions: [ADR-002, ADR-003, ADR-004, ADR-014, ADR-017, ADR-020, ADR-021, ADR-022]
   designs: [ARCH-001, DES-003, DES-004]
   standards: []
   plans: []

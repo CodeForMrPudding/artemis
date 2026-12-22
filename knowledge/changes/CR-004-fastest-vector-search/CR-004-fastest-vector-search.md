@@ -13,7 +13,7 @@ stage: pre-development
 handoff:
 links:
   requirements: [REQ-004, REQ-005, REQ-006, REQ-009, REQ-013, REQ-015, REQ-021]
-  decisions: [ADR-001, ADR-003, ADR-004, ADR-005, ADR-008, ADR-009, ADR-014, ADR-017, ADR-020]
+  decisions: [ADR-001, ADR-003, ADR-004, ADR-005, ADR-008, ADR-009, ADR-014, ADR-017, ADR-020, ADR-021, ADR-022, ADR-023]
   designs: [ARCH-001, PRD-001, DES-002, DES-003, DES-004, DES-005, DES-007, DES-009, DES-010, DES-011, DES-013]
   ux: [UX-001]
   test_specs: [TST-002, TST-003, TST-004, TST-005, TST-013, TST-014]
@@ -117,6 +117,26 @@ Step 0's open question, the block checksum (CR-003), is decided separately and d
 ## Dependencies
 
 CR-003, unmerged. This CR cannot wait for it: smari asked for it to open now, and it cites CR-003's Outcome, which exists only on CR-003's branch. This CR uses CR-003's measurements of the virtual machine against the native image as evidence for ADR-001, and links it. The branch starts from `cr-003-native-image-proofs`, so the two CRs link each other without a conflict when both merge. CR-003 merges first; this branch is rebased on `master` after it.
+
+## Design direction (pre-development)
+
+smari gave the design a free hand on 2026-12-21: "You have full creative freedom to come up with any sort of design that can reduce the amount of latency while maintaining enterprise grade data reliability." PRD-001 principle 5 sets the order: durability and correct answers come before speed.
+
+The v1 design spends its time in five places. Each move below removes one, and the items it changes follow.
+
+| Where time goes today | Move | Items |
+|---|---|---|
+| A native image runs in-cache distances at 57 to 68% of the virtual machine, and CRC32C at 8% (CR-003) | Production runs on the virtual machine, with a collector whose pauses stay under 1 ms | ADR-001 amended; ARCH-001; GUIDE-002 |
+| About 10 graphs per shard, each walked with the full `ef`; 42,000 memtable records and up to 200,000 rows without a graph scanned exactly | One graph per shard, changed in place and held in memory. New records join it right after apply; the few not yet in it are scanned on codes | ADR-021 and ADR-022, replacing ADR-009 and ADR-017; DES-004; DES-005 |
+| Vectors read through the block cache, each access held and released | Codes, links and full vectors of the searched shards stay in memory, loaded with checked reads. Nothing is mapped | ADR-020 amended; DES-005 |
+| A strong search confirms a read index: a round trip to a majority | Shard leaders answer searches under a leader lease, with no round trip. A slow leader is hedged by a follower with a read index | ADR-005 amended; DES-002; DES-007 |
+| Every replica builds its own graphs: three times the work for each record | The leader builds; followers load its graph checkpoints and keep them warm | ADR-021; DES-007; DES-004 |
+
+**Unchanged:** the record format (DES-013), the log, segments and manifest (ADR-003), Raft's safety rules, off-heap little-endian data (ADR-004) and the fixed 32 lanes (ADR-014). Every score that leaves a shard still comes from the full vectors.
+
+**Why reliability holds.** A graph is derived data: it is rebuilt from the records when it is lost or damaged, and it only chooses candidates. A leader lease counts on a clock that is never set, with a margin for drift, and compares the clock of the day as ADR-007 does. A leader takes its view first and checks its lease after, so a pause between the two cannot serve old data.
+
+**Added to the impact.** DES-006: a new collection starts with one shard for each node, so writes reach every leader at once. DES-008: leaders spread evenly, since they now answer every strong search, and placement counts memory as well as disk. DES-013 does not change, so the hold on PLAN-001 step 1 can be lifted (smari).
 
 ## Implementation plan
 

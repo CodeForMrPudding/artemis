@@ -7,7 +7,7 @@ owner: smari
 created: 2026-12-18
 links:
   requirements: [REQ-008, REQ-009, REQ-013, REQ-014, REQ-015, REQ-016, REQ-020, REQ-021]
-  decisions: [ADR-001, ADR-010, ADR-015, ADR-017]
+  decisions: [ADR-001, ADR-010, ADR-015, ADR-017, ADR-022]
   designs: [ARCH-001, DES-001, DES-002, DES-003, DES-004, DES-005, DES-006, DES-007, DES-008, DES-009, DES-010, DES-012]
   ux: [UX-001, UX-002]
   standards: [STD-003]

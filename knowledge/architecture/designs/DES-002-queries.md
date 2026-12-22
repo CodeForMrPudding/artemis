@@ -8,7 +8,7 @@ created: 2026-12-17
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-013, REQ-017, REQ-022]
   ux: [UX-001]
-  decisions: [ADR-010, ADR-011, ADR-017]
+  decisions: [ADR-010, ADR-011, ADR-017, ADR-023]
   designs: [ARCH-001, DES-001, DES-003, DES-004, DES-006, DES-007, DES-010, DES-011, DES-013]
   standards: [STD-003]
   plans: [PLAN-001]

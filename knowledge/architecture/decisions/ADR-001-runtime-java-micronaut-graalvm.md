@@ -1,11 +1,11 @@
 ---
 id: ADR-001
 type: decision
-title: Run on Java 25, Micronaut 5 and GraalVM native image
-status: approved
+title: Run on Java 25 and Micronaut 5, on the virtual machine of Oracle GraalVM
+status: draft
 owner: smari
 created: 2026-12-16
-decided: 2026-12-18
+decided:
 links:
   requirements: [REQ-021]
   decisions: [ADR-004, ADR-014, ADR-020]
@@ -19,26 +19,31 @@ links:
 
 Artemis needs one language and runtime for storage, consensus, search and the network. The storage and node modules already use Java 25 with Micronaut 5.2, and the build is set up for a GraalVM native image. This record states that choice and its limits.
 
+CR-003 measured the native image against the virtual machine on 2026-12-18. Distances in cache ran at 57 to 68%, and CRC32C at 8%. REQ-021 now asks for a search p99 of 2 ms, and CR-004 changes this record.
+
 ## Decision
 
-All Artemis code is Java 25 on Micronaut 5, and it must run both on the Java virtual machine and as a GraalVM native image.
+All Artemis code is Java 25 on Micronaut 5, and production runs it on the Java virtual machine of Oracle GraalVM 25, the JDK that CR-003 measured.
 
-- The native image is the delivery form. Development and tests run on the virtual machine.
-- No code depends on runtime reflection, runtime class generation or runtime compilation, because a native image has none of them by default.
+- The virtual machine is the delivery form, with the generational Z collector, whose pauses stay under 1 ms. No native image is built.
+- Before a node reports ready, it runs the distance and checksum code until the compiler has optimized it, so the first searches are not slow (DES-001).
+- Code uses compile-time injection and no runtime reflection, as Micronaut expects. It no longer needs to run as a native image.
 - Every module may declare its settings as a configuration record (STD-003 rule 7) and use compile-time injection. Classes that hold logic take what they need in the constructor, so a test builds them without Micronaut.
 - Production runs only on Linux; smari chose this on 2026-12-17. It covers x86-64 and ARM64 (proposed). Windows and macOS are for development. Java cannot sync a directory on Windows, so a power loss there may undo a rename (DES-005).
 
 ## Options considered
 
-- **Java with Micronaut and a native image** — chosen. Dependency injection works at compile time, which a native image needs. The existing build already targets it.
-- **Java on the virtual machine only** — simpler, and its compiler optimizes while running. Rejected because the existing project targets a native image; it stays the fallback if a native image cannot meet REQ-021.
+- **Java with Micronaut on the virtual machine** — chosen. Its compiler optimizes while running: distances in cache run up to 1.75 times faster than in the image, and CRC32C 12 times faster (CR-003).
+- **Java with Micronaut and a native image** — the first choice: fast start and a small process. Rejected by CR-004: it misses the 70% speed rule of CR-003, and it has no Z collector.
 - **Rust or C++** — no garbage collector and direct control of memory. Rejected because the existing code, tests and build are Java.
 
 ## Consequences
 
-- Every library must work in a native image; each ADR that adds one says how that is checked.
+- Libraries no longer need to work in a native image.
 - Large data lives outside the Java heap (ADR-004), so garbage collection pauses stay short.
-- A native image on Windows needs Visual Studio Build Tools, which are not installed yet. Until they are, the native image is untested on this machine.
+- A node starts in seconds, not milliseconds, and its warm-up adds to that. A restart is rare, and REQ-011 AC4 allows 10 s for a shard to move.
+- CRC32C keeps its fast path from the processor, so CR-003's question on the block checksum loses its reason.
+- The build drops the native image options of `node` once this record is approved (CR-004).
 
 ## Open questions
 

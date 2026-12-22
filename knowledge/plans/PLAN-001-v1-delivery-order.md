@@ -6,6 +6,7 @@ status: approved
 owner: smari
 created: 2026-12-18
 links:
+  decisions: [ADR-021, ADR-022]
   requirements: [REQ-009, REQ-014, REQ-021]
   designs: [ARCH-001, DES-001, DES-002, DES-003, DES-004, DES-005, DES-006, DES-007, DES-008, DES-009, DES-010, DES-011, DES-012, DES-013, PRD-001]
   test_specs: [TST-001, TST-002, TST-003, TST-004, TST-005, TST-006, TST-007, TST-008, TST-009, TST-010, TST-011, TST-012, TST-013, TST-014]
