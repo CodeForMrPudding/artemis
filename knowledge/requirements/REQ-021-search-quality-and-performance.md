@@ -2,14 +2,14 @@
 id: REQ-021
 type: requirement
 title: Search quality and performance targets
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-15
 priority: must
 milestone: v1
 links:
   decisions: [ADR-001, ADR-003, ADR-004, ADR-008, ADR-009, ADR-014, ADR-017, ADR-020, ADR-021, ADR-022, ADR-023]
-  requirements: [REQ-004, REQ-006, REQ-009, REQ-010, REQ-013]
+  requirements: [REQ-004, REQ-006, REQ-009, REQ-010, REQ-013, REQ-011]
   designs: [ARCH-001, DES-003, DES-004, DES-005, DES-006, DES-007, DES-010, DES-011, DES-013, PRD-001]
   ux: [UX-001, UX-002]
   test_specs: [TST-003, TST-004, TST-005, TST-006, TST-007, TST-010, TST-011, TST-014, TST-002, TST-008]

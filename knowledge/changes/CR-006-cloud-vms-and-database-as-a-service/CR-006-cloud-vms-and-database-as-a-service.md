@@ -56,7 +56,7 @@ REQ-021 measures every target on one reference cluster of three machines with lo
 | REQ-013 | Checked, unchanged: strong search stays the default; across zones it is what costs the hop to the leader (question 3) |
 | REQ-025 | Checked, unchanged: it covers copies in other regions, later. Zones of one region are failure domains of one cluster, under REQ-011 |
 | REQ-023 | Checked, unchanged now: encryption at rest is a later requirement that a database service would need (question 5) |
-| REQ-009 | AC10: on instance storage, AC1 and AC2 hold for a restart only, and durability rests on the replicas; stopping every machine at once loses the data. On network disks durability holds as now; what changes is the speed |
+| REQ-009 | AC10: on instance storage, AC1, AC2 and AC9 hold for a restart only, and durability rests on the replicas; losing more than one machine at once can lose writes. On network disks durability holds as now; what changes is the speed |
 | REQ-014, REQ-015, REQ-016, REQ-017, REQ-019 | Checked, likely unchanged now. They are what a database service builds on: automation through the administration API, metering, identities, rights and limits for each customer (question 5) |
 
 **Planned for pre-development,** once the targets are set:
@@ -130,13 +130,14 @@ Each has a recommendation, for smari to accept or change.
 | 1 | intake | requirement-fit | I1-6: no line on UX-002 | AGENTS.md Stages | advisory | Fixed: no new operator command, since zones are failure domains |
 | 1 | intake | requirement-fit | I1-7: the write target and the loss of a zone carried no number or "(proposed)" | AGENTS.md Ask, don't guess | advisory | Fixed |
 | 2 | intake | requirement-fit | I2-1 to I2-3: CR-005 conflicts in more files than REQ-021; the `i4i.4xlarge` has half the reference node's cores; the hop between zones had no source | AGENTS.md; REQ-021 | advisory | Fixed. Round 2 verified I1-1 to I1-7 and passed with no blocking findings, so the CR moves to product |
-| 1 | product | requirement-fit | P1-1: on instance storage REQ-009 AC1 and AC2 no longer hold for a lost host, and no requirement said so | REQ-009 AC1, AC2; PRD-001 principle 2 | blocking | Fixed, not reviewed: REQ-009 AC10 states the limit; durability rests on the replicas; stopping every machine loses the data |
-| 1 | product | requirement-fit | P1-2: losing a zone was promised only in a term, with no criterion | REQ-011 AC3; authoring.md | blocking | Fixed, not reviewed: REQ-021 AC12 |
+| 1 | product | requirement-fit | P1-1: on instance storage REQ-009 AC1 and AC2 no longer hold for a lost host, and no requirement said so | REQ-009 AC1, AC2; PRD-001 principle 2 | blocking | Fixed, verified in round 2: REQ-009 AC10 states the limit; durability rests on the replicas; stopping every machine loses the data |
+| 1 | product | requirement-fit | P1-2: losing a zone was promised only in a term, with no criterion | REQ-011 AC3; authoring.md | blocking | Fixed, verified in round 2: REQ-021 AC12 |
 | 1 | product | requirement-fit | P1-3: AC10 and AC11 had no number or unit | authoring.md | advisory | Fixed: 4 ms at p99, and half the rate of AC9 for the whole cluster (proposed); pre-development measures and proposes an edit |
 | 1 | product | requirement-fit | P1-4: the GUIDE-002 warning and the rejoin flow were not carried to later work | AGENTS.md Stages | advisory | Fixed: in the planned table |
 | 1 | product | requirement-fit | P1-5: a paragraph of 4 sentences and a sentence of 26 words in REQ-021 | STD-001 | advisory | Fixed |
 | 1 | product | requirement-fit | P1-6: the machine figures had no source in REQ-021 | lenses.md | advisory | Fixed |
 | 1 | product | requirement-fit | P1-7: no lens applies PRD-001's review rule | lenses.md | advisory | Fixed: ARCH-001 names the check at pre-development, in the planned table |
+| 2 | product | requirement-fit | P2-1 to P2-4: AC10 left out AC9; the loss of more than one machine; REQ-011 not linked from REQ-021; PRD-001's row said AC8 to AC11 | REQ-009 AC9; PRD-001 principle 2 | advisory | Fixed: AC10 names AC9 and the loss of more than one machine; principle 2 points to it; the link and the row. Round 2 verified P1-1 to P1-7 and passed with no blocking findings: REQ-021, REQ-009 and PRD-001 are proposed |
 
 ## Approvals
 
