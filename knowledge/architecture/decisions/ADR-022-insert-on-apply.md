@@ -2,10 +2,10 @@
 id: ADR-022
 type: decision
 title: Insert new records into the graph right after apply and scan the small rest
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-21
-decided:
+decided: 2026-12-22
 links:
   test_specs: [TST-004]
   requirements: [REQ-004, REQ-011, REQ-013, REQ-015, REQ-021]

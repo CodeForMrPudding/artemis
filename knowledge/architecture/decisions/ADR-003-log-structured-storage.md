@@ -2,10 +2,10 @@
 id: ADR-003
 type: decision
 title: Store each shard in a log-structured engine
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-16
-decided:
+decided: 2026-12-22
 links:
   requirements: [REQ-002, REQ-003, REQ-009, REQ-010, REQ-012, REQ-021]
   decisions: [ADR-002, ADR-004, ADR-008, ADR-009, ADR-016, ADR-017, ADR-020, ADR-021]

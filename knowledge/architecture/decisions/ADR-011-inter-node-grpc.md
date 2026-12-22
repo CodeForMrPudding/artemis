@@ -2,10 +2,10 @@
 id: ADR-011
 type: decision
 title: Use gRPC with separate connections between nodes
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-16
-decided:
+decided: 2026-12-22
 links:
   ux: [UX-002]
   requirements: [REQ-011, REQ-012, REQ-015, REQ-018]

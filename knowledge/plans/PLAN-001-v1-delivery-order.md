@@ -2,7 +2,7 @@
 id: PLAN-001
 type: plan
 title: Delivery order inside v1
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-18
 links:

@@ -2,10 +2,10 @@
 id: ADR-010
 type: decision
 title: Serve clients over gRPC only
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-16
-decided:
+decided: 2026-12-22
 links:
   ux: [UX-001, UX-002]
   requirements: [REQ-007, REQ-008, REQ-015, REQ-018]

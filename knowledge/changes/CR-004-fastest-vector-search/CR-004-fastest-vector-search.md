@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: product
 entry_step:
-stage: pre-development
+stage: development
 handoff:
 links:
   requirements: [REQ-004, REQ-005, REQ-006, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-015, REQ-021]
@@ -170,9 +170,8 @@ The step runs at development, after smari approves ADR-001 and merges this stage
 
 Questions 1 to 6 of intake and the eight of the product stage were answered by smari on 2026-12-18 (Decisions). smari accepted AC7's split of 90% and 10% on 2026-12-21, and kept CRC32C the same day. PRD-001 keeps one older question, on delivery milestones, which this CR does not touch.
 
-For pre-development, smari decides:
+smari approved the pre-development stage on 2026-12-22 (Approvals), and with it the virtual machine instead of a native image (ADR-001). Still for smari:
 
-- (smari) **The virtual machine instead of a native image** (ADR-001). This reverses a decision smari approved on 2026-12-18. CR-003's results are the reason.
 - (smari) **Lifting the hold on PLAN-001 step 1.** DES-013 does not change in this CR.
 - (smari) **ADR-009 and ADR-017 become `superseded`** by ADR-021 and ADR-022 when smari approves them.
 - (smari) **AGENTS.md** still names the GraalVM native image under Code rules. Only smari changes that file; it should name the virtual machine once ADR-001 is approved.
@@ -248,6 +247,7 @@ Resolved at pre-development: ARCH-001, TST-014, ADR-017, ADR-009 and DES-004 now
 | Stage | Items | Approved by | Date | How |
 |---|---|---|---|---|
 | product | REQ-021, REQ-013, PRD-001 | smari | 2026-12-21 | in conversation: "Check with a reviewer and continue if there are no more issues", answering the request to approve these three; round 4 passed with no blocking findings |
+| pre-development | ARCH-001, ADR-001, ADR-003, ADR-005, ADR-008, ADR-010, ADR-011, ADR-012, ADR-014, ADR-015, ADR-020, ADR-021, ADR-022, ADR-023, DES-001, DES-002, DES-003, DES-004, DES-005, DES-006, DES-007, DES-008, DES-010, DES-011, DES-013, GUIDE-002, PLAN-001, UX-002, TST-001, TST-002, TST-003, TST-004, TST-005, TST-006, TST-007, TST-008, TST-010, TST-011, TST-013, TST-014 | smari | 2026-12-22 | in conversation: "I approve the pre-development stage", answering the request to approve these items; round 6 passed with no blocking findings |
 
 ## Hand-off
 

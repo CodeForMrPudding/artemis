@@ -2,7 +2,7 @@
 id: DES-008
 type: design
 title: Membership, placement and node removal
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-17
 links:

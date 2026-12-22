@@ -2,7 +2,7 @@
 id: TST-008
 type: test-spec
 title: Membership, placement and node removal — test specification
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-18
 links:

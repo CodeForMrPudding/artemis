@@ -2,10 +2,10 @@
 id: ADR-008
 type: decision
 title: Partition each collection by ranges of a keyed hash
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-16
-decided:
+decided: 2026-12-22
 links:
   requirements: [REQ-004, REQ-010, REQ-012, REQ-021, REQ-028]
   decisions: [ADR-002, ADR-003, ADR-005, ADR-007, ADR-018]
