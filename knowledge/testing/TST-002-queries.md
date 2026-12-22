@@ -7,10 +7,10 @@ owner: smari
 created: 2026-12-18
 links:
   plans: [PLAN-001]
-  requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-013, REQ-017, REQ-022]
+  requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-013, REQ-017, REQ-021, REQ-022]
   designs: [DES-002]
   ux: [UX-001]
-  changes: [CR-002]
+  changes: [CR-002, CR-004]
   tests: []
 ---
 
@@ -73,20 +73,21 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | REQ-008 AC5 | U-13, U-23 |
 | REQ-008 AC7 | U-20 |
 | REQ-008 AC8 | U-21, U-26, I-2 |
-| REQ-009 AC8 | U-10, U-15 |
+| REQ-009 AC8 | U-10, U-15c |
 | REQ-010 AC5 | U-8 |
-| REQ-010 AC6 | U-15 |
+| REQ-010 AC6 | U-15a, U-28 |
 | REQ-011 AC5 | U-10, U-13, I-2 |
 | REQ-011 AC6 | U-18 |
 | REQ-011 AC7 | U-18 |
 | REQ-013 AC1 | U-9, I-1 |
-| REQ-013 AC2 | U-15, I-1 |
-| REQ-013 AC3 | U-15, I-1 |
+| REQ-013 AC2 | U-28, I-1 |
+| REQ-013 AC3 | U-28, I-1 |
 | REQ-013 AC4 | U-9, U-19 |
 | REQ-017 AC7 | U-22 |
 | REQ-022 AC1 | U-5, F-1 |
 | REQ-022 AC2 | U-17, U-19 |
 | REQ-022 AC3 | F-4 |
+| REQ-021 AC2 | U-29, P-5, P-6 |
 
 ## Unit
 
@@ -110,7 +111,7 @@ Unit cases run `query` against fake shard endpoints that give each answer on dem
 | U-12 | Answers: `StaleEpoch` | With a newer epoch, an older one, and the same one during a split | Waits for the map and routes again; tries the leader again; waits with `awaitChange` |
 | U-13 | The flag of a write | `OutcomeUnknown` at once; `AnswerLost` followed by each other error, also `DiskFull`, `QuotaExceeded` and `Overloaded`; the flag set and then the rule of a shard that keeps failing; `COLLECTION_NOT_FOUND` after the flag is set; reads and searches with the same answers | `TIMEOUT` with `outcome_unknown: true` in every write case but `COLLECTION_NOT_FOUND`, which stays; reads and searches never carry the flag |
 | U-14 | Answers: `CollectionNotFound`, `DiskFull`, `QuotaExceeded`, `Overloaded` | Each from the map or the shard | `COLLECTION_NOT_FOUND`; `UNAVAILABLE` naming the shard; `STORAGE_QUOTA_EXCEEDED`; `OVERLOADED`, all at once |
-| U-15 | Searches over shards | Every shard of the collection asked once; strong and bounded consistency; the preference for the local replica, then fewer rows without a graph, then fewer open searches | Only the collection's shards are contacted; the replica picked by the stated order |
+| U-15 | ~~Searches over shards~~ | Retired by CR-004. See U-28 | — |
 | U-15a | A shard answers `StaleEpoch` with a newer epoch | One shard was split while the search ran | Only the new halves of that range are asked; the answers of the other shards are kept |
 | U-15b | A shard answers `StaleEpoch` with an older epoch | One replica is behind | Another replica of that shard is asked |
 | U-15c | `NotServing`, `TooFarBehind`, `Damaged`, `Overloaded`, `NotSent`, `AnswerLost` | Each from one replica, counted at the fake endpoints | Another replica of the shard asked at once; then waits as for key operations |
@@ -128,6 +129,9 @@ Unit cases run `query` against fake shard endpoints that give each answer on dem
 | U-25 | Malformed answers | A replica's answer that does not decode; huge hit counts, key lengths and sizes in an answer, with allocated bytes counted | That replica counts as failed, as for `AnswerLost`; nothing allocated from the huge values |
 | U-26 | Limits of the node | 500 and 501 searches under way for one collection; 1 GiB of shard answers held and one more; 10,000 open calls to other nodes and one more | The 501st search and the request past 1 GiB get `OVERLOADED` at once while other collections are served; the 10,001st call waits in `transport` |
 | U-27 | `ShardEndpoint` checks | A request from a member and from a node that is not one; at the right epoch and at another | Only membership and the epoch are checked; the non-member is refused, the wrong epoch gets `StaleEpoch` |
+| U-28 | Searches over shards | Every shard of the collection asked once; strong and bounded consistency; shards on this node and on two others | A strong search reaches only leaders; each other node gets one message naming its shards; a bounded search prefers the local replica, then the shortest tail, then fewest open searches |
+| U-29 | Hedging | A leader slower than its hedge delay; the follower answers first, and the leader first; a second in which more than 10% would be hedged | The part goes to a whole follower after the delay; the first answer counts and the other is cancelled; the delay is the leader's p95 over 10 s and at least 0.5 ms; no more than 10% are hedged |
+| U-30 | Records with the hits | Vectors or payloads asked for, with k times the largest record at 1 MiB and just above | At 1 MiB they come with the hits and no `fetch` follows; above it, `fetch` asks for the final k |
 
 ## Functional
 
@@ -162,9 +166,11 @@ Budgets of DES-002 (proposed), at p95.
 | Case | Budget | Load | Expected |
 |---|---|---|---|
 | P-1 | Parsing a statement of 1 KiB in 20 µs; of 1 MiB in 20 ms (proposed) | Random valid statements | Within the budgets |
-| P-2 | Plan and merge of a search in 1 ms; merging 100 shards with k = 10 in 100 µs | 100 searches per second on the reference cluster | Within the budgets |
+| P-2 | ~~Plan and merge of a search in 1 ms; merging 100 shards with k = 10 in 100 µs~~ | Retired by CR-004. See P-5 | — |
 | P-3 | Routing a key operation in 10 µs | Puts at 5,000 per second | Within the budget |
-| P-4 | `fetch` of vectors and payloads adds one round trip, inside the 3 ms of ARCH-001 for the network | Searches asking for vectors over several shards | Within the budget |
+| P-4 | ~~`fetch` of vectors and payloads adds one round trip, inside the 3 ms of ARCH-001 for the network~~ | Retired by CR-004. See P-6 | — |
+| P-5 | Plan, send and merge of a search in 0.1 ms at p99; merging 100 shards with k = 10 in 100 µs | One search at a time on the reference cluster | Within the budgets |
+| P-6 | Vectors and payloads that come with the hits add no round trip | Searches asking for vectors, k = 10, records of 3 KiB | Within the budget of P-5 |
 
 ## Use cases
 

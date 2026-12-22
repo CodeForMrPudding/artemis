@@ -8,7 +8,7 @@ created: 2026-12-18
 links:
   requirements: [REQ-002, REQ-009, REQ-010, REQ-011, REQ-012, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020]
   ux: [UX-002]
-  changes: [CR-002]
+  changes: [CR-002, CR-004]
 ---
 
 ## Who this is for
@@ -21,9 +21,11 @@ UX-002 is the full contract: every setting, operation, state and message. This g
 
 ### Plan the nodes
 
-1. **Operating system:** run production on Linux (ADR-001). Windows and macOS are for development only; Windows cannot sync a directory after a rename.
+1. **Operating system and Java:** run production on Linux, with the Java virtual machine of Oracle GraalVM 25 (ADR-001). Windows and macOS are for development only; Windows cannot sync a directory after a rename.
 2. **Disk:** give each node one data directory on a local disk, such as NVMe, with a file system that has hard links, such as ext4 or XFS. Only the user that runs Artemis may read it. Keep at least 120 GiB, so the reserve for compaction fits. Data on disk is not encrypted in v1; use disk encryption where you need it.
-3. **Memory:** set `artemis.storage.memory-mib`, at least 1,024. By default it is half of the machine's memory; the Java heap and waiting writes come on top.
+3. **Memory:** set `artemis.storage.memory-mib`, at least 1,024. By default it is three quarters of the machine's memory. The Java heap and waiting writes come on top: keep the start script's options, and give the heap 4 GiB by setting `JAVA_OPTS=-Xmx4g` (proposed). Use machines of at least 32 GiB: on smaller ones, lower `artemis.storage.memory-mib` so that it, the heap and 2 GiB more fit.
+   - Searches are fastest when every replica's graph fits: about 4 KiB for each vector of 768 dimensions, times the replicas on the node. With 3 nodes and 3 replicas, each node holds every vector once.
+   - When it does not fit, searches get slower, and `artemis_index_vectors_on_disk` shows which shards keep vectors on disk.
 4. **Nodes:** run at least 3 nodes for 3 replicas, the default. Set `artemis.cluster.replication-factor` before the cluster forms: it is read once then and never changes. Give each node a `artemis.cluster.failure-domain` label, such as its zone, when you have several. Use the same number of nodes in each domain, or the smallest domain limits capacity.
 5. **Network:** open three ports on each node:
 
@@ -94,7 +96,8 @@ A node with no seeds forms a cluster of its own. Give every node seeds once the 
 
 ### Monitor and trace
 
-1. Scrape `/metrics` on the monitoring port of every node, in Prometheus format. Watch at least `artemis_requests_total` and `artemis_request_duration_seconds` by operation and code, `artemis_replicas` by state, `artemis_disk_state`, `artemis_lease_valid` and `artemis_node_ready`. DES-011 lists every metric.
+1. Scrape `/metrics` on the monitoring port of every node, in Prometheus format. Watch at least `artemis_requests_total` and `artemis_request_duration_seconds` by operation and code, `artemis_replicas` by state, `artemis_disk_state`, `artemis_lease_valid` and `artemis_node_ready`.
+   For search speed, also watch `artemis_index_tail_rows`, `artemis_writes_held_seconds`, `artemis_index_vectors_on_disk`, `artemis_reads_without_lease_total` and `artemis_search_hedges_total`. DES-011 lists every metric.
 2. Point load balancers and orchestrators at `/health/ready` for readiness, and `/health/live` for liveness.
 3. Collect each node's standard output: one JSON line per event, with `request_id` on every line of a request. The quoted names in this guide, such as "Node ready", are the value of a line's `event` field; its `message` holds the full text.
 4. To trace, set `artemis.observability.trace-endpoint` to an OTLP collector over `https`, and `artemis.observability.trace-sample-rate`, 0.01 by default.
@@ -258,6 +261,8 @@ Every message of UX-002 names its fix. The ones below need more than the message
 | Damage found, no replica | A shard's only copies are damaged | Bring back a node that held it, or drop the collection and load it again |
 | No re-replication target | Shards stay under-replicated | Add a node |
 | Node down | A node is unreachable for 30 s | Restart it, or remove it if it will not return |
+| Puts slow down or end in `TIMEOUT`, while `artemis_writes_held_seconds` rises | The search graph cannot keep up with writes, so shard leaders hold new writes until it catches up (ADR-022) | Spread the load over time, or add nodes. `artemis_index_tail_rows` falls back once it catches up |
+| Readiness says `warming up` | The node is preparing its compiled code after a start, for at most 10 s | Wait; it then reports ready or names the next reason |
 | Recovery refused | 10 credentials with an operator-chosen secret exist | Revoke one, then restart |
 | Recovery secret already used | The setting was used before | Remove it, or set a new value |
 | Certificate reload failed, Authority dropped | A new file is wrong or cut short | Copy the file again; the node keeps its current certificate |

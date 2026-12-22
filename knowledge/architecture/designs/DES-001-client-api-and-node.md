@@ -13,7 +13,7 @@ links:
   standards: [STD-003]
   plans: [PLAN-001]
   test_specs: [TST-001]
-  changes: [CR-002]
+  changes: [CR-002, CR-004]
   code: []
   tests: []
 ---
@@ -194,7 +194,9 @@ flowchart TB
 
 - **Identity never waits for a majority.** A node that knows its identity goes on to the node port and the client port at once. Asking the members (DES-009) goes on in the background; until it ends the node has no lease.
 - **The client port** therefore opens before the replicas, in limited mode. `GetClusterStatus` and `RemoveNode` work while replicas recover (REQ-012 AC12). Other requests get `UNAVAILABLE` until the node is ready.
-- **Ready** when the node has joined, has a lease, and each of its replicas is recovered or reported offline (REQ-015 AC4, AC6). It logs "Node ready" of UX-002, and from then on serves everything.
+- **Warm-up.** Before it reports ready, the node runs the distance, code and checksum functions on generated data. It stops when the compiler has optimized them, or after 10 s (proposed; ADR-001).
+- **Recovered** means, for a replica, that its log is applied, its graph is open (DES-004), and the node's warm-up is done. Readiness reports `warming up` meanwhile (UX-002).
+- **Ready** when the node has joined, has a lease, has warmed up, and each of its replicas is recovered or reported offline (REQ-015 AC4, AC6). A node with no replicas also waits for its warm-up. It logs "Node ready" of UX-002, and from then on serves everything.
 - **No credential yet:** while the cluster has none, every request gets `UNAUTHENTICATED`, and a node without `artemis.security.initial-admin-secret` logs "No first credential" (REQ-016 AC5).
 
 ### Development mode
@@ -299,3 +301,4 @@ On `SIGTERM`, or when the operator stops the service:
 - (smari) Confirm the limits (proposed): deadlines from 1 to 600,000 ms; 10,000 requests and 1 GiB of bodies; 10,000 connections and 256 from one address; handshakes of 5 s, 64 at once.
 - (smari) Confirm also (proposed): 8 KiB of headers, 100 calls on a connection, the HTTP/2 frame limits, 5 minutes idle and 1 hour open, 8 handshakes from one address, 64 MiB of bodies for one credential, 128 MiB kept for cluster admins, and 64 KiB per second.
 - (smari) Confirm the shutdown times (proposed): 10 s for handing over, 30 s for requests, 60 s in all, and the budgets.
+- (smari) Confirm a warm-up of at most 10 s before a node reports ready (proposed).

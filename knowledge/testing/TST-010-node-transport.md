@@ -10,7 +10,7 @@ links:
   requirements: [REQ-008, REQ-011, REQ-012, REQ-014, REQ-018, REQ-021]
   designs: [DES-010]
   ux: [UX-002]
-  changes: [CR-002]
+  changes: [CR-002, CR-004]
   tests: []
 ---
 
@@ -42,6 +42,7 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | REQ-018 AC6 | U-1, U-3d |
 | REQ-018 AC7 | U-3, U-4, U-4b, F-1 |
 | REQ-021 AC3 | P-3 |
+| REQ-021 AC2 | U-16 |
 
 ## Unit
 
@@ -68,6 +69,7 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | U-13 | Readiness table | Changes, removed replicas and a change of leader | Every node ends with the leader's table; a new leader's table is fetched whole |
 | U-14 | Context keys | `artemis-request-id` and `traceparent` of the right form, too long, and of a wrong form | Accepted; or dropped while the call goes on |
 | U-15 | Breaks | Break each connection; a peer that stops answering pings; repeated failures to open again; pings; answers to a ping after 1.9 s and 2 s; connections open 9.9 s and 10 s before they break | Waiting calls fail with `AnswerLost`, calls made while closed with `NotSent`; closed after 2 s without pings; reopened after 100 ms, doubling to 5 s with up to 20% random, from 100 ms again only after 10 s open; a ping each second; closed at 2 s only; the delay starts again from 100 ms only after 10 s open |
+| U-16 | Graph messages | Link batches on the Entries stream; a `rowNames` answer of 100,000 short keys, and of long keys that reach 64 MiB; a graph file in pieces; a search message naming several shards | Each carried as DES-010 says; the long `rowNames` answer stops at 64 MiB and the follower asks for the rest; one answer per search message |
 
 ## Functional
 
@@ -82,7 +84,7 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 |---|---|---|---|
 | I-1 | `transport` and `replication` under load | A follower that stops reading entries, one group whose handler stalls on Control, and a snapshot at full rate | Heartbeats of the other groups stay within 50 ms |
 | I-2 | Members under a flood | Strangers fill all their slots and stall their handshakes | A member that lost its connection opens it again after the delay of U-15, without waiting for a stranger's slot |
-| I-3 | `transport` in a native image | U-1 to U-15 | The same results |
+| I-3 | ~~`transport` in a native image~~ | Retired by CR-004. ADR-001 dropped the native image | — |
 
 ## Security
 
@@ -102,7 +104,7 @@ Budgets of DES-010 (proposed), on the reference cluster.
 | P-1 | A call that does nothing: 200 µs at p95; checks for each message: 2 µs | Steady calls | Within the budgets |
 | P-2 | Heartbeat delay 50 ms at p99, also with a follower that stopped reading; heartbeats of 10,000 groups in one message of about 400 KiB each 200 ms | 10,000 groups to one node | Within the budgets |
 | P-3 | Entries for 5,000 puts per second: 16 MiB per second to each follower, under 5% of a core | REQ-021 AC3 load | Within the budget |
-| P-4 | A snapshot at 50 MiB per second: under 10% of a core on each side | One move | Within the budget, also in a native image |
+| P-4 | A snapshot at 50 MiB per second: under 10% of a core on each side | One move | Within the budget |
 
 ## Use cases
 

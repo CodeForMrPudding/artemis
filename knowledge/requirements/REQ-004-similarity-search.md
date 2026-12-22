@@ -8,7 +8,7 @@ created: 2026-12-15
 priority: must
 milestone: v1
 links:
-  decisions: [ADR-002, ADR-008, ADR-009, ADR-014, ADR-017]
+  decisions: [ADR-002, ADR-008, ADR-009, ADR-014, ADR-017, ADR-021, ADR-022]
   requirements: [REQ-001, REQ-002, REQ-005, REQ-006, REQ-007, REQ-010, REQ-011, REQ-013, REQ-021, REQ-027]
   designs: [ARCH-001, DES-002, DES-003, DES-004, DES-005, DES-007, PRD-001]
   ux: [UX-001]
@@ -17,7 +17,7 @@ links:
   standards: []
   plans: []
   pipelines: []
-  changes: [CR-002]
+  changes: [CR-002, CR-004]
   code: []
   tests: []
 acceptance:

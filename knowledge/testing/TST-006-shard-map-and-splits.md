@@ -10,7 +10,7 @@ links:
   requirements: [REQ-001, REQ-010, REQ-011, REQ-021]
   designs: [DES-006]
   ux: [UX-002]
-  changes: [CR-002]
+  changes: [CR-002, CR-004]
   tests: []
 ---
 
@@ -35,6 +35,7 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | REQ-010 AC6 | U-3 |
 | REQ-011 AC2 | U-5 to U-5d |
 | REQ-021 AC3 | P-1 |
+| REQ-021 AC6 | U-13 |
 
 ## Unit
 
@@ -59,6 +60,7 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | U-11 | Rebuilding the map | A change of the copy with 100,000 shards; a change to one collection | The map equals one built from nothing; unchanged collections keep the same objects |
 | U-11a | Routing during rebuilds | Routing and `awaitChange` threads while copies change 10,000 times | Every lookup sees a whole map of one version: no gap or overlap of ranges |
 | U-12 | A split without a majority | The shard loses its majority during a split | The plan waits; status shows the shard unavailable; the split goes on once the majority is back |
+| U-13 | A new collection's first shards | Create on clusters of 1, 3, 5 and 20 `up` nodes | 1, 3, 5 and 16 first shards with equal ranges of hashes, placed as DES-008 says, in one command |
 
 ## Functional
 

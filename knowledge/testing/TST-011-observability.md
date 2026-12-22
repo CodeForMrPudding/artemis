@@ -10,7 +10,7 @@ links:
   requirements: [REQ-008, REQ-009, REQ-013, REQ-014, REQ-015, REQ-016, REQ-020, REQ-021]
   designs: [DES-011]
   ux: [UX-002]
-  changes: [CR-002]
+  changes: [CR-002, CR-004]
   tests: []
 ---
 
@@ -28,7 +28,7 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | REQ-009 AC9 | F-1, for `artemis_log_sync_duration_seconds` |
 | REQ-013 AC3 | F-1, for `artemis_replication_apply_lag_seconds` |
 | REQ-014 AC7 | U-17 |
-| REQ-015 AC1 | U-1, U-2, U-3, F-1 |
+| REQ-015 AC1 | U-1, U-2, U-3, F-1, U-18 |
 | REQ-015 AC2 | U-5, U-6, F-2 |
 | REQ-015 AC3 | U-10, U-11, F-3 |
 | REQ-015 AC4 | U-13, U-14 |
@@ -61,6 +61,7 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | U-15 | The monitoring port | `/health/live`, `/health/ready` and `/metrics`; another path; a `POST`; a body; start-up and shutdown | The answers of UX-002; 404; 405; the body refused; the port open before the node joins and closed last |
 | U-16 | Limits of the port | 64 connections and a 65th; 8 from one address and a 9th; headers of 8 KiB and 8 KiB + 1; a request complete at 1.9 s and at 2.1 s; a connection idle for 1.9 s and 2.1 s; 1,000 scrapes in one second; a slow render | The 65th and 9th connections closed at once; the large headers refused; the late request and the idle connection closed; a render counter rises once each second; probes answered during a slow render |
 | U-17 | Settings | Each rule of DES-011 on both sides: ports 0, 1, 65,535, 65,536 and `abc`; rates −0.1, 0, 1, 1.1 and `abc`; endpoints empty, `http`, `https` and another scheme; a port in use | Valid values accepted; others stop start-up with "Invalid setting value" |
+| U-18 | Metrics of CR-004 | Inserts, a full tail, held writes, index memory and vectors on disk, reads without a lease, hedged searches | `artemis_index_tail_rows`, `artemis_index_memory_bytes`, `artemis_writes_held_seconds`, `artemis_reads_without_lease_total` and `artemis_search_hedges_total` equal the true values; histograms use the buckets of DES-011, from 25 µs |
 
 ## Functional
 
@@ -75,7 +76,7 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | Case | Components or systems | Checks | Expected |
 |---|---|---|---|
 | I-1 | Every module and `observability` | Block standard output during load | Requests and replicas go on; the queue stays within 16 MiB; dropped lines counted by reason |
-| I-2 | `observability` in a native image | U-1 to U-17 and F-1 to F-3, including the connection handler of the port | The same results (ADR-015) |
+| I-2 | ~~`observability` in a native image~~ | Retired by CR-004. ADR-001 dropped the native image | — |
 | I-3 | Traces under load | Load at sample rate 1 against an endpoint that is down, and against one that never answers | Requests keep the budgets of P-1; at most 2,048 spans wait; memory stays flat; spans dropped and counted |
 
 ## Security
@@ -105,5 +106,5 @@ Budgets of DES-011 (proposed).
 ## Test data and environments
 
 - An OTLP collector in the test, and a slow and a failing one.
-- Three nodes in one test process; the native image build.
+- Three nodes in one test process.
 - Marker strings for collection names, keys, values and secrets, made for the run; no real data.

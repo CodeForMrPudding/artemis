@@ -8,12 +8,12 @@ created: 2026-12-17
 links:
   ux: [UX-002]
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-015, REQ-019, REQ-020, REQ-021, REQ-023]
-  decisions: [ADR-001, ADR-003, ADR-004, ADR-008, ADR-016, ADR-017, ADR-018, ADR-020]
+  decisions: [ADR-001, ADR-003, ADR-004, ADR-008, ADR-016, ADR-017, ADR-018, ADR-020, ADR-021, ADR-022]
   designs: [ARCH-001, DES-001, DES-003, DES-004, DES-006, DES-007, DES-008, DES-009, DES-010, DES-011, DES-013]
   standards: [STD-003]
   plans: [PLAN-001]
   test_specs: [TST-005]
-  changes: [CR-002]
+  changes: [CR-002, CR-003, CR-004]
   code: [tools/log-model/log_model.py, tools/storage-model/storage_model.py]
   tests: []
 ---
@@ -256,6 +256,7 @@ Each record in a memtable or segment is visible from the position that wrote it.
 3. For a `Put` or event, it adds the new record to the memtable.
 4. It marks the old record as gone at this position.
 5. It updates the count of records and bytes: plus the new size, minus the old one (DES-013).
+   Then it tells `index` what the entry added and made gone (Work for the index), so the rows are there before readers see the position.
 6. It publishes the new applied position. Readers see the entry from then on. The position and the links of the skip list are written with release and read with acquire semantics. A reader therefore never reaches a record that is written only in part.
 
 Before a batch is applied, the blocks that its lookups need are read together. Replacing a record needs its key from `records`, and one read after the other would be too slow.
@@ -283,7 +284,6 @@ Encryption at rest (REQ-023) will need more data for each block. It gets a new f
 | `keys` | For each row, its `order`. Then, for each row, where its part in `records` starts |
 | `records` | For each row, everything of DES-013 except the vector: header, key, metadata, payload |
 | `vectors` | For each row, its vector. A vector never crosses the end of a block; the bytes that are left there are zeros. Then, for each row, its magnitude |
-| Files of `index` | Codes, filter lists and graphs (DES-004) |
 
 Row r has the same number in every file. With 768 dimensions, a block holds 21 vectors and 1.6% of it stays empty. The worst case is 20%, for example with 3,277 dimensions.
 
@@ -308,10 +308,10 @@ The manifest says which files belong to the replica. Everything else in `segment
 **A manifest always describes the shard at its flushed position F, whoever writes it.** Bits, counts and the state of `replication` are those at F. Marks with a later position stay in memory only, because the log repeats them after a crash.
 
 - Only a flush, a split, a snapshot and `clear` change F.
-- Compaction and new index files keep F, the counts and the state of the manifest before. Compaction takes over that manifest's bits under the new row numbers.
+- Compaction keeps F, the counts and the state of the manifest before. Compaction takes over that manifest's bits under the new row numbers.
 - Without this rule, a crash would apply an entry again whose mark is already on disk. The old size would not be subtracted, and this replica would count more than the others.
 
-All changes run one after another: flush, compaction, new index files, split, snapshot and `clear`. Before the last two, the background work of the replica stops. Each change writes a complete new manifest. With 10 million rows the bits take 1.25 MB.
+All changes run one after another: flush, compaction, split, snapshot and `clear`. Before the last two, the background work of the replica stops. Each change writes a complete new manifest. With 10 million rows the bits take 1.25 MB.
 
 ### Flush
 
@@ -339,11 +339,10 @@ The third rule is what meets REQ-002 AC11. Without it, a shard that lost half it
 
 1. Compaction reads the segments as the manifest describes them. It leaves out only rows that the manifest marks as gone, and rows outside the range in the manifest. A row that is gone only in memory is copied, because a crash may bring it back.
 2. It writes the new segment, and notes for each old row its new number.
-3. `index` builds graph and filter lists for the new segment. The old segments serve searches until then.
-4. A new manifest replaces the old segments by the new one. Rows that the latest manifest marks as gone are marked in the new segment too. Marks in memory move to its table, under the new row numbers.
-5. The old files are deleted after the last reader.
+3. A new manifest replaces the old segments by the new one. Rows that the latest manifest marks as gone are marked in the new segment too. Marks in memory move to its table, under the new row numbers.
+4. The old files are deleted after the last reader.
 
-**Limits:** compaction uses a fixed group of threads, a quarter of the cores (proposed). It writes at most 200 MiB per second on each node (proposed), and works on one job for each shard at a time. `index` can hold back new jobs when too many records have no graph (ADR-017). Compaction reads past the cache, so it does not push out blocks that searches need. It verifies the checksum of every block it reads, so damage is never copied under a new checksum.
+**Limits:** compaction uses a fixed group of threads, a quarter of the cores (proposed). It writes at most 200 MiB per second on each node (proposed), and works on one job for each shard at a time. Compaction reads past the cache, so it does not push out blocks that searches need. It verifies the checksum of every block it reads, so damage is never copied under a new checksum.
 
 ### Work for the index
 
@@ -351,11 +350,11 @@ The third rule is what meets REQ-002 AC11. Without it, a shard that lost half it
 
 | Operation | Input | Result |
 |---|---|---|
-| `build` | A view of the new segment, and an `IndexOutput`. After a compaction also the old segments, with the new number of each row | It writes files with `IndexOutput.newFile(type)`, a `BlockFileWriter`. `IndexOutput.publish()` adds the finished ones to the manifest. It may do so in several steps, for example filter lists first. Files for a segment that is no longer in the manifest are deleted |
-| `mayCompact` | Shard, segments of the job | Yes or no |
-| `check` | A file that came with a snapshot | Nothing, or `CorruptRecordException` |
+| `applied` | Shard, position, each record the entry added as a `RecordView`, each key whose record it made gone | Nothing. It runs on the applying thread, before the position is published (step 6) |
+| `opened`, `closed` | Shard and its first view; shard | Nothing. `index` builds or drops the shard's index (DES-004) |
+| `checkpointFile` | Shard | A `BlockFileWriter` for a new checkpoint, and a way to replace the old one with it, synced and renamed |
 
-After a flush the segment is visible at once. Codes and filter lists follow, and a graph if no merge comes first (DES-004). After a compaction the new segment becomes visible with its graph. If `build` fails, the segment stays without those files, and the attempt is repeated after 1 minute (proposed). `build` stops when the replica closes.
+`applied` must not fail: `index` handles its own errors and reports them. Its work is a few microseconds for each record, mostly the code (ADR-022). Segments hold no files of `index`; flush and compaction never wait for it (ADR-021).
 
 ## Reading
 
@@ -373,7 +372,7 @@ The bits have no positions, so a flush never changes them in place. It makes new
 |---|---|
 | `position` | P |
 | `get` | The record for a hash and key, copied into memory of the caller, or nothing |
-| `segments` | For each one: the first and last row inside the range, `isVisible(row)`, and a `BlockReader` for each of its files, also those of `index`. Every row that a graph finds is tested with `isVisible` |
+| `segments` | For each one: the first and last row inside the range, `isVisible(row)`, and a `BlockReader` for each of its files |
 | `memtables` | The visible records of each, as `RecordView` (DES-013) |
 | `scan` | All visible records, sorted by `order`, then key |
 
@@ -389,8 +388,8 @@ Reading fails with `Damaged`, `IOException`, or `Overloaded` when no block becom
 |---|---|
 | One eighth | Supply for memtables |
 | One sixteenth, at most 256 MiB | Last entries of the logs |
-| One eighth | Graphs while they are built (DES-004) |
-| The rest | Block cache |
+| What the shards on the node need, at most three quarters | The live graphs of `index`: codes, links, keys, row entries and full vectors (DES-004) |
+| The rest, at least one sixteenth | Block cache |
 
 Not included are the Java heap and the writes that wait, up to 64 MiB for each busy shard (DES-007). Measurements decide how much memory GUIDE-002 recommends in total.
 
@@ -448,7 +447,7 @@ Counts of each half come from `keys` and the marks, without reading records. Eac
 
 ## Snapshots
 
-A snapshot is a manifest and the files it names. It includes the graphs that exist (ADR-003).
+A snapshot is a manifest and the files it names (ADR-003). It holds no graph; `index` gets the leader's graph separately (DES-004).
 
 **Sending:** `openSnapshot` flushes, then keeps the files of that manifest until it is closed. It returns the manifest and, for each file, its type, size and checksum. The files are read in pieces of up to 1 MiB (proposed). The caller decides how fast it reads them; DES-008 divides the rate that the operator allows (REQ-012 AC4).
 
@@ -484,7 +483,7 @@ The number of rows must fit the size of `keys` and of the bits, before memory is
 | `LOW` | Less than 12 GiB or 10% of the disk is free, whichever is smaller | Shard leaders on this node hand over or refuse puts (DES-007). Deletes, audit events and everything a follower receives go on. No snapshot is accepted |
 | `FULL` | Less than 2 GiB or 2% is free, whichever is smaller | Every `append` fails with `DiskFull`, also of deletes and on followers, except for the cluster records. No compaction starts. Flushes go on, because they let log files be deleted |
 
-- On a disk of 120 GiB or more, the space between the two limits is 10 GiB. That is enough to compact one shard at the split threshold, with its graph.
+- On a disk of 120 GiB or more, the space between the two limits is 10 GiB. That is enough to compact one shard at the split threshold.
 - At `LOW`, compaction prefers the job that frees the most and starts only one that fits. On a smaller disk a large shard may have none, and the state then lasts until space is freed in another way.
 - A follower that gets `DiskFull` confirms nothing and asks again every second (proposed). It counts as a replica that is behind.
 - The cluster records may use the last part, because removing a collection or a node goes through them.
@@ -517,7 +516,7 @@ Each file is read completely and checked once in 7 days, at no more than 20 MiB 
 |---|---|---|
 | Crash or power loss at any step | The next start finds the state before or after that step. See the table below | The report |
 | Damaged block in `keys`, `records` or `vectors` | Logs file and offset. The replica is marked and filled again (DES-007) | `Damaged` |
-| Damaged index file | Drops that file from the manifest, and `index` builds it again. Searches compare these rows exactly until then | Nothing |
+| Damaged checkpoint of `index` | Reports it; `index` starts without it (DES-004) | Nothing |
 | A read fails | Tries once more after 100 ms (proposed). A second failure counts as damage of that file | `Damaged` |
 | A file cannot be opened because too many are open, or memory is short | Nothing is wrong with the data, so this is not damage. `apply` stops before the entry, and the applied position stays | `IOException`. `query` tries another replica, and `replication` repeats `apply` after 100 ms (proposed) |
 | Damaged manifest or log | Reports it at the start | `Damaged` in the report |
@@ -571,7 +570,7 @@ All budgets are proposed, on the reference cluster of REQ-021 with 768 dimension
 | Compaction from 64 MiB to 8 GiB, in steps of 4 | up to 4 × |
 | Together | about 110 MiB per second for each busy shard, without graphs |
 
-**Checksum speed** is 21 GB per second for a block on a Java virtual machine (measured once on a development machine, 2026-12-17). A native image may be slower. The first change to this module measures it there, together with the cache.
+**Checksum speed** is 21 GB per second for a block on a Java virtual machine (measured once on a development machine, 2026-12-17). A native image reached only about 2 GB per second (CR-003), one reason production runs on the virtual machine (ADR-001).
 
 ## Testing
 
@@ -593,7 +592,7 @@ All budgets are proposed, on the reference cluster of REQ-021 with 768 dimension
 | Sync policies | REQ-009 AC5, AC7 | Count syncs; hold back a sync and see that `append` waits |
 | Full disk | ARCH-001 Failure handling | A simulated disk that fills up at every step; then space returns |
 | Bad snapshots | ARCH-001 Security | One refused snapshot for each check |
-| Budgets | REQ-021 AC3; REQ-015 AC1 | Benchmarks on the virtual machine and in a native image |
+| Budgets | REQ-021 AC3; REQ-015 AC1 | Benchmarks on the virtual machine |
 
 **The crash simulator** replaces `Disk` by a model in memory. It records every write, sync, rename and deletion.
 
@@ -611,7 +610,7 @@ All budgets are proposed, on the reference cluster of REQ-021 with 768 dimension
 | `refill`, with a split | 4, 1, 1 | 483,254, all | No failure |
 
 - Nine cases named `broken-...` contain one deliberate mistake each, and the program finds a failure in every one. Among them are S1-B1, S2-B1 and S2-B2 of the reviews in CR-002.
-- Not covered: the order of syncs inside a step, the log, index files, several views, and events that are removed by age. The crash simulator covers these with the real code.
+- Not covered: the order of syncs inside a step, the log, checkpoints of `index`, several views, and events that are removed by age. The crash simulator covers these with the real code.
 - It runs again after every change to these steps.
 
 ## Open questions
@@ -622,12 +621,12 @@ All budgets are proposed, on the reference cluster of REQ-021 with 768 dimension
 - (smari) Confirm the assumption that a disk writes a sector of 512 bytes completely or not at all. It has no source yet. If it does not hold, an interrupted write is reported as damage, and the replica is filled again.
 - (smari) Confirm the sizes of the log (proposed): files from 256 KiB to 64 MiB, with the next one prepared at half, and groups of at most 3 MiB.
 - (smari) Confirm 8 MiB of log entries in memory for each shard (proposed).
-- (smari) Confirm the shares of the memory and its steps (proposed): one eighth, one sixteenth, one eighth and the rest, taken in steps of 64 MiB.
+- (smari) Confirm the shares of the memory and its steps (proposed): one eighth, one sixteenth, up to three quarters for `index`, and the rest, taken in steps of 64 MiB.
 - (smari) Confirm the numbers for memtables (proposed): pieces of 2 MiB, and a flush when three quarters of the supply are used.
 - (smari) Confirm the other sizes (proposed): 64 MiB of replication state, flush of shards without records after 64 MiB of log, and pieces and reads in advance of 1 MiB.
 - (smari) Confirm these times (proposed): closing group after 1 s, sync after half an interval, flush after 10 minutes, warning about a view after 60 s.
 - (smari) Confirm the retries (proposed): a read and `apply` after 100 ms, and a follower on a full disk after 1 s.
-- (smari) Confirm also (proposed): a new file after 10 s and three times, deletions and graphs after 1 minute.
+- (smari) Confirm also (proposed): a new file after 10 s and three times, deletions after 1 minute.
 - (smari) Confirm these rates (proposed): a check every 7 days at 20 MiB per second, and compaction at 200 MiB per second on a quarter of the cores.
 - (smari) Confirm these counts (proposed): 4 segments for a merge, a factor of 4 between their sizes, and shards opened at a time for half the cores.
 - (smari) Confirm also (proposed): 8 held blocks, 4,000 open files, three misses before halving, and the limits of a snapshot.

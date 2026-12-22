@@ -11,7 +11,7 @@ links:
   designs: [ARCH-001, DES-001, DES-003, DES-005, DES-008, DES-009, DES-010, DES-011, DES-012, PRD-001]
   test_specs: [TST-001, TST-003, TST-005, TST-006, TST-007, TST-008, TST-009, TST-010, TST-011, TST-012, TST-014]
   guides: [GUIDE-002]
-  changes: [CR-002]
+  changes: [CR-002, CR-004]
 ---
 
 ## Users and goals
@@ -100,7 +100,7 @@ Settings come from the node's `application.yml` and environment variables, where
 | `artemis.storage.data-dir` | `data` in `StorageConfiguration`; the node's `application.yml` sets `./data` | Directory for this node's data |
 | `artemis.storage.sync-policy` | `per-write` | `per-write` or `interval` (REQ-009 AC5) |
 | `artemis.storage.sync-interval-ms` | `10` | Interval between syncs under `interval`, 1 to 1000 (REQ-009 AC5, AC7) |
-| `artemis.storage.memory-mib` | half of the machine's memory | Memory for recent writes and for data read from disk, 1024 or more. The node needs the Java heap and waiting writes on top of it (DES-005) |
+| `artemis.storage.memory-mib` | three quarters of the machine's memory | Memory for recent writes, for data read from disk, and for the search graphs of the node's shards; 1024 or more. The node needs the Java heap and waiting writes on top of it (DES-005) |
 | `artemis.client.address` | `0.0.0.0:7700` | Address and port for clients (ADR-010) |
 | `artemis.cluster.node-id` | none; `node-1` for a one-node cluster in development mode | Name of this node, unique in the cluster: 1 to 64 ASCII letters, digits, '_' or '-', starting with a letter (REQ-018 AC6) |
 | `artemis.cluster.address` | `0.0.0.0:7701` | Address and port for other nodes (ADR-011) |
@@ -172,7 +172,7 @@ Administration operations are synchronous: the response arrives once the change 
 | `ListStorageQuotas` | `quotas: []` when none is set | Waits for the read only | Common errors | Every quota in force with its use |
 | `ReadAuditLog` | `events: []` for a window with no events | Waits for the read only | `INVALID_ARGUMENT` (`since` after `until`, or a bad `limit` or `cursor`); `UNAVAILABLE` while audit storage has no majority | Events in time order, one page at a time |
 | `/health/live` | Not applicable: always has an answer | Not applicable: answers at once | No response means the process is not running | 200 |
-| `/health/ready` | 200 on a node that holds no shards | 503 `recovering shards: {n} of {total} done` | 503 `not joined: {reason}`, the reason being `seeds unreachable`, `certificate refused`, `node id in use`, `no longer a member` or `cluster records have no majority`; 503 `not serving: cluster records cannot be confirmed` on a node that had joined. `GetClusterStatus` and `RemoveNode` still work there (O14). 503 `shutting down` while the node stops, and 503 `certificate expired` | 200; the body lists, by shard id, shards that are offline because they are damaged with no healthy replica |
+| `/health/ready` | 200 on a node that holds no shards, once its warm-up is done | 503 `warming up`, then `recovering shards: {n} of {total} done` | 503 `not joined: {reason}`, the reason being `seeds unreachable`, `certificate refused`, `node id in use`, `no longer a member` or `cluster records have no majority`; 503 `not serving: cluster records cannot be confirmed` on a node that had joined. `GetClusterStatus` and `RemoveNode` still work there (O14). 503 `shutting down` while the node stops, and 503 `certificate expired` | 200; the body lists, by shard id, shards that are offline because they are damaged with no healthy replica |
 | `/metrics` | Families with no samples yet appear with no values | Not applicable: answers at once | No response means the process is not running | Metrics text |
 | Node start-up | A new data directory starts with no shards | Log line per shard recovered | Start-up stops with the setting or file named (messages below) | `Node {id} ready` log line |
 | Node down (O6) | A node that held no replicas leaves nothing to rebuild | `under_replicated_shards` falls as replicas are rebuilt | No node can take the replicas: shards stay under-replicated and the log says so | `under_replicated_shards: 0` |
@@ -264,7 +264,7 @@ Every administration operation can also return the common errors of UX-001. A ca
 ## Open questions
 
 - (smari) Confirm ports 7700 and 7701 (proposed).
-- (smari) Confirm `artemis.storage.memory-mib`, with half of the machine's memory as default and 1024 as minimum (proposed).
+- (smari) Confirm `artemis.storage.memory-mib`, with three quarters of the machine's memory as default and 1024 as minimum (proposed). Search graphs live in it since CR-004.
 - (smari) Is a command-line tool for operators wanted in v1, wrapping these operations? This specification assumes the API alone.
 - (smari) Confirm the setting names, defaults and allowed ranges, endpoint paths and port 9090, operation names, audit operation and outcome values, and the length of 32 to 256 bytes for the initial and recovery secrets (all proposed).
 - (smari) Credentials and permissions are managed through this API (proposed), not configuration files, except the first credential (O0) and recovery (O15).

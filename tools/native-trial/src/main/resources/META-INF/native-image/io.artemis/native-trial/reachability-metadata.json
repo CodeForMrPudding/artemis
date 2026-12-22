@@ -1,0 +1,10 @@
+{
+  "reflection": [
+    {
+      "type": "java.util.concurrent.atomic.LongAdder",
+      "methods": [
+        { "name": "<init>", "parameterTypes": [] }
+      ]
+    }
+  ]
+}

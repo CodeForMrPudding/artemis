@@ -10,7 +10,7 @@ links:
   designs: [ARCH-001]
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020, REQ-021, REQ-022, REQ-023, REQ-024, REQ-025, REQ-026, REQ-027, REQ-028]
   ux: [UX-001, UX-002]
-  changes: [CR-002]
+  changes: [CR-002, CR-004]
 ---
 
 ## What Artemis is
@@ -60,6 +60,7 @@ This document turns `spec.md` sections 1 to 4 into the product definition. The a
 2. **Acknowledged means durable.** A write is acknowledged only once it will survive the failures REQ-009 and REQ-011 name.
 3. **No silent wrong answers.** Damaged data, unavailable shards and approximate results are always reported as such (REQ-009 AC3, REQ-011 AC6, REQ-004 AC11).
 4. **Built from the ground up.** Similarity search (`spec.md` section 1), storage and consensus (ADR-002) are written here, so their behavior is known and testable end to end.
+5. **The fastest vector database.** An LLM's search returns almost at once, and Artemis searches and loads data faster than the systems REQ-021 compares it with. When two designs differ in speed, the faster one wins. Speed gives way to principles 2 and 3: an acknowledged write stays durable, and no answer is silently wrong.
 
 ## Non-goals
 

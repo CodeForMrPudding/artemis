@@ -13,7 +13,7 @@ links:
   standards: [STD-003]
   plans: [PLAN-001]
   test_specs: [TST-003]
-  changes: [CR-002]
+  changes: [CR-002, CR-004]
   code: [tools/math-trial/MathTrial.java]
   tests: []
 ---
@@ -115,11 +115,11 @@ Register k of width W holds lanes k·W to k·W + W − 1. The steps of the tree 
 
 **Known answers.** The build stores the bits that the plain version gives on 64 fixed pairs of vectors (proposed). The pairs cover all four metrics and every remainder from 0 to 31 after the last full group of 32. Some have products below the smallest normal float32. At start `math` runs the chosen implementation and the plain one on them and compares both with the stored bits. A processor or library that flushes small numbers to zero is found this way, because both versions would differ from the stored bits.
 
-**Again while running.** On a Java virtual machine, the Vector API first runs as plain Java, and only later as compiled code. The check therefore runs again every 10 minutes (proposed), when the compiled code serves; it takes under 1 ms. A native image is compiled ahead of time, so its first check already tests the code that serves.
+**Again while running.** On a Java virtual machine, the Vector API first runs as plain Java, and only later as compiled code. The check therefore runs again every 10 minutes (proposed), when the compiled code serves; it takes under 1 ms.
 
 | Case | What `math` does |
 |---|---|
-| The Vector API is missing: a virtual machine without `--add-modules jdk.incubator.vector`, or a native image without `-H:+VectorAPISupport` | Uses the plain version and logs a warning |
+| The Vector API is missing: a virtual machine without `--add-modules jdk.incubator.vector` | Uses the plain version and logs a warning |
 | The chosen implementation differs from the stored bits | Uses the plain version and logs an error |
 | The plain version differs from the stored bits | Start-up stops with "Distance check failed" of UX-002. This node would score differently from the others (REQ-004 AC6) |
 | A width below 128 bits | Uses the plain version |
@@ -214,8 +214,8 @@ The code of a query follows the same rules. Under `manhattan` it uses the scale 
 ## Constraints
 
 - ADR-014: the Vector API, the fixed shape, the plain version, whole numbers for codes, the fallback, and magnitudes in float64.
-- ADR-004: little-endian; no shared arenas, which the Vector API needs in a native image.
-- ADR-001: Java 25 and native image; no code loaded at run time.
+- ADR-004: little-endian; no shared arenas, which the Vector API needed in a native image.
+- ADR-001: Java 25 on the virtual machine; no code loaded at run time.
 - ARCH-001: `math` uses no other module, except `observability`, and runs on its callers' threads.
 - STD-003 for code.
 
@@ -261,13 +261,13 @@ Budgets for one comparison at 768 dimensions (proposed):
 | Fallback | 2 µs |
 | Comparison at start | 1 ms in total |
 
-**Not measured:** a native image, ARM, 512-bit hardware, and a fallback that uses the Vector API in float64. ADR-014 asks the first change of `math` to measure the native image. A poor result there reopens ADR-014 and ADR-004.
+**Not measured:** ARM, 512-bit hardware, and a fallback that uses the Vector API in float64. CR-003 measured a native image, and ADR-001 no longer uses one.
 
 ## Testing
 
 | What | Criteria | How |
 |---|---|---|
-| The same bits | REQ-004 AC6, AC10; ADR-014 | Each implementation against the plain one: dimensions from 1 to 4,096 with every remainder after 32, six kinds of data. On x86 with 256 and 512 bits and on ARM, on the virtual machine and in a native image |
+| The same bits | REQ-004 AC6, AC10; ADR-014 | Each implementation against the plain one: dimensions from 1 to 4,096 with every remainder after 32, six kinds of data. On x86 with 256 and 512 bits and on ARM, on the virtual machine |
 | Error bound | REQ-005 AC5 | Against the float64 reference at 1, 768 and 4,096 dimensions, with the six kinds of data of the trial. Each error is below its bound in the table |
 | Fallback | REQ-005 AC5 | Both sides of each limit: overflow in a product and in a sum; for `dot` and `cosine` ‖a‖ · ‖b‖ just above and below 2⁻¹⁰⁰; for `l2` the sum of squares just above and below 2⁻¹⁰⁰, and equal vectors |
 | Scores and order | REQ-005 AC1, AC2 | Each metric on small vectors with scores worked out by hand; better is higher or lower as the table says; −0.0 equals 0.0 |
@@ -279,7 +279,7 @@ Budgets for one comparison at 768 dimensions (proposed):
 | Names of metrics | REQ-005 AC1; UX-001 | `Metric.parse` in any case; an unknown name gives empty |
 | Broken preconditions | STD-003 rule 3 | Different dimensions, magnitude 0 under cosine, a distance that is not a number: `IllegalArgumentException`; an offset past the segment: `IndexOutOfBoundsException` |
 | Estimates | DES-004 | Each formula of `Codes.estimate`, also the added component of `dot`, against the same distance from vectors whose components are whole multiples of the scale |
-| Budgets | REQ-021 AC2, AC3 | The table above, on the virtual machine and in a native image |
+| Budgets | REQ-021 AC2, AC3 | The table above, on the virtual machine |
 
 ## Open questions
 

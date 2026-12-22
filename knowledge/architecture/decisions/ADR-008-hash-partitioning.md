@@ -5,14 +5,14 @@ title: Partition each collection by ranges of a keyed hash
 status: approved
 owner: smari
 created: 2026-12-16
-decided: 2026-12-18
+decided: 2026-12-22
 links:
   requirements: [REQ-004, REQ-010, REQ-012, REQ-021, REQ-028]
   decisions: [ADR-002, ADR-003, ADR-005, ADR-007, ADR-018]
   designs: [ARCH-001, DES-005, DES-006, DES-009, DES-013]
   standards: []
   plans: []
-  changes: [CR-002]
+  changes: [CR-002, CR-004]
 ---
 
 ## Context
@@ -25,7 +25,7 @@ A record belongs to the shard that owns the range containing the 64-bit hash of 
 
 - **Hash:** the first 64 bits of HMAC-SHA-256 from the JDK, with a random 256-bit secret per collection. The secret is stored in the cluster records (ADR-007) and never changes during the life of the collection.
 - **Ranges:** each shard owns one continuous range of hash values. "Neighbouring" in REQ-028 AC1 means neighbouring ranges.
-- **Start:** a new collection has one shard that owns everything.
+- **Start:** a new collection has one shard for each `up` node, at most 16 (proposed), with equal ranges (DES-006). CR-004 changed this from one shard, so that writes reach every node's leaders at once.
 - **Split:** the range is cut where half the data lies on each side.
 - **Order on disk:** records are stored by hash, then by key. A split therefore gives each half one continuous part of every segment, and both halves share the files until compaction separates them.
 - **Search** contacts every shard of the collection (REQ-010 AC6).

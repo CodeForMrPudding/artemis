@@ -8,12 +8,12 @@ created: 2026-12-17
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-013, REQ-017, REQ-022]
   ux: [UX-001]
-  decisions: [ADR-010, ADR-011, ADR-017]
+  decisions: [ADR-010, ADR-011, ADR-017, ADR-022, ADR-023]
   designs: [ARCH-001, DES-001, DES-003, DES-004, DES-006, DES-007, DES-010, DES-011, DES-013]
   standards: [STD-003]
   plans: [PLAN-001]
   test_specs: [TST-002]
-  changes: [CR-002]
+  changes: [CR-002, CR-004]
   code: []
   tests: []
 ---
@@ -158,11 +158,11 @@ Without the flag, and for reads and searches, the answer follows the last thing 
 
 ### Searches
 
-1. The node finds all shards of the collection (DES-006) and picks one replica of each.
-2. It sends each the search plan with a search id, k, the filter and the options.
+1. The node finds all shards of the collection (DES-006) and picks one replica of each (below).
+2. It groups the shards by the node of the picked replica. Each other node gets one message with the search plan, a search id, k, the filter, the options and its shards. Shards on this node are searched directly, at the same time.
 3. Each replica checks its right to serve and the epoch at its read position (DES-007). It searches its view (DES-004), and returns its best k by score and then key. Each hit has key, score and metadata (REQ-004 AC9).
 4. The node merges as below.
-5. If the request asked for vectors or payloads and more than one shard answered, the node fetches them for the final k only (`fetch`). It asks the shards that found them. Each replica keeps its view for this, so the fetched record is the one that was scored.
+5. If the request asked for vectors or payloads, they usually come with the hits. Each shard sends them for its own hits when their sizes together are at most 256 KiB (proposed); it knows them after its search. Otherwise it sends only the sizes, and the node fetches the missing ones for the final k (`fetch`). It asks the shards that found them. Each replica keeps its view for this, so the fetched record is the one that was scored.
 
 **Kept views.** The key of a kept view is the sending node's member number, its start number and the search id. Two searches therefore never share one. A view is released after `fetch`, when the search is cancelled or fails, or after 5 s (proposed). A node keeps at most 1,000 such views, and at most 100 for one sending node (proposed); beyond that a search keeps none, and its `fetch` gets `Expired`. A search whose `fetch` gets `Expired` is repeated once on that shard, and then ends by the rules of "Errors at the deadline".
 
@@ -170,10 +170,12 @@ Without the flag, and for reads and searches, the answer follows the last thing 
 
 | Consistency | Replica |
 |---|---|
-| `strong` (default) | Any whole replica. It confirms a read position with its leader (DES-007) |
+| `strong` (default) | The shard's leader, which answers under its lease (ADR-023). A whole follower only as a hedge, or when the leader fails; it confirms a read position with the leader (DES-007) |
 | `bounded` | Any whole replica. It decides itself whether its read position is younger than 1 s, and asks the leader otherwise (REQ-013 AC3; DES-007) |
 
-Among those, the node prefers the replica on its own node. Next it prefers the one with the fewest rows without a graph in the readiness table (ADR-017). Last, it takes the one with the fewest of its searches still open.
+For a bounded search, and among followers, the node prefers the replica on its own node. Next it prefers the one with the shortest tail of rows not yet in its graph, from the readiness table (ADR-022). Last, it takes the one with the fewest of its searches still open.
+
+**Hedging.** When a leader has not answered a strong search after the hedge delay, the node sends the same shard's part to a whole follower on another node. The first answer counts, and the other is cancelled. The delay is the p95 of that leader's answers over the last 10 s, and at least 0.5 ms (proposed). At most 10% of a node's searches are hedged in any second (proposed), so a slow cluster is not loaded twice.
 
 **When a shard fails:**
 
@@ -244,10 +246,10 @@ The tables above say what each answer causes. In addition:
 | What | Budget at p95 (all proposed) |
 |---|---|
 | Parsing a statement of 1 KiB | 20 µs |
-| `query`'s own work for a search: plan and merge (ARCH-001) | 1 ms |
+| `query`'s own work for a search: plan, send and merge (ARCH-001) | 0.1 ms at p99 |
 | Routing a key operation | 10 µs |
 | Merging the answers of 100 shards with k = 10 | 100 µs |
-| Fetching vectors and payloads for the final k | One more round trip, counted in the 3 ms of ARCH-001 for the network |
+| Fetching vectors and payloads for the final k | None when they come with the hits; otherwise one more round trip, outside the budget of REQ-021 AC2 |
 
 ## Testing
 
@@ -262,6 +264,7 @@ The tables above say what each answer causes. In addition:
 | Kept views | REQ-004 AC9 | `fetch` after expiry, after the limit of views, and two nodes with the same search id |
 | A collection dropped and made again | REQ-017 AC7; REQ-001 AC6 | A put that waits while its collection is dropped and a new one of the same name is made: `COLLECTION_NOT_FOUND`, and the new one stays empty |
 | Searches | REQ-004 AC1 to AC11; REQ-006 AC1 to AC6; REQ-013 AC2 to AC4 | Many shards, many equal scores across shards, strong and bounded searches at each step of a split, damaged replicas |
+| Leaders and hedging | REQ-013 AC2; REQ-021 AC2 | Strong searches reach only leaders; a slow leader is hedged after the delay and the first answer wins; the 10% limit holds; one message per node |
 | Partial results and errors | REQ-011 AC5 to AC7; REQ-009 AC8 | Stop shards, with and without `allow_partial`; the answer at the deadline follows its table |
 | Size and overload | REQ-008 AC5, AC7, AC8 | An answer just over 64 MiB; requests beyond each limit; a shard without a majority under load does not fill the node |
 
@@ -270,3 +273,4 @@ The tables above say what each answer causes. In addition:
 - (smari) Confirm the limits on statements (proposed): numbers and integers of at most 100 characters, and at most 64 conditions with names and values as metadata allows. They are new in UX-001.
 - (smari) Confirm the other numbers (proposed): 20 ms for 1 MiB of text, 3 redirects, and waits of 10 ms up to 1 s.
 - (smari) Confirm also (proposed): 5 s and 1,000 views, 3 failures in 1 s, 1,000 requests for one shard, the limits on one node, and the budgets.
+- (smari) Confirm hedging and answers with the hits (proposed): a delay of the leader's p95 and at least 0.5 ms, at most 10% of searches hedged, and records sent with the hits up to 256 KiB for each shard.

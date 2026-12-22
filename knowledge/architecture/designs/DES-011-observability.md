@@ -7,13 +7,13 @@ owner: smari
 created: 2026-12-18
 links:
   requirements: [REQ-008, REQ-009, REQ-013, REQ-014, REQ-015, REQ-016, REQ-020, REQ-021]
-  decisions: [ADR-001, ADR-010, ADR-015, ADR-017]
+  decisions: [ADR-001, ADR-010, ADR-015, ADR-017, ADR-022]
   designs: [ARCH-001, DES-001, DES-002, DES-003, DES-004, DES-005, DES-006, DES-007, DES-008, DES-009, DES-010, DES-012]
   ux: [UX-001, UX-002]
   standards: [STD-003]
   plans: [PLAN-001]
   test_specs: [TST-011]
-  changes: [CR-002]
+  changes: [CR-002, CR-004]
   code: [node/src/main/resources/logback.xml]
   tests: []
 ---
@@ -104,11 +104,16 @@ Names follow Prometheus: the prefix `artemis_`, units in the name, `_total` for 
 | `artemis_replication_lag_entries` | gauge | `shard` | On a leader: entries between its last one and its slowest follower | REQ-015 AC1: lag |
 | `artemis_replication_apply_lag_seconds` | gauge | `shard` | On any replica: age of the oldest committed entry not yet applied | REQ-015 AC1: lag; REQ-013 AC3 |
 | `artemis_rebalance_moves` | gauge | `kind` | On the node that leads the cluster records: plans under way, by their kind of DES-008: `replace`, `move`, `add`, `remove`, `continue`, `split`. Handovers of leaders are not plans and are not counted | REQ-015 AC1: rebalancing |
-| `artemis_index_jobs_waiting` | gauge | — | Build jobs in the queue (DES-004) | REQ-015 AC1: build queue |
-| `artemis_index_rows_without_graph` | gauge | `shard` | Visible rows that no graph covers (ADR-017) | REQ-015 AC1: build queue |
+| `artemis_index_jobs_waiting` | gauge | — | Rebuilds that wait for memory or threads (DES-004) | REQ-015 AC1: build queue |
+| `artemis_index_tail_rows` | gauge | `shard` | Rows that count but are not yet in the graph (ADR-022) | REQ-015 AC1: build queue |
+| `artemis_index_memory_bytes` | gauge | `shard` | Memory of the shard's live graph (ADR-021) | ARCH-001 Failure handling |
+| `artemis_index_vectors_on_disk` | gauge | `shard` | 1 when the shard's full vectors are not in memory, else 0 (ADR-021) | ARCH-001 Failure handling |
+| `artemis_writes_held_seconds` | histogram | — | Time a write waited at the tail limit (ADR-022) | REQ-021 AC6, AC7 |
+| `artemis_reads_without_lease_total` | counter | — | Reads and searches on a leader that used a read index because no lease held (ADR-023) | ARCH-001 Failure handling |
+| `artemis_search_hedges_total` | counter | — | Parts of strong searches sent to a follower after the hedge delay (DES-002) | REQ-021 AC2 |
 | `artemis_cache_requests_total` | counter | `cache`, `file`, `result` | Lookups in the block cache by type of file, and in the last log entries (`cache="log"`, `file="log"`); result `hit` or `miss` (DES-005) | REQ-015 AC1: hit rates |
 | `artemis_cache_bytes` | gauge | `cache` | Bytes held by each cache | DES-005 |
-| `artemis_memory_bytes` | gauge | `pool` | Storage memory by its parts of DES-005: `memtables`, `log`, `index_build`, `block_cache`; and `heap` and `log_queue` | DES-005 |
+| `artemis_memory_bytes` | gauge | `pool` | Storage memory by its parts of DES-005: `memtables`, `log`, `index`, `block_cache`; and `heap` and `log_queue` | DES-005 |
 | `artemis_disk_free_bytes` | gauge | — | Free space on the data directory's disk | DES-005 |
 | `artemis_disk_state` | gauge | `state` | 1 for the current state: `ok`, `low` or `full` (DES-005) | DES-005 |
 | `artemis_log_sync_duration_seconds` | histogram | — | Time of one sync of a shard's log | REQ-009 |
@@ -128,11 +133,11 @@ Names follow Prometheus: the prefix `artemis_`, units in the name, `_total` for 
 | `artemis_log_lines_dropped_total` | counter | `level`, `reason` | Log lines dropped; reason `pressure`, `lines` or `bytes` (Logs) | This design |
 | `artemis_trace_spans_dropped_total` | counter | — | Spans dropped because the queue was full or the endpoint failed | This design |
 
-Micrometer's own meters for the process add CPU, threads, memory and garbage collection, where the native image supports them.
+Micrometer's own meters for the process add CPU, threads, memory and garbage collection, with the pauses of the Z collector.
 
-**Histograms** have fixed buckets in seconds: 0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 30, 60 and 600 (proposed). Each fits the 20 ms budget of ARCH-001 and the longest deadline of DES-001.
+**Histograms** have fixed buckets in seconds: 0.000025, 0.00005, 0.0001, 0.00025, 0.0005, 0.001, 0.0015, 0.002, 0.003, 0.004, 0.006, 0.01, 0.02, 0.05, 0.1, 0.5, 1, 5, 30, 60 and 600 (proposed). They fit the 2 ms and 4 ms of REQ-021 AC2 and AC7, and the longest deadline of DES-001.
 
-**How many series.** UX-001 and UX-002 have about 30 operations and 35 error codes. Each operation ends with only some codes, so `artemis_requests_total` stays well below 30 × 36. With 30 histograms of 20 series and the other families, a node has about 2,000 series without `shard`. The families with `shard` add five series for each replica, and no design limits replicas per node. Above 5,000 replicas on a node (proposed), they are left out, and the node logs that once a day (proposed). The totals without `shard` remain, so a node has at most about 27,000 series.
+**How many series.** UX-001 and UX-002 have about 30 operations and 35 error codes. Each operation ends with only some codes, so `artemis_requests_total` stays well below 30 × 36. With 30 histograms of 24 series and the other families, a node has about 2,100 series without `shard`. The families with `shard` add seven series for each replica, and no design limits replicas per node. Above 5,000 replicas on a node (proposed), they are left out, and the node logs that once a day (proposed). The totals without `shard` remain, so a node has at most about 37,000 series.
 
 **Cluster families** appear only on the node that leads the cluster records, so a sum over the nodes counts each shard once. Monitoring should take the maximum over all nodes, which GUIDE-002 says.
 
@@ -198,7 +203,7 @@ One state depends only on the clock: `certificate expired`. Each time `security`
 ## Constraints
 
 - ADR-015: Micrometer with the Prometheus registry, OpenTelemetry, Logback with JSON; only this module uses them.
-- ADR-001: native image. The first change of this module proves Micrometer, the OpenTelemetry exporter and the encoder in a native image (ADR-015).
+- ADR-001: the virtual machine.
 - ARCH-001: every module may use `observability`, which uses no other module.
 - UX-002: settings, endpoints, states and log messages.
 - STD-003 for code.
@@ -237,10 +242,10 @@ Budgets on the reference machine (proposed):
 | All observability work of a request that is not sampled | 5 µs |
 | The same, sampled | 100 µs, not counting the export |
 | A log line on the calling thread, without a stack | 2 µs |
-| Rendering `/metrics` with 27,000 series, the most there can be | 80 ms, at most once per second |
+| Rendering `/metrics` with 37,000 series, the most there can be | 110 ms, at most once per second |
 | `/health/ready` | 1 ms |
 
-At 100 searches per second (REQ-021 AC2), 5 µs is 0.025% of the 20 ms budget.
+5 µs is 0.25% of the 2 ms that REQ-021 AC2 allows a search.
 
 ## Testing
 
@@ -255,7 +260,6 @@ At 100 searches per second (REQ-021 AC2), 5 µs is 0.025% of the 20 ms budget.
 | Never blocked | Reliability lens | Block standard output: requests and replicas go on, the queue stays within 16 MiB, and the dropped lines are counted by reason. Stop the trace endpoint: the same for spans. A slow gauge does not delay `/health/live` |
 | Limits of the port | Security lens | 1,000 scrapes in one second cost one render; the 65th connection, and the 9th from one address, are refused; a body is refused; an idle connection closes |
 | Series | REQ-015 AC1 | 5,000 replicas on one node: the render stays within its budget. 5,001: per-shard series left out and logged once |
-| Native image | ADR-015 | All of the above against the native image, including the connection handler of the monitoring port |
 | Settings | REQ-014 AC7 | Each rule of Settings, on both sides; an `http` endpoint logs "Trace endpoint not encrypted"; a port in use stops start-up with "Invalid setting value" |
 | A gauge that throws | Reliability lens | Its series is left out, the others render, and the log line appears once an hour |
 | Exception messages | REQ-015 AC5; REQ-016 AC3 | An exception of `io.artemis` with a value in its message, wrapping a library exception with a key in its message: neither message is logged |

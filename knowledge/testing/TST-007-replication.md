@@ -10,7 +10,7 @@ links:
   requirements: [REQ-002, REQ-004, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-018, REQ-019, REQ-021]
   designs: [DES-007]
   ux: [UX-001, UX-002]
-  changes: [CR-002]
+  changes: [CR-002, CR-004]
   tests: []
 ---
 
@@ -23,7 +23,7 @@ Three tools test it, each at its own level:
 | Tool | What it runs | Where |
 |---|---|---|
 | The checking program `tools/recovery-model/RecoveryModel.java` | A model of the recovery steps and changes of replicas | I-1 |
-| The simulator of ADR-006 | The real `RaftCore` with simulated time, disks and network, from seeds | U-1 to U-19 |
+| The simulator of ADR-006 | The real `RaftCore` with simulated time, clocks, disks and network, from seeds | U-1 to U-23 |
 | The crash simulator of TST-005 | The real code with a model disk | I-2 |
 
 Choosing which node to remove, and deciding a removal, is in TST-008 and TST-009.
@@ -47,20 +47,22 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | REQ-011 AC3 | F-1 |
 | REQ-011 AC4 | F-1, P-2 |
 | REQ-011 AC5 | U-4, F-2 |
-| REQ-011 AC9 | U-11 |
+| REQ-011 AC9 | U-11, U-26 |
 | REQ-012 AC3 | U-11, I-3 |
 | REQ-012 AC7 | U-11, I-3 |
 | REQ-012 AC9 | U-14 |
 | REQ-012 AC10 | U-14 |
 | REQ-012 AC14 | U-15 |
 | REQ-012 AC15 | U-15 |
-| REQ-013 AC1 | U-10, I-5 |
-| REQ-013 AC2 | U-10, I-5 |
+| REQ-013 AC1 | U-10, I-5, U-20, U-24, U-25 |
+| REQ-013 AC2 | U-10, I-5, U-20, U-21, U-24, U-25 |
 | REQ-013 AC3 | U-10, I-5 |
 | REQ-018 AC6 | S-1 |
 | REQ-018 AC7 | S-1 |
 | REQ-019 AC2 | U-13 |
 | REQ-021 AC3 | P-1 |
+| REQ-021 AC2 | U-20, P-5 |
+| REQ-021 AC7 | U-23 |
 
 ADR-016 statements, which this design fulfils:
 
@@ -122,6 +124,14 @@ Unit cases run the real `RaftCore` in the simulator of ADR-006: thousands of see
 | U-17 | A follower slow or down | A follower that falls behind the kept log | The leader goes on with a majority and sends a snapshot |
 | U-18 | The mark cannot be written | The state file cannot be written when a loss is found | The replica stops and reports to the cluster records; `NotServing`; the node logs that the disk must be replaced |
 | U-19 | Determinism of the apply path | The same log applied on three replicas, one of them from a snapshot | The same records, counts, epochs and allowances on all three |
+| U-20 | Leader lease | Clocks that drift by up to 10%, stand still, and jump; a leader suspended between its view and its check; heartbeats answered late; a new leader before its `Empty` entry is applied | No read or search misses a write acknowledged before it began; the lease runs 900 ms from the heartbeat's sending; when the two clocks disagree by over 100 ms, or before the `Empty` entry is applied, the leader uses a read index |
+| U-21 | Votes inside a lease | A candidate asks for a vote less than the shortest election timeout after a heartbeat; the target of a handover asks | The first is refused; the handover target gets it, after the old leader stopped answering under its lease |
+| U-22 | Graph messages | Link batches from a non-leader, an older term and another epoch; more than 4 in flight; a follower that falls behind; a graph file during a change of leader | Only the current leader's batches are accepted; batches not sent are dropped and the follower asks for `rowNames`; a graph file from an old leader is refused |
+| U-23 | Holding writes at the tail limit | Writes while `index` reports the tail at its limit; deadlines that pass while held | Writes wait before the log and enter it when the tail is below; a write whose deadline passes is answered with `DeadlinePassed` and never enters the log |
+| U-24 | The end of a lease | A leader that steps down, sees a higher term, loses its serving lease, or starts a handover while reads are under way | From that moment no read or search is answered under the lease; reads whose check passed before it answer from their view; later ones use a read index or are refused |
+| U-25 | A start inside a lease | A follower that answered a heartbeat restarts at once; a learner that becomes a voter; a new collection's first replicas | None of them votes or starts an election for the shortest election timeout; no read misses an acknowledged write; a node with another election timeout refuses to start |
+| U-26 | Kept batches | `batchesFrom` for kept batches, for batches past the 64 MiB kept, and across a change of term | The kept ones in order; `NotKept` otherwise, after which the follower asks for `graphFile` |
+| U-27 | Handover for a long tail | A leader whose tail passes 100,000 rows, with and without a whole replica whose tail is short | It hands over to that replica; without one it keeps leading, and its searches stay correct |
 
 ## Functional
 
@@ -179,7 +189,8 @@ Budgets of DES-007 (proposed), on the reference cluster.
 | P-1 | 5,000 puts per second on one shard leader, 768 dimensions | 30 minutes at the default sync policy | Sustained (REQ-021 AC3) |
 | P-2 | A new leader within 5 s at p99 | Leaders stopped at random under load | Within the budget, inside the 10 s of REQ-011 AC4 |
 | P-3 | No request fails or waits over 1 s longer during a split | Load during a split | Within the budget (REQ-010 AC3) |
-| P-4 | A read index in 1 ms at p95; one heartbeat per pair of nodes each 200 ms; under 64 KiB for each idle replica | 10,000 idle shards | Within the budgets |
+| P-4 | ~~A read index in 1 ms at p95; one heartbeat per pair of nodes each 200 ms; under 64 KiB for each idle replica~~ | Retired by CR-004. See P-5 | — |
+| P-5 | A read or search under a lease: no message, a check under 1 µs; a read index without a lease in 0.5 ms at p99; one heartbeat per pair of nodes each 200 ms; under 64 KiB for each idle replica | 10,000 idle shards, then reads on 100 shards | Within the budgets |
 
 ## Use cases
 
@@ -192,5 +203,5 @@ Budgets of DES-007 (proposed), on the reference cluster.
 
 - The simulator of ADR-006, with seeds that every failure prints.
 - The checking program, run one case at a time within 3 GB and 6 cores (smari, 2026-12-16).
-- Three nodes in one test process for F-1 to F-4, and the reference cluster for P-1 to P-4.
+- Three nodes in one test process for F-1 to F-4, and the reference cluster for P-1 to P-3 and P-5.
 - Random records; no real data and no secrets.

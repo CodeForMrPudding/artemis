@@ -5,7 +5,7 @@ title: Use gRPC with separate connections between nodes
 status: approved
 owner: smari
 created: 2026-12-16
-decided: 2026-12-18
+decided: 2026-12-22
 links:
   ux: [UX-002]
   requirements: [REQ-011, REQ-012, REQ-015, REQ-018]
@@ -13,7 +13,7 @@ links:
   designs: [ARCH-001, DES-002, DES-004, DES-007, DES-008, DES-009, DES-010, DES-012, DES-013]
   standards: []
   plans: []
-  changes: [CR-002]
+  changes: [CR-002, CR-004]
 ---
 
 ## Context
@@ -46,7 +46,6 @@ Nodes talk over gRPC with Protocol Buffers, on their own port with mutual TLS 1.
 - Protocol Buffers copy vector bytes once on receipt. If measurement shows this matters, a later decision can change the bulk stream alone.
 - Operators must issue one certificate per node, with the node id in it. GUIDE-002 says how.
 - A removed node may join again once its data is cleared, so a stolen certificate can still join as a new member. Joining is audited. The remedy is to replace the cluster authority, and GUIDE-002 says so.
-- gRPC with mutual TLS in a native image is proved together with ADR-010.
 
 ## Open questions
 
