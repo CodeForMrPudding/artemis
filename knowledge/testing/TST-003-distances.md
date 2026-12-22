@@ -2,7 +2,7 @@
 id: TST-003
 type: test-spec
 title: Distances and exact top-k — test specification
-status: approved
+status: draft
 owner: smari
 created: 2026-12-18
 links:
@@ -56,7 +56,7 @@ Searches that use `math` are in TST-004 and TST-002.
 | U-15a | The check while running | A settable clock: the check at 10 and 20 minutes, after the code is compiled, with the chosen implementation made to differ | The check runs every 10 minutes; at the failure the node switches to the plain version |
 | U-15b | Switching under load | 16 threads score while the implementation is replaced | Every score has the bits of the plain version; no mixed or partial result |
 | U-15c | The plain version fails while running | The same, with the plain version made to differ after the switch | The node stops with "Distance check failed" |
-| U-16 | Choice at start | Without `jdk.incubator.vector`, and a native image without `-H:+VectorAPISupport`; registers below 128 bits; of 128, 256 and 512 bits; wider ones | The plain version with a warning; the plain version; otherwise the widest version up to 512 bits |
+| U-16 | Choice at start | Without `jdk.incubator.vector`; registers below 128 bits; of 128, 256 and 512 bits; wider ones | The plain version with a warning; the plain version; otherwise the widest version up to 512 bits |
 | U-17 | `PreparedQuery.of`, `Kernels.scoreRows` | Offsets of many rows in one segment; a results array; cosine of equal and opposite vectors; a query under `manhattan` against two files; allocated bytes counted | One score for each row, equal to `score` for that row; cosine kept within −1 to 1; the query's code uses each file's scale; no allocation for a comparison |
 | U-18 | The pairs of known answers | The 64 stored pairs | They cover all four metrics, every remainder from 0 to 31, and products below the smallest normal float32 |
 
@@ -68,7 +68,7 @@ Not applicable: `math` has no request of its own. Its criteria are checked throu
 
 | Case | Components or systems | Checks | Expected |
 |---|---|---|---|
-| I-1 | `math` on x86 with 256 and 512 bits, and on ARM; Java virtual machine and native image | U-1, U-2 and U-15 from the same seeds | The same bits everywhere; the native image passes its first check |
+| I-1 | `math` on x86 with 256 and 512 bits, and on ARM, on the Java virtual machine | U-1, U-2 and U-15 from the same seeds | The same bits everywhere |
 | I-2 | `math` and `observability` | The kernel in use, and fallbacks | `artemis_math_kernel` names the width; `artemis_math_fallbacks_total` counts (DES-011) |
 
 ## Security
@@ -87,11 +87,11 @@ Budgets of DES-003 (proposed), one thread, 768 dimensions.
 
 | Case | Budget | Load | Expected |
 |---|---|---|---|
-| P-1 | A full vector from memory in 400 ns; in cache in 80 ns | 300,000 rows in order; 64 rows in cache | Within the budgets, on the virtual machine and in a native image |
+| P-1 | A full vector from memory in 400 ns; in cache in 80 ns | 300,000 rows in order; 64 rows in cache | Within the budgets, on the virtual machine |
 | P-2 | A code in 160 ns; the plain version in 700 ns; a fallback in 2 µs | The same | Within the budgets |
 | P-3 | The check of known answers in 1 ms | At start, and while serving every 10 minutes | Within the budget both times |
 
-A poor result in the native image reopens ADR-014 and ADR-004, as DES-003 says.
+A poor result reopens ADR-014.
 
 ## Use cases
 

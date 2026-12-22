@@ -2,7 +2,7 @@
 id: TST-013
 type: test-spec
 title: Record format and codec — test specification
-status: approved
+status: draft
 owner: smari
 created: 2026-12-18
 links:
@@ -72,7 +72,7 @@ Today's `RecordCodecTest` is disabled until the codec is built (CR-002 Impact as
 
 | Case | Components or systems | Checks | Expected |
 |---|---|---|---|
-| I-1 | Codec on x86 and ARM, Java virtual machine and native image | The files of U-11, and U-1 and U-9 from the same seed | The same bytes, sizes and magnitudes everywhere |
+| I-1 | Codec on x86 and ARM, on the Java virtual machine | The files of U-11, and U-1 and U-9 from the same seed | The same bytes, sizes and magnitudes everywhere |
 | I-2 | Codec and `ShardStore.check` (DES-005) | An entry from another node with the wrong dimension, or a kind that does not fit the shard | Refused; nothing enters the log |
 | I-3 | Codec and a block of DES-005 | A block whose checksum is right but whose entry breaks a rule | `CorruptRecordException`, which storage treats as damage |
 
@@ -92,7 +92,7 @@ Budgets of DES-013 (proposed), for 768 dimensions, a key of 20 bytes and 100 byt
 
 | Case | Budget | Load | Expected |
 |---|---|---|---|
-| P-1 | `encodePut` 2 µs at p95 | One thread, 1 million records, Java virtual machine and native image | Within the budget |
+| P-1 | `encodePut` 2 µs at p95 | One thread, 1 million records, Java virtual machine | Within the budget |
 | P-2 | `check` 2 µs at p95 | The same | Within the budget |
 | P-3 | `open` 100 ns at p95 | The same | Within the budget |
 | P-4 | 0 bytes on the heap for `open` and `check`; for `encodePut`, 0 without metadata and at most 4 times its size with it | The same, counting allocated bytes | Within the budget |
@@ -104,5 +104,5 @@ Not applicable: the codec has no flow of its own. TST-014 covers the put and get
 ## Test data and environments
 
 - Random records from fixed seeds, and the files of expected bytes of U-11 under the test resources of `storage`.
-- An x86 and an ARM machine for I-1; the native image build of ADR-001.
+- An x86 and an ARM machine for I-1.
 - No real data and no secrets.
