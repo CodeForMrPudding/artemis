@@ -2,7 +2,7 @@
 id: DES-013
 type: design
 title: Record format and codec
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-17
 links:

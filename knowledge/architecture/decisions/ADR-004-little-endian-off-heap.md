@@ -2,10 +2,10 @@
 id: ADR-004
 type: decision
 title: Persist little-endian bytes and keep bulk data off the Java heap
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-16
-decided: 2026-12-18
+decided: 2026-12-22
 links:
   requirements: [REQ-002, REQ-009, REQ-021]
   decisions: [ADR-001, ADR-003, ADR-009, ADR-010, ADR-011, ADR-014, ADR-020, ADR-021]
