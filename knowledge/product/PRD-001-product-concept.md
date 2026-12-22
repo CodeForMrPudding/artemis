@@ -2,7 +2,7 @@
 id: PRD-001
 type: design
 title: Artemis product concept
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-15
 links:

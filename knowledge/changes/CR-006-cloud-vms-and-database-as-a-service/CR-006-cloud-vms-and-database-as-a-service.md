@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: product
 entry_step:
-stage: product
+stage: pre-development
 handoff:
 links:
   requirements: [REQ-009, REQ-011, REQ-014, REQ-015, REQ-016, REQ-017, REQ-019, REQ-021, REQ-024, REQ-010, REQ-012, REQ-013, REQ-023, REQ-025]
@@ -143,6 +143,7 @@ Each has a recommendation, for smari to accept or change.
 
 | Stage | Items | Approved by | Date | How |
 |---|---|---|---|---|
+| product | REQ-021, REQ-009, PRD-001 | smari | 2026-12-22 | in conversation: "I approve the product stage", answering the request that named these three, with the numbers marked proposed left open; round 2 passed with no blocking findings |
 
 ## Hand-off
 

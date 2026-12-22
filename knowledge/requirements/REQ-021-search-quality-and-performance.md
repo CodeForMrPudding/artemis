@@ -2,7 +2,7 @@
 id: REQ-021
 type: requirement
 title: Search quality and performance targets
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-15
 priority: must
