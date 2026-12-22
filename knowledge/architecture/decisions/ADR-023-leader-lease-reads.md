@@ -12,7 +12,7 @@ links:
   designs: [ARCH-001, DES-002, DES-007, DES-008, DES-004]
   standards: []
   plans: []
-  changes: [CR-004]
+  changes: [CR-004, CR-006]
 ---
 
 ## Context

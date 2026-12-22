@@ -17,7 +17,7 @@ links:
   standards: []
   plans: [PLAN-001]
   pipelines: []
-  changes: [CR-002, CR-004, CR-005]
+  changes: [CR-002, CR-004, CR-005, CR-006]
   code: [node/build.gradle.kts]
   tests: []
 acceptance:
