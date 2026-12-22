@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: product
 entry_step:
-stage: intake
+stage: product
 handoff:
 links:
   requirements: [REQ-009, REQ-011, REQ-014, REQ-015, REQ-016, REQ-017, REQ-019, REQ-021, REQ-024, REQ-010, REQ-012, REQ-013, REQ-023, REQ-025]
@@ -41,7 +41,7 @@ REQ-021 measures every target on one reference cluster of three machines with lo
 
 - a virtual processor is often half a core;
 - disks may be attached over the network, where each sync takes longer;
-- the machines may sit in different zones of a data centre, a network hop of about a millisecond;
+- the machines may sit in different zones of a region, a network hop that pre-development measures; it likely exceeds the budget of 0.4 ms for the network;
 - other tenants share the host, and the provider may pause a machine to move it.
 
 **Product stage, changed here:**
@@ -80,7 +80,7 @@ REQ-021 measures every target on one reference cluster of three machines with lo
 
 ## Dependencies
 
-None to branch: this CR branches from `master`. CR-005, not yet merged, adds a back-link to REQ-021 on a line this CR also changes, so whichever merges second is rebased on `master`.
+None to branch: this CR branches from `master`. CR-005, not yet merged, changes several of the files this CR adds back-links to: REQ-009, REQ-014, REQ-021, UX-002, GUIDE-002, PLAN-001, DES-007 and CR-004. Their `changes:` lines will conflict, so whichever CR merges second is rebased on `master` and keeps both links.
 
 ## Implementation plan
 
@@ -90,7 +90,7 @@ Filled in at pre-development.
 
 Each has a recommendation, for smari to accept or change.
 
-1. (smari) **Provider and machine type.** Recommended: one provider first, with a machine close to today's reference node: AWS `i4i.4xlarge` (proposed). It has 16 virtual processors, which are 8 cores with 2 threads each, 128 GiB and one local NVMe disk of 3,750 GB (AWS documentation, checked 2026-12-22). Other providers follow once it is met.
+1. (smari) **Provider and machine type.** Recommended: one provider first, with a machine that has the memory of today's reference node and half its cores: AWS `i4i.4xlarge` (proposed). It has 16 virtual processors, which are 8 cores with 2 threads each, 128 GiB and one local NVMe disk of 3,750 GB (AWS documentation, checked 2026-12-22). Other providers follow once it is met.
 2. (smari) **What "top tier for the hardware" means.** Recommended: the same promise as AC5 and AC6, more searches and faster loading per processor than each compared system, all run by us on the same virtual machines. "Per processor" there counts virtual processors, as the provider sells them. Plus AC2's p99 of 2 ms, measured as now inside the node that receives the search, with all three machines in one zone. The count of virtual processors, and these criteria, apply to the cloud reference cluster only; the reference cluster keeps its terms.
 3. (smari) **Zones.** Recommended: the targets hold with all three machines in one zone. With the three spread over three zones, one replica in each, a cluster loses no acknowledged write when a zone is lost, and serves again after failover, as REQ-011 AC3 promises for one node. Searches then meet a looser target at p99, inside the receiving node as AC2 measures it, because its shard leaders may sit in other zones. The number is set at pre-development once measured (proposed).
 4. (smari) **Disks.** Recommended: the targets hold on local NVMe. Network disks, such as AWS EBS, are supported and durable, with a lower write target, set once measured (proposed) and named in the report.
@@ -106,13 +106,14 @@ Each has a recommendation, for smari to accept or change.
 
 | Round | Stage | Lens | Finding | Cites | Severity | Decision |
 |---|---|---|---|---|---|---|
-| 1 | intake | requirement-fit | I1-1: DES-007 and DES-009, with TST-007 and TST-009, hold the leases and clocks that pause on a virtual machine | change-requests.md step 4; ADR-023 | blocking | Fixed, not reviewed: added to the links and the planned table |
-| 1 | intake | requirement-fit | I1-2: REQ-010, REQ-012, REQ-013, REQ-023 and REQ-025 not assessed | change-requests.md step 4 | blocking | Fixed, not reviewed: each checked, with a line on why; zones stay under REQ-011 AC10, not REQ-025 |
+| 1 | intake | requirement-fit | I1-1: DES-007 and DES-009, with TST-007 and TST-009, hold the leases and clocks that pause on a virtual machine | change-requests.md step 4; ADR-023 | blocking | Fixed, verified in round 2: added to the links and the planned table |
+| 1 | intake | requirement-fit | I1-2: REQ-010, REQ-012, REQ-013, REQ-023 and REQ-025 not assessed | change-requests.md step 4 | blocking | Fixed, verified in round 2: each checked, with a line on why; zones stay under REQ-011 AC10, not REQ-025 |
 | 1 | intake | requirement-fit | I1-3: DES-005, ADR-020, DES-011 and ADR-019 missing | REQ-009; DES-005 | advisory | Fixed: in the planned table |
 | 1 | intake | requirement-fit | I1-4: local NVMe of a cloud machine is instance storage | REQ-009; REQ-011 | advisory | Fixed: question 4 and the REQ-009 and REQ-011 rows |
 | 1 | intake | requirement-fit | I1-5: question 2 tied AC2 to the client's zone; the count of virtual processors changed a term; question 3 did not say what its p99 measures | REQ-021 AC2, AC5 | advisory | Fixed: AC2 inside the receiving node; virtual processors for the cloud criteria only; question 3 measured as AC2 |
 | 1 | intake | requirement-fit | I1-6: no line on UX-002 | AGENTS.md Stages | advisory | Fixed: no new operator command, since zones are failure domains |
 | 1 | intake | requirement-fit | I1-7: the write target and the loss of a zone carried no number or "(proposed)" | AGENTS.md Ask, don't guess | advisory | Fixed |
+| 2 | intake | requirement-fit | I2-1 to I2-3: CR-005 conflicts in more files than REQ-021; the `i4i.4xlarge` has half the reference node's cores; the hop between zones had no source | AGENTS.md; REQ-021 | advisory | Fixed. Round 2 verified I1-1 to I1-7 and passed with no blocking findings, so the CR moves to product |
 
 ## Approvals
 
