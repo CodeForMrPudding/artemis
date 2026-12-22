@@ -38,7 +38,12 @@ Each shard replica keeps one HNSW graph over all its records in off-heap memory,
 - **Memory.** Codes, links and row entries must fit in the node's memory for the index. Full vectors stay in memory when they fit too; otherwise they are read through the block cache (ADR-020), and that shard's searches fall outside the targets of REQ-021. The node reports which shards do so.
 - **When even the codes do not fit,** puts to the shard stop as for a full disk (DES-005). The leader hands over to a replica with room, and placement moves shards (DES-008).
 
-This replaces ADR-009 once smari approves it.
+**Kept from ADR-009**, which this record replaces once smari approves it:
+
+- The graph is HNSW, for the collection's default metric.
+- Exact mode, and metrics other than the default, compare the full vector of every visible record (REQ-005 AC6).
+- Filters: each shard lists its rows by metadata field and value, now in memory. Few matches are scanned exactly; otherwise the walk continues until it has enough matching candidates (REQ-006 AC6, DES-004).
+- The settings `m` and `ef_construction` with their ranges and defaults, and effort 1 to 10 for the number of candidates (UX-001).
 
 ## Options considered
 
