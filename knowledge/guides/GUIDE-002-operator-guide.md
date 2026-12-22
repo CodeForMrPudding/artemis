@@ -8,7 +8,7 @@ created: 2026-12-18
 links:
   requirements: [REQ-002, REQ-009, REQ-010, REQ-011, REQ-012, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020]
   ux: [UX-002]
-  changes: [CR-002, CR-004]
+  changes: [CR-002, CR-004, CR-005]
 ---
 
 ## Who this is for

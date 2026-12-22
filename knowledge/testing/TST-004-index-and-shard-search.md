@@ -11,7 +11,7 @@ links:
   designs: [DES-004]
   decisions: [ADR-021, ADR-022]
   ux: [UX-001]
-  changes: [CR-002, CR-004]
+  changes: [CR-002, CR-004, CR-005]
   tests: []
 ---
 
