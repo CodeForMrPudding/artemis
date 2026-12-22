@@ -99,7 +99,7 @@ A close therefore runs on a background thread. It costs searches about 3 µs at 
 
 ## Dependencies
 
-None to branch: this CR branches from `master`. Its development step changes `node/build.gradle.kts`, which CR-004's unmerged branch `cr-004-fastest-vector-search-development` also changes, so that step starts after CR-004 merges. The back-link this CR adds to CR-004 sits beside a line that branch also changes, so this branch is rebased on `master` once CR-004 merges.
+CR-004 merged on 2026-12-22 (pull request #4), and this branch was rebased on `master` after it. Nothing else waits.
 
 ## Implementation plan
 
@@ -109,7 +109,7 @@ This CR designs. The modules that allocate and free the memory are built by PLAN
 |---|---|---|---|---|
 | 1 | The start script raises Java's limit of direct memory | `node/build.gradle.kts`: add `-XX:MaxDirectMemorySize=64t` to `applicationDefaultJvmArgs`, beside the options CR-004 sets | TST-001 U-20, its part on the start script | `gradlew.bat build` passes. `gradlew.bat :node:installDist`; `node/build/install/node/bin/node.bat` holds the option. Started with `JAVA_OPTS=-XX:+PrintFlagsFinal`, it reports `MaxDirectMemorySize` as 70368744177664 |
 
-The step runs at development, after smari approves this stage and CR-004 merges. The rest of U-20 waits for the check of DES-001, built in PLAN-001.
+The step runs at development, after smari approves this stage. The rest of U-20 waits for the check of DES-001, built in PLAN-001.
 
 **Traces to:** REQ-014 AC7 and REQ-021 AC2, through ADR-004. The trial under `tools/arena-trial` traces to this CR.
 
