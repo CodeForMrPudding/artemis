@@ -119,7 +119,7 @@ The records, cluster records and audit events are protected areas (AGENTS.md), a
 3. The leader checks its right to serve (ADR-005) and the storage allowance (ADR-019), then appends the write to the log and sends it to the followers.
 4. After a majority holds it durably, the leader applies it and the client gets success (REQ-011 AC2).
 
-**Key read.** The path is the same up to the leader. The leader confirms that it still leads, waits until it has applied every committed entry, and reads (REQ-013 AC1).
+**Key read.** The path is the same up to the leader. The leader reads under its read lease (ADR-023). When the lease has ended, it confirms that it still leads, waits until it has applied every committed entry, and reads (REQ-013 AC1).
 
 **Search.**
 

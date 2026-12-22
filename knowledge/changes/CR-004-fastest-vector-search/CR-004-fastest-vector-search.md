@@ -10,10 +10,10 @@ pipeline: PIPE-001
 entry_stage: product
 entry_step:
 stage: pre-development
-handoff:
+handoff: smari
 links:
   requirements: [REQ-004, REQ-005, REQ-006, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-015, REQ-021]
-  decisions: [ADR-001, ADR-003, ADR-004, ADR-005, ADR-008, ADR-009, ADR-010, ADR-011, ADR-014, ADR-015, ADR-017, ADR-020, ADR-021, ADR-022, ADR-023]
+  decisions: [ADR-001, ADR-003, ADR-004, ADR-005, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-014, ADR-015, ADR-017, ADR-020, ADR-021, ADR-022, ADR-023]
   designs: [ARCH-001, PRD-001, DES-001, DES-002, DES-003, DES-004, DES-005, DES-006, DES-007, DES-008, DES-009, DES-010, DES-011, DES-013]
   ux: [UX-001, UX-002]
   test_specs: [TST-001, TST-002, TST-003, TST-004, TST-005, TST-006, TST-007, TST-008, TST-010, TST-011, TST-013, TST-014]
@@ -149,7 +149,7 @@ This CR designs; the steps of PLAN-001 build the modules, each in its own CR. It
 
 | Step | What changes | Files | Test cases | How to verify locally |
 |---|---|---|---|---|
-| 1 | Drop the native image options from `node`, and run the node with the Z collector | `node/build.gradle.kts`: remove the `graalvmNative` block; add `-XX:+UseZGC` to `applicationDefaultJvmArgs` beside `--add-modules=jdk.incubator.vector` | None new: the existing tests of `storage` and `node` must pass | `gradlew.bat build` passes. `gradlew.bat :node:installDist`, then start `node/build/install/node/bin/node.bat` with `JAVA_OPTS=-Xlog:gc`: it logs "Startup completed", and the first line of the log names ZGC |
+| 1 | Drop the native image options from `node`, and run the node with the Z collector | `node/build.gradle.kts`: remove the `graalvmNative` block and the line `graalvmNative.toolchainDetection = false`; add `-XX:+UseZGC` to `applicationDefaultJvmArgs` beside `--add-modules=jdk.incubator.vector` | None new: the existing tests of `storage` and `node` must pass | `gradlew.bat build` passes. `gradlew.bat :node:installDist`, then start `node/build/install/node/bin/node.bat` with `JAVA_OPTS=-Xlog:gc`: it logs "Startup completed", and the first line of the log names ZGC |
 
 The step runs at development, after smari approves ADR-001 and merges this stage.
 
@@ -198,22 +198,29 @@ Resolved at pre-development: ARCH-001, TST-014, ADR-017, ADR-009 and DES-004 now
 | 3 | product | requirement-fit | P3-5: the eight decisions match the items; 128 GiB holds both sets with codes and graphs; REQ-013's strong default matches ADR-005; UX-001 and GUIDE-001 unchanged | REQ-013; ADR-005 | none | No finding. REQ-013 and PRD-001 passed this round |
 | 4 | product | requirement-fit | P4-1: AC7 has no minimum length, and REQ-021 did not say how long its run lasts | lenses.md; CR Decisions | advisory | Fixed: the run lasts as long as the writes and every search counts; TST-014 sets a minimum number of searches at pre-development |
 | 4 | product | requirement-fit | P4-2: no round 4 row, and P3-1 still read "not verified" | AGENTS.md | advisory | Fixed. Round 4, which smari allowed, verified P3-1 to P3-4 and passed with no blocking findings |
-| 1 | pre-development | all four, reviewer A: decisions and ARCH-001 | PD1-A1: a follower that restarts can vote at once inside a lease | ADR-023; REQ-013 AC2 | blocking | Fixed, not yet reviewed: no vote for the shortest election timeout after a start or on becoming a voter (ADR-023, DES-007, TST-007 U-25) |
-| 1 | pre-development | reviewer A | PD1-A2: ADR-005's "leader without a lease" read as the new lease | ADR-005; ADR-007 | blocking | Fixed, not yet reviewed: "serving lease (ADR-007)"; ADR-023 names its lease the read lease |
+| 1 | pre-development | all four, reviewer A: decisions and ARCH-001 | PD1-A1: a follower that restarts can vote at once inside a lease | ADR-023; REQ-013 AC2 | blocking | Fixed, verified in round 2: no vote for the shortest election timeout after a start or on becoming a voter (ADR-023, DES-007, TST-007 U-25) |
+| 1 | pre-development | reviewer A | PD1-A2: ADR-005's "leader without a lease" read as the new lease | ADR-005; ADR-007 | blocking | Fixed, verified in round 2: "serving lease (ADR-007)"; ADR-023 names its lease the read lease |
 | 1 | pre-development | reviewer A | PD1-A3 to A15: the view, the clock tolerance, one election timeout, what a hedge covers, follower tails, a new leader's tail, naming rows, encryption, estimates, collector pauses, long sentences, ADR-007 | ADR-021 to ADR-023; STD-001 | advisory | Fixed, except long sentences in older text and tables, left as earlier rounds did. ADR-007 got only a back-link |
-| 1 | pre-development | reviewer B: DES-004, DES-005, DES-007, DES-002, DES-010 | PD1-B1: a lost link batch leaves rows neither in the graph nor in the tail | REQ-013 AC2; ADR-022 | blocking | Fixed, not yet reviewed: numbered batches; a gap keeps the watermark and asks `batchesFrom`, then `graphFile` |
-| 1 | pre-development | reviewer B | PD1-B2: rows mapped by key alone are ambiguous after a replacement | REQ-013 AC2; ADR-021 | blocking | Fixed, not yet reviewed: key and adding position; rows made by `open` stand for the version at the opening position |
-| 1 | pre-development | reviewer B | PD1-B3: the tail assumed inserts finish in order | REQ-004 AC6; REQ-013 AC2 | blocking | Fixed, not yet reviewed: a watermark of the lowest unfinished row, release ordering, doubles removed; `open` numbers named rows first |
-| 1 | pre-development | reviewer B | PD1-B4: a rebuild could bring back deleted rows and race with P | REQ-013 AC2 | blocking | Fixed, not yet reviewed: changes go to both graphs from R; the pointer is read before P; key table and filter lists rebuilt; counts free the old graph |
+| 1 | pre-development | reviewer B: DES-004, DES-005, DES-007, DES-002, DES-010 | PD1-B1: a lost link batch leaves rows neither in the graph nor in the tail | REQ-013 AC2; ADR-022 | blocking | Fixed, verified in round 2: numbered batches; a gap keeps the watermark and asks `batchesFrom`, then `graphFile` |
+| 1 | pre-development | reviewer B | PD1-B2: rows mapped by key alone are ambiguous after a replacement | REQ-013 AC2; ADR-021 | blocking | Fixed, verified in round 2: key and adding position; rows made by `open` stand for the version at the opening position |
+| 1 | pre-development | reviewer B | PD1-B3: the tail assumed inserts finish in order | REQ-004 AC6; REQ-013 AC2 | blocking | Fixed, verified in round 2: a watermark of the lowest unfinished row, release ordering, doubles removed; `open` numbers named rows first |
+| 1 | pre-development | reviewer B | PD1-B4: a rebuild could bring back deleted rows and race with P | REQ-013 AC2 | blocking | Fixed, verified in round 2: changes go to both graphs from R; the pointer is read before P; key table and filter lists rebuilt; counts free the old graph |
 | 1 | pre-development | reviewer B | PD1-B5 to B15: key table, retries, a leader without a graph, ordering of other fields, checkpoint consistency and time, batch bytes, request checks, filter memory, record sizes for the hits, long sentences | DES-004; DES-002; DES-010 | advisory | Fixed |
-| 1 | pre-development | reviewer C: other designs, UX-002, GUIDE-002, PLAN-001, the CR | PD1-C1: memory as a condition could leave a shard under-replicated | PRD-001 principle 5; REQ-011 AC9 | blocking | Fixed, not yet reviewed: memory is a preference after failure domains; the replica is always placed |
-| 1 | pre-development | reviewer C | PD1-C2: warm-up made readiness wait with no reason in UX-002 | UX-002; REQ-015 AC4 | blocking | Fixed, not yet reviewed: warm-up is part of recovery; readiness reports `warming up`; GUIDE-002 row added |
-| 1 | pre-development | reviewer C | PD1-C3: ADR-008 still started a collection with one shard | ADR-008; DES-006 | blocking | Fixed, not yet reviewed: ADR-008 amended, listed for approval |
+| 1 | pre-development | reviewer C: other designs, UX-002, GUIDE-002, PLAN-001, the CR | PD1-C1: memory as a condition could leave a shard under-replicated | PRD-001 principle 5; REQ-011 AC9 | blocking | Fixed, verified in round 2: memory is a preference after failure domains; the replica is always placed |
+| 1 | pre-development | reviewer C | PD1-C2: warm-up made readiness wait with no reason in UX-002 | UX-002; REQ-015 AC4 | blocking | Fixed, verified in round 2: warm-up is part of recovery; readiness reports `warming up`; GUIDE-002 row added |
+| 1 | pre-development | reviewer C | PD1-C3: ADR-008 still started a collection with one shard | ADR-008; DES-006 | blocking | Fixed, verified in round 2: ADR-008 amended, listed for approval |
 | 1 | pre-development | reviewer C | PD1-C4 to C18: open questions, REQ-010 to REQ-012, AGENTS.md, the plan's check, PLAN-001 load and trial, step 0, metrics, series, heap, guide metrics, stale lines, long sentences | CR; PLAN-001; DES-011; GUIDE-002 | advisory | Fixed; AGENTS.md and the ADR-009 references in REQ-001 and UX-001 are listed for smari |
-| 1 | pre-development | reviewer D: test specifications | PD1-D1: TST-002 coverage cited the retired U-15 | authoring.md | blocking | Fixed, not yet reviewed |
-| 1 | pre-development | reviewer D | PD1-D2: no case for three failure modes of DES-004 | AGENTS.md reliability lens | blocking | Fixed, not yet reviewed: TST-004 U-40 to U-42, with U-43 to U-47 for reviewer B's findings |
-| 1 | pre-development | reviewer D | PD1-D3: only handover ends a lease in the cases | ADR-023; DES-007 | blocking | Fixed, not yet reviewed: TST-007 U-24 to U-27 |
+| 1 | pre-development | reviewer D: test specifications | PD1-D1: TST-002 coverage cited the retired U-15 | authoring.md | blocking | Fixed, verified in round 2 |
+| 1 | pre-development | reviewer D | PD1-D2: no case for three failure modes of DES-004 | AGENTS.md reliability lens | blocking | Fixed, verified in round 2: TST-004 U-40 to U-42, with U-43 to U-47 for reviewer B's findings |
+| 1 | pre-development | reviewer D | PD1-D3: only handover ends a lease in the cases | ADR-023; DES-007 | blocking | Fixed, verified in round 2: TST-007 U-24 to U-27 |
 | 1 | pre-development | reviewer D | PD1-D4 to D14: references, U-19 wording, older term, crash points, checkpoints during inserts, full puts, collector pauses, P-11, long cells, a blank line | TST-001 to TST-014 | advisory | Fixed, except long table cells, left as earlier rounds did |
+| 2 | pre-development | reviewer A | PD2-A1, A2: ADR-023 cited ADR-006 for a setting it does not name; ARCH-001's key read still described only the read index | ADR-006; ADR-023 | advisory | Fixed. Reviewer A passed: no blocking findings |
+| 2 | pre-development | reviewer B | PD2-B1: a view opened before a rebuild's R could search the new graph, which lacks rows gone before R | REQ-013 AC2 | blocking | Fixed, not reviewed: each graph keeps its R; a search uses the newest graph whose R is at most its P; the old graph stays while such views are open; TST-004 U-49 |
+| 2 | pre-development | reviewer B | PD2-B2: a follower could not find a gone row by key and position, and read it as damage | REQ-013 AC2; ADR-021 | blocking | Fixed, not reviewed: a name table keeps gone rows until a rebuild; `rowNames` gives gone positions; a row the follower never had only drops its links; TST-004 U-44 |
+| 2 | pre-development | reviewer B | PD2-B3 to B12: graph file bounds, term changes, generations, links above W, kept history, checkpoint location and invalidation, memory failure, follower self-build, rebuild numbering | DES-004; ADR-021 | advisory | Fixed, with TST-004 U-50. Dismissed: storing adding positions in checkpoints, because storage holds no positions; a changed key keeps old links, which costs recall only until a rebuild |
+| 2 | pre-development | reviewer C | PD2-C1 to C7: heartbeat field, warm-up on a node without replicas, stale lines in DES-003 and DES-007, the ADR-012 link, small machines, the plan's build line and heap | DES-001; DES-008; GUIDE-002 | advisory | Fixed. Reviewer C passed: no blocking findings |
+| 2 | pre-development | reviewer D | PD2-D1: no case for a call to the leader that keeps failing | AGENTS.md reliability lens; DES-004 | blocking | Fixed, not reviewed: TST-004 U-48 |
+| 2 | pre-development | reviewer D | PD2-D2: U-40 missing from REQ-009 AC3 | DES-004 Testing | advisory | Fixed |
 
 ## Approvals
 
@@ -223,6 +230,13 @@ Resolved at pre-development: ARCH-001, TST-014, ADR-017, ADR-009 and DES-004 now
 
 ## Hand-off
 
-The hand-off of 2026-12-21 after round 3 closed the same day: smari allowed round 4, which passed, and approved the product stage.
+**2026-12-21, to smari: request to approve the pre-development stage.** Round 2 raised three blocking findings, PD2-B1, PD2-B2 and PD2-D1. Each is fixed, but no reviewer has seen the fixes, so the stage stops here as AGENTS.md requires.
+
+- **What was tried:** two rounds with four reviewers each, one group of items per reviewer. Round 1 found 12 blocking findings and round 2 verified all of them.
+- **What is open:** the three fixes above, unreviewed. They touch DES-004 (Searching a shard, Rebuilding, Rows in memory, Following the leader) and TST-004 U-44, U-48 and U-49.
+- **Branch:** `cr-004-fastest-vector-search-pre-development`, on top of the product branch; nothing is pushed.
+- **To approve:** the items in the impact table marked new, amended or changed, with the decisions under Open questions. Or allow a third round to verify the three fixes first.
+
+The product-stage hand-off of 2026-12-21 closed the same day: smari allowed round 4, which passed, and approved the product stage.
 
 ## Outcome

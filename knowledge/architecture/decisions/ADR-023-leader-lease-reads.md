@@ -26,7 +26,7 @@ ADR-021 also gives the leader the freshest graph, so the leader is the cheapest 
 A shard's leader holds a read lease, and answers key reads and strong searches under it without asking a majority. The read lease is not the serving lease of ADR-007, which decides whether a node may serve at all.
 
 - **The lease.** Each heartbeat that a majority answers extends it. It runs from when the leader sent that heartbeat, for 90% of the shortest election timeout (proposed).
-- **One timeout for all.** The shortest election timeout is one setting for the whole cluster (ADR-006). A replica whose value differs refuses to start.
+- **One timeout for all.** The shortest election timeout, the low end of ADR-006's range of 1 to 2 s, becomes one setting for the whole cluster. A node whose value differs refuses to start.
 - **No vote inside a lease.** A replica that heard from its leader less than the shortest election timeout ago neither votes for another nor starts an election. Followers count from when the heartbeat arrived, which is after it was sent.
 - **After a start.** A replica that starts, or becomes a voter, may have answered a heartbeat it no longer remembers. It therefore neither votes nor starts an election for the shortest election timeout.
 - **Handover** is the one exception, because its target starts an election at once (DES-007). The old leader stops answering under its lease before it tells the target to start.

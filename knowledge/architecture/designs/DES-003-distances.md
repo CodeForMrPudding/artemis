@@ -267,7 +267,7 @@ Budgets for one comparison at 768 dimensions (proposed):
 
 | What | Criteria | How |
 |---|---|---|
-| The same bits | REQ-004 AC6, AC10; ADR-014 | Each implementation against the plain one: dimensions from 1 to 4,096 with every remainder after 32, six kinds of data. On x86 with 256 and 512 bits and on ARM, on the virtual machine and in a native image |
+| The same bits | REQ-004 AC6, AC10; ADR-014 | Each implementation against the plain one: dimensions from 1 to 4,096 with every remainder after 32, six kinds of data. On x86 with 256 and 512 bits and on ARM, on the virtual machine |
 | Error bound | REQ-005 AC5 | Against the float64 reference at 1, 768 and 4,096 dimensions, with the six kinds of data of the trial. Each error is below its bound in the table |
 | Fallback | REQ-005 AC5 | Both sides of each limit: overflow in a product and in a sum; for `dot` and `cosine` ‖a‖ · ‖b‖ just above and below 2⁻¹⁰⁰; for `l2` the sum of squares just above and below 2⁻¹⁰⁰, and equal vectors |
 | Scores and order | REQ-005 AC1, AC2 | Each metric on small vectors with scores worked out by hand; better is higher or lower as the table says; −0.0 equals 0.0 |

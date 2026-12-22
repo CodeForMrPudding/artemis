@@ -130,7 +130,7 @@ Every message is a Protocol Buffers message of the package `artemis.node.v1`. Fi
 |---|---|---|---|---|
 | Group heartbeats, votes, read positions, terms, loss numbers, mark removal (DES-007) | Control | `replication` | No; Raft repeats | 1 MiB |
 | Answer of a voter to node heartbeats: when it last heard from each node, and its clock of the day (ADR-012; DES-009) | Control | each voter, to the leader of the records group | No | 1 MiB |
-| Node heartbeat: shard sizes, progress, the tail of each graph, memory and disk state, clock of the day, and the lease question (ADR-012; DES-004, DES-005, DES-009) | Control | each node, to every voter of the records group | No | 1 MiB |
+| Node heartbeat: shard sizes, progress, the tail of each graph, free index memory, disk state, clock of the day, and the lease question (ADR-012; DES-004, DES-005, DES-009) | Control | each node, to every voter of the records group | No | 1 MiB |
 | Answer of the leader: lease, cluster time, and the changes of the readiness table since the version the node has | Control | the leader of the records group | No | 1 MiB |
 | Log entries and their answers | Entries | `replication` | No; Raft repeats | 4 MiB |
 | Link batches of a shard's graph (DES-004, DES-007) | Entries | the shard's leader, to each follower | No; a follower that sees a gap asks for `batchesFrom` | 2 MiB |

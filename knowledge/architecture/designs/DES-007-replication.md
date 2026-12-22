@@ -84,7 +84,7 @@ flowchart LR
 | `split` | Shard, epoch, hash position, new shard's id, two new epochs (DES-006) | — | as `changeReplicas` |
 | `returnAllowance` | Shard, epoch, bytes and records wanted | What was given back, with an id | `NotLeader`, `StaleEpoch`, `NoMajority` |
 | `continueFrom` | Shard, new epoch, chosen replica | — | `StaleEpoch` |
-| `rowNames` | Shard, epoch, first row, count | For each of the leader's rows that counts now, its key and the position that added it (DES-004) | `NotLeader`, `StaleEpoch`, `InvalidRange` |
+| `rowNames` | Shard, epoch, first row, count | For each of the leader's rows, its key and the positions that added it and made it gone (DES-004) | `NotLeader`, `StaleEpoch`, `InvalidRange` |
 | `batchesFrom` | Shard, epoch, term, first sequence number | The kept link batches from there | `NotLeader`, `StaleEpoch`, `NotKept` |
 | `graphFile` | Shard, epoch | The leader's graph as a file, with the position it covers, read in pieces like a snapshot | `NotLeader`, `StaleEpoch`, `NoGraph` |
 
@@ -191,7 +191,7 @@ These steps fulfil the statements of ADR-016. The next section says which of the
 1. **Start.** The replica reads its state file and log.
    - It marks itself `damaged` when the log has damage, the directory is missing, or the state file is unreadable. The same applies when the answers to the node's start question (ADR-007) say that it reported damage before.
    - A replica gets the mark `new` only once, when its node first creates its directory. The node reports this to the cluster records, and the replica takes part only after they have noted it. From then on, a missing directory means `damaged`.
-   - The replicas of a new collection's first shard follow the same order, but start whole (DES-006).
+   - The replicas of a new collection's first shards follow the same order, but start whole (DES-006).
    - It marks itself `unproven` when interval sync was used before the restart and nothing proves the log whole. It also does so when it cuts an interrupted group off the end of the log.
 2. **Order on disk.**
    - At every loss, the mark and the higher `lossNumber` are synced before anything is cut, dropped or overwritten.
@@ -322,13 +322,13 @@ The read lease of ADR-023, with these rules. It is not the serving lease of ADR-
 `index` on the leader makes link batches (DES-004). This module sends them to each follower as their own message over the node connection (DES-010), never through the log. Each batch names the leader's term and the shard's epoch; a follower drops one from an older term or another epoch.
 
 - At most 4 batches are in flight to each follower (proposed). When a follower does not keep up, the leader stops sending to it. The follower sees the gap by the sequence numbers and asks for `batchesFrom` (DES-004).
-- `batchesFrom` answers from the batches the leader keeps, up to 64 MiB for each shard. Older ones are answered with `NotKept`, and the follower then asks for `graphFile`.
+- `batchesFrom` answers from the batches the leader keeps, up to 256 MiB for each shard. Older ones are answered with `NotKept`, and the follower then asks for `graphFile`.
 - `graphFile` sends the leader's graph, with the position it covers, after a rebuild or to a replica that has none. It goes in pieces of 1 MiB, at the rate DES-008 gives to snapshots.
 - `rowNames` answers from the leader's memory, in parts of at most 100,000 rows (DES-004).
 
 ### Changing replicas
 
-1. The cluster records create the new replica with a number of its own. (The replicas of a new collection's first shard start whole instead, DES-006.) It joins as a learner, which has no vote, and starts with the mark `new`. It receives a snapshot (DES-005) and then the log, and becomes whole through steps 7 and 9.
+1. The cluster records create the new replica with a number of its own. (The replicas of a new collection's first shards start whole instead, DES-006.) It joins as a learner, which has no vote, and starts with the mark `new`. It receives a snapshot (DES-005) and then the log, and becomes whole through steps 7 and 9.
    - A leader sends a learner only committed entries. Otherwise a learner could hold a longer log than every replica that may lead, and refuse them all.
 2. When it is whole and less than 1 s of writes behind (proposed), the leader appends the joint `Replicas` entry. The change before must be finished, and the leader must have committed an entry of its own term. From then on, every majority is needed in the old and in the new set.
 3. Once that entry is committed, `cluster` writes the joint set and its epoch to the cluster records. A replica that does not know the change is refused from then on (`RightToServe`).

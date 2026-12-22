@@ -196,7 +196,7 @@ flowchart TB
 - **The client port** therefore opens before the replicas, in limited mode. `GetClusterStatus` and `RemoveNode` work while replicas recover (REQ-012 AC12). Other requests get `UNAVAILABLE` until the node is ready.
 - **Warm-up.** Before it reports ready, the node runs the distance, code and checksum functions on generated data. It stops when the compiler has optimized them, or after 10 s (proposed; ADR-001).
 - **Recovered** means, for a replica, that its log is applied, its graph is open (DES-004), and the node's warm-up is done. Readiness reports `warming up` meanwhile (UX-002).
-- **Ready** when the node has joined, has a lease, and each of its replicas is recovered or reported offline (REQ-015 AC4, AC6). It logs "Node ready" of UX-002, and from then on serves everything.
+- **Ready** when the node has joined, has a lease, has warmed up, and each of its replicas is recovered or reported offline (REQ-015 AC4, AC6). A node with no replicas also waits for its warm-up. It logs "Node ready" of UX-002, and from then on serves everything.
 - **No credential yet:** while the cluster has none, every request gets `UNAUTHENTICATED`, and a node without `artemis.security.initial-admin-secret` logs "No first credential" (REQ-016 AC5).
 
 ### Development mode

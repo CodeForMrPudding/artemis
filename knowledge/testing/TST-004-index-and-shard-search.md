@@ -44,10 +44,10 @@ CR-004 replaced the graphs per segment. Cases about them are struck through and 
 | REQ-006 AC4 | U-7 |
 | REQ-006 AC5 | U-7 |
 | REQ-006 AC6 | F-3 |
-| REQ-009 AC3 | U-26, U-30, S-4, U-47 |
-| REQ-011 AC9 | U-35, U-36, I-6, I-8, U-40, U-43, U-44 |
+| REQ-009 AC3 | U-26, U-30, S-4, U-47, U-40 |
+| REQ-011 AC9 | U-35, U-36, I-6, I-8, U-40, U-43, U-44, U-48 |
 | REQ-012 AC5 | I-6, for writes; latency during rebalancing in TST-008 F-2 |
-| REQ-013 AC2 | U-8, U-34, I-5, F-5, U-43, U-44, U-45, U-46 |
+| REQ-013 AC2 | U-8, U-34, I-5, F-5, U-43, U-44, U-45, U-46, U-49, U-50 |
 | REQ-015 AC1 | U-28 |
 | REQ-021 AC1 | F-2, U-25 |
 | REQ-021 AC2 | P-5 |
@@ -105,10 +105,13 @@ CR-004 replaced the graphs per segment. Cases about them are struck through and 
 | U-41 | A rebuild without room | A rebuild is due while less than a fifth of the index memory is free | It waits, `artemis_index_jobs_waiting` shows it, and it starts once memory is free |
 | U-42 | Making link batches | Inserts at 100, 1,000 and 10,000 rows per second; rows with long keys and many changed lists | A batch at least once a second, at most 1,000 rows and 2 MiB; sequence numbers from 1 in each term; each names its first row, last row and the end of the batch before; 64 MiB of batches kept |
 | U-43 | A gap in batches | One batch lost between two that arrive; then a gap older than the kept batches | The later batch is not applied; the follower's watermark stays, so the rows of the lost batch are scanned and found; it asks `batchesFrom`, and after `NotKept` the graph file |
-| U-44 | Naming rows | A key replaced while a batch naming its old row is in flight; a follower that restarted and asks for names | Each leader row maps to the follower row with the same key and adding position; a row made by `open` maps to the version that counted at the opening position; no link lands on the wrong row |
+| U-44 | Naming rows | A key replaced while a batch naming its old row is in flight; a version gone before the follower opened; a follower that restarted and asks for names; a batch of another generation | Each leader row maps to the follower row with the same key and adding position, gone or not; a row made by `open` maps to the version that counted at the opening position; links to a row the follower never had are left out; a batch of another generation is dropped; no link lands on the wrong row |
 | U-45 | The watermark | Inserts on many threads that finish out of order; walks during them | W moves past a row only when every row below is done; every row from W on is scanned; a row found by the walk and the scan counts once |
 | U-46 | Changes during a rebuild | Puts, replacements and deletes between R and the swap; searches that read the graph pointer and P around the swap | Deleted and replaced rows are gone in the new graph too; a search that sees the new graph has P at or after R and finds every row that counts; the new key table and filter lists match the rows |
 | U-47 | A checkpoint during inserts | Write a checkpoint while 14 threads insert; then `open` from it | Every link list in the file is whole; links to rows the file does not name are dropped; rows the file names come first, and W starts after them |
+| U-48 | A call to the leader that keeps failing | `rowNames`, `batchesFrom` and `graphFile` fail again and again, then succeed | Asked again after 1 s, 2 s, 4 s and on, up to 30 s; no error reaches a caller; the tail grows and searches find every row of it; the follower catches up once a call succeeds |
+| U-49 | A view older than a rebuild | A view opened at P below R, used for a search after the swap; then closed | The search uses the old graph and finds every row that counts at P; the old graph's memory returns only after that view is closed |
+| U-50 | No memory for a row | Memory for the index cannot be had while rows are applied | `status` reports it; the shard's searches use exact search over `storage` and leave no record out, until the index is rebuilt |
 
 ## Functional
 

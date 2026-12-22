@@ -78,7 +78,7 @@ flowchart LR
 | `ShardSearcher.search` | View, metric, query vector, k, filter, exact or effort, deadline | Up to k hits in order, each with score and key, and the mode | `Damaged`, `Overloaded`, `DeadlinePassed`, `IOException` |
 | `ShardSearcher.read` | View, hit | The record of the hit, checked (DES-013) | `Damaged`, `IOException` |
 | `LinkFollower.apply` | A link batch from the leader | Nothing; the links are in the graph | `CorruptRecordException`, `NotReady`, `Gap` |
-| `ShardIndex.rowNames` | First row, count of at most 100,000 | For each of the leader's rows that counts now: key, the position that added it | `NotLeader`, `StaleEpoch`, `InvalidRange` |
+| `ShardIndex.rowNames` | First row, count of at most 100,000 | For each of the leader's rows: key, the position that added it, the position that made it gone | `NotLeader`, `StaleEpoch`, `InvalidRange` |
 | `ShardIndex.batchesFrom` | Term, first sequence number | The kept batches from there | `NotLeader`, `StaleEpoch`, `NotKept` |
 | `ShardIndex.graphFile` | — | The leader's graph as a file, with the position it covers | `NotLeader`, `StaleEpoch`, `NoGraph` |
 | `ShardIndex.open` | Shard, view, checkpoint file | The index, ready for searches | `IOException` |
@@ -100,10 +100,11 @@ All memory is off-heap and little-endian (ADR-004). For each row of 768 dimensio
 | Row entry | Where the key starts in the key area, the position that added the row, the position that made it gone | 24 |
 | Key | In the key area, with its length | The key's length + 2 |
 | Key table | A hash table from each key to the row of it that counts now | 16 |
+| Name table | A hash table from each key and adding position to its row, gone rows included, until the next rebuild | 16 |
 
 That is about 4 KiB for each row. The parts grow in pieces of 64 MiB (proposed), so a row never moves once written. The key table doubles when it is three quarters full: a new table is filled, then its pointer is published with release ordering.
 
-**Naming a row between replicas.** Row numbers are local. Between replicas a row is named by its key and the position that added it. A row that `open` made from storage has no known position. It stands for the version of its key that counted at the opening position, which is the same record on every replica, because apply is deterministic.
+**Naming a row between replicas.** Row numbers are local. Between replicas a row is named by its key and the position that added it; the name table finds it, also after it is gone. A row that `open` made from storage has no known position. It stands for the version of its key that counted at the opening position, which is the same record on every replica, because apply is deterministic.
 
 **Publishing.** Each part of a row is written before anything that points to it. `applied` writes the new row, sets the gone position of the old one, and updates the key table and filter lists. Then `storage` publishes the applied position with release ordering (DES-005), and a search reads it with acquire ordering. A search that sees P therefore sees every row and every gone mark up to P.
 
@@ -133,7 +134,7 @@ Each record visible in the view has exactly one row that counts, so none is miss
 
 ### Searching a shard
 
-1. The searcher reads the graph pointer, then the view's position P, both with acquire ordering. The order matters during a rebuild (see Rebuilding). From the graph it takes the entry row and the watermark W.
+1. The searcher reads the view's position P, then picks the newest graph whose start position R is at most P (see Rebuilding), with acquire ordering. From the graph it takes the entry row and the watermark W.
 2. With a filter, it finds the matching rows first (see Filters).
 3. It walks the graph on codes with `ef` candidates. Separately it scans the codes of the tail: every row from W up to the last row added at or before P.
 4. It removes rows found both ways, so each counts once. Then it scores the best `ef` on full vectors, and keeps every record whose score equals that of its last one.
@@ -191,26 +192,29 @@ Only the shard's leader inserts (ADR-021). `applied` adds each row to the tail; 
 **Link batches.** Each time W moves, the rows it passed form the next part of a batch. For each, the batch holds its key, the position that added it, and its links on each level as the leader's row numbers. It also holds each link list of an older row that the inserts changed.
 
 - A batch is cut at 1,000 rows or 2 MiB, whichever comes first, and at least once a second (proposed).
-- Each batch has a sequence number that starts at 1 in each leader term. It names its term, its first and last row, and the last row of the batch before it.
-- The leader keeps its last batches, up to 64 MiB for each shard (proposed), so that it can send them again.
+- Each batch has a sequence number that starts at 1 in each leader term. It names its term, the graph's generation, its first and last row, and the last row of the batch before it. Sequence 1 names none before it.
+- A changed link list goes into a batch only once every row it links to is below W. Until then it waits for a later batch.
+- The leader keeps its last batches, up to 256 MiB for each shard (proposed), so that it can send them again. At 5,000 inserts per second and about 2 KiB each, that is about 25 s of batches.
 
 ### Following the leader
 
 A follower keeps a table from the leader's row numbers to its own.
 
-1. `LinkFollower.apply` checks the batch (see Security). A batch from an older term is dropped.
+1. `LinkFollower.apply` checks the batch (see Security). A batch from an older term, or for another generation than the follower's graph, is dropped.
 2. A batch must follow the last one applied: the next sequence number in the same term, and its "batch before" equal to the last row applied. Otherwise it is a `Gap`.
 3. It waits until the follower has applied the batch's last position. A batch for rows it has not applied waits, up to 10 s (proposed).
-4. For each row the batch names for the first time, the follower finds its own row by key and the position that added it, and adds the entry.
+4. For each row the batch names for the first time, the follower finds its own row by key and the position that added it, in its name table, and adds the entry.
 5. It writes the link lists, translated to its own row numbers, with the same release ordering. Then it moves its own watermark past the rows the batch covered.
 
-**Matching a row.** A leader's row with key K added at position A matches the follower's row of K added at A. A follower row that `open` made matches the leader's row of K that counted at the opening position. A row with no match is a sign of damage; the follower drops the batch and asks for the graph file.
+**Matching a row.** A leader's row with key K added at position A matches the follower's row of K added at A. A follower row that `open` made matches the leader's row of K that counted at the opening position; for that, `rowNames` also gives each row's gone position. A leader's row with no match is one the follower never had, for example a version gone before the follower opened. Links to it are left out, which costs recall only, until the next rebuild.
 
-**A gap** keeps the follower's watermark where it was, so the rows after it stay in its tail and are scanned. The follower asks the leader for `batchesFrom` the missing sequence number. If the leader no longer keeps them, or a new term began, it asks for the graph file.
+**A gap** keeps the follower's watermark where it was, so the rows after it stay in its tail and are scanned. The follower asks the leader for `batchesFrom` the missing sequence number. If the leader no longer keeps them, it asks for the graph file.
+
+**A new term** starts at sequence 1. The follower first rebuilds its table from the new leader's `rowNames`, then applies the batches. It asks for the graph file only when a row of its own graph has no match among the names.
 
 A follower's tail is its rows from its own watermark on. It is scanned like the leader's.
 
-**A new leader,** or a follower that restarted, has no table. The follower asks the new leader for `rowNames` in parts of up to 100,000 rows and 64 MiB (proposed), and builds the table. Until then it scans every row without links as its tail, and reports a long tail, so `query` sends it searches last (DES-002).
+**A new leader,** or a follower that restarted, has no table. The follower asks the new leader for `rowNames` in parts of up to 100,000 rows and 64 MiB (proposed), and builds the table. Each name holds the key, the position that added the row, and the position that made it gone. Until then it scans every row without links as its tail, and reports a long tail, so `query` sends it searches last (DES-002).
 
 **Calls to the leader** have a deadline of 10 s. A failed call is asked again after 1 s, then after twice the wait, up to 30 s (proposed). Meanwhile the follower reports its tail, and searches stay correct.
 
@@ -229,13 +233,15 @@ The leader builds a new graph from the rows that count, in the background, when:
 1. The rebuilder picks a position R. It copies the rows that count at R, numbered in the order of their old numbers, with their vectors, codes and keys. It builds a new key table and new filter lists for them.
 2. From R on, `applied` changes both graphs: a new row goes into both, and a gone mark is set in both. So a row deleted or replaced during the rebuild is gone in the new graph too.
 3. The rebuild inserts the copied rows and the new ones with the index threads, when no insert of the old graph is waiting.
-4. When its watermark has reached the old graph's, the new graph's pointer is published with release ordering. Inserts go to the new graph from then on.
+4. When its watermark has reached the old graph's, the new graph is published with its R, with release ordering. Inserts go to the new graph from then on.
 
-A search reads the graph pointer before P (Searching a shard). A search that sees the new graph therefore has a P at or after R, and every row that counts at P is in it.
+A search uses the newest graph whose R is at most its view's P (Searching a shard). A view opened before R, even one held a long time, therefore keeps the old graph, in which every row that counts at its P is present.
 
-**Memory of the old graph.** Each search holds a count on the graph it uses. The old graph's memory returns when its count falls to zero after the swap. The index keeps one fifth of its memory free for a second graph (proposed); a rebuild that does not fit waits, and is reported.
+**Memory of the old graph.** Each search holds a count on the graph it uses. The old graph stays while any open view of the shard has a position below R; views are short (DES-002, DES-005). Its memory returns when no such view remains and its count falls to zero.
 
-**Followers** rebuild nothing. The leader sends the new graph as a file with R (`graphFile`), like a snapshot (DES-007). The follower checks it, loads it with its own vectors at R, and follows step 2 until it catches up. Then it swaps in the same way and builds a new table.
+**Copy and changes.** Step 1 copies a snapshot of the rows that count at R. Rows applied meanwhile are queued, and numbered after the copied rows once the copy is done. The index keeps one fifth of its memory free for a second graph (proposed); a rebuild that does not fit waits, and is reported.
+
+**Followers** rebuild nothing. The leader sends the new graph as a file with R and its generation (`graphFile`), like a snapshot (DES-007). The follower checks it, loads it with its own vectors at R, and follows step 2 until it catches up. Then it swaps in the same way and builds a new table.
 
 ### Checkpoints and starting
 
@@ -243,7 +249,8 @@ Each replica writes its graph to a checkpoint file every 10 minutes and every 1 
 
 - **Content.** For each row below the watermark that counts, its key, then its links. Gone rows are left out.
 - **While inserts run,** each link list is read with acquire ordering, so each is whole, though some may be a moment old. A link to a row the file does not name is dropped when the file is read.
-- **Writing.** Blocks with checksums go to a new file, which is synced and renamed (DES-005).
+- **Writing.** Blocks with checksums go to a new file in the replica's `index/` directory, outside `segments/`, which is synced and renamed (DES-005).
+- **Dropped** when the replica installs a snapshot, is cleared, or applies a split. The next checkpoint replaces it.
 
 `open` builds the index of a replica that starts:
 
@@ -260,7 +267,7 @@ Each replica writes its graph to a checkpoint file every 10 minutes and every 1 
 
 `artemis.storage.memory-mib` sets the memory of `storage` and `index` together (UX-002); DES-005 gives the shares. The index takes, for each shard on the node, the codes, links, row entries, keys, key table and filter lists first. Full vectors follow while they fit. For shards where they do not, the index keeps them on disk and reports it.
 
-When those parts of a new row would not fit, `applied` still adds the row, but the node reports the shard as full. The leader then refuses puts for it with `DiskFull`, as for a full disk (DES-005).
+When those parts of a new row would not fit, `applied` still adds the row, but the node reports the shard as full. If memory cannot be had at all, the shard's searches use exact search over its rows in `storage` until the index is rebuilt, and `status` reports it; no record is left out. The leader then refuses puts for it with `DiskFull`, as for a full disk (DES-005).
 
 ### What the trial measured
 
@@ -298,7 +305,7 @@ With the last setting:
   - a row number is below the leader's row count that the batch names, and each count is at most its slots;
   - each level is at most the row's top level, and each link names a row that this batch or an earlier one named;
   - a key is at most 1,024 bytes, and a batch at most 2 MiB;
-  - a graph file is at most its row count times the largest row, which the header states and the receiver checks first.
+  - a graph file's row count is at most the follower's own rows at its R, and its size at most that count times the largest row, and within the shard's memory. The receiver checks the header first.
 - **Requests from followers** are checked by the leader: a count of at most 100,000, a first row below its row count, and a sequence number it has seen.
 - **Checkpoints from the disk** are checked the same way, and by their checksums (DES-005).
 - A wrong link can only cost recall: a walk returns only rows that count, scored on full vectors. A bound that fails therefore drops the batch or file and builds again, instead of using it.
@@ -311,7 +318,7 @@ With the last setting:
 | Failure | What the module does | What the caller sees |
 |---|---|---|
 | Damaged checkpoint | Ignores it; a follower asks the leader for the graph file, a leader inserts all rows | Nothing; searches prefer other replicas |
-| Damaged or wrong link batch or graph file | Drops it and asks the leader for the batches or the file again; after 3 failures in a row it builds the graph itself (proposed) | Nothing |
+| Damaged or wrong link batch or graph file | Drops it and asks the leader for the batches or the file again; after 3 failures in a row it inserts its rows itself, as ADR-021 allows (proposed) | Nothing |
 | A gap in link batches | Keeps its watermark, so the rows after it are scanned, and asks for the missing batches | Nothing |
 | A call to the leader fails | Asks again after 1 s, doubling up to 30 s | Nothing; the tail is longer |
 | Damaged vectors or records in `storage` | Ends the search | `Damaged`; `query` asks another replica |
@@ -369,7 +376,7 @@ A node with 16 cores and 14 index threads then builds about 21,000 rows per seco
 ## Open questions
 
 - (smari) Confirm the numbers for memory and rows (proposed): pieces of 64 MiB, a fifth of the index memory kept free for rebuilds, splitting walks above 2 million rows.
-- (smari) Confirm the numbers for following the leader (proposed): batches each second, 1,000 rows or 2 MiB; 64 MiB of kept batches; a wait of 10 s; names in parts of 100,000; calls again after 1 s up to 30 s; three failures before a follower builds itself.
+- (smari) Confirm the numbers for following the leader (proposed): batches each second, 1,000 rows or 2 MiB; 256 MiB of kept batches; a wait of 10 s; names in parts of 100,000; calls again after 1 s up to 30 s; three failures before a follower builds itself.
 - (smari) Confirm checkpoints every 10 minutes and every 1 million inserts (proposed).
 - (smari) Confirm the table of `ef` for each effort, and the rule for large k (proposed).
 - (smari) Confirm the numbers for filters (proposed): the estimate of 11 × `ef` ÷ share, and the limit of 4 times that.
