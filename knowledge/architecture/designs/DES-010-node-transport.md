@@ -2,13 +2,13 @@
 id: DES-010
 type: design
 title: Messages between nodes
-status: approved
+status: draft
 owner: smari
 created: 2026-12-17
 links:
   ux: [UX-002]
   requirements: [REQ-008, REQ-011, REQ-012, REQ-014, REQ-018, REQ-021]
-  decisions: [ADR-004, ADR-006, ADR-011, ADR-012, ADR-017, ADR-021]
+  decisions: [ADR-004, ADR-006, ADR-011, ADR-012, ADR-017, ADR-021, ADR-022]
   designs: [ARCH-001, DES-001, DES-002, DES-004, DES-005, DES-006, DES-007, DES-008, DES-009, DES-011, DES-012, DES-013]
   standards: [STD-003]
   plans: [PLAN-001]
@@ -130,10 +130,11 @@ Every message is a Protocol Buffers message of the package `artemis.node.v1`. Fi
 |---|---|---|---|---|
 | Group heartbeats, votes, read positions, terms, loss numbers, mark removal (DES-007) | Control | `replication` | No; Raft repeats | 1 MiB |
 | Answer of a voter to node heartbeats: when it last heard from each node, and its clock of the day (ADR-012; DES-009) | Control | each voter, to the leader of the records group | No | 1 MiB |
-| Node heartbeat: shard sizes, progress, rows without a graph, disk state, clock of the day, and the lease question (ADR-012; DES-004, DES-005, DES-009) | Control | each node, to every voter of the records group | No | 1 MiB |
+| Node heartbeat: shard sizes, progress, the tail of each graph, memory and disk state, clock of the day, and the lease question (ADR-012; DES-004, DES-005, DES-009) | Control | each node, to every voter of the records group | No | 1 MiB |
 | Answer of the leader: lease, cluster time, and the changes of the readiness table since the version the node has | Control | the leader of the records group | No | 1 MiB |
 | Log entries and their answers | Entries | `replication` | No; Raft repeats | 4 MiB |
-| Write, read, search on a shard | Requests | `query`, to a replica | Reads and searches yes; writes no, because `query` handles them by the errors of DES-007 | 17 MiB in, 64 MiB out (REQ-008 AC4, AC7) |
+| Link batches of a shard's graph (DES-004, DES-007) | Entries | the shard's leader, to each follower | No; a follower that misses one asks for `rowNames` | 4 MiB |
+| Write, read, or search on one or more shards of the receiving node | Requests | `query`, to a node | Reads and searches yes; writes no, because `query` handles them by the errors of DES-007 | 17 MiB in, 64 MiB out (REQ-008 AC4, AC7) |
 | Readiness table, whole | Requests | any node, to the leader | Yes | 16 MiB |
 | Records, whole: for a takeover, or to check a newer records epoch (DES-009) | Bulk, as a snapshot, outside the rate of bulk data | a member, to a member that asks | No; asked again | 64 MiB. At most one fetch at a time from each sender, and one a minute for a newer epoch (proposed) |
 | Change of the records, and the operations of `cluster` (DES-009, DES-008) | Requests | any node, to the leader | No | 1 MiB |
@@ -143,9 +144,11 @@ Every message is a Protocol Buffers message of the package `artemis.node.v1`. Fi
 | Change of replicas, handing over, split, continue (DES-007) | Requests | `cluster`, to a replica | Yes; each is safe to repeat | 64 KiB |
 | Start question, seeds, join | Requests | a starting node | Yes | 64 KiB |
 | Vectors and payloads of a search's final hits (`fetch`, DES-002) | Requests | `query`, to the replica that found them | No; the view may be gone | 64 MiB |
+| `rowNames`: keys of a leader's rows (DES-007) | Requests | a follower, to the shard's leader | Yes | 1 KiB in, 64 MiB out: up to 100,000 keys, fewer when they are long; the follower asks for the rest |
+| Graph file: header, then pieces (DES-007) | Bulk | the shard's leader, to a follower | No; the follower asks again | As a snapshot |
 | Snapshot: manifest, then pieces | Bulk | the leader of a shard, to a new replica | No; the receiver starts again (DES-005) | 64 MiB for the manifest; a piece is 1 MiB with 16 bytes before it: offset, length and CRC32C checksum |
 
-**The readiness table** gives each node, for every replica, its size, its progress, its rows without a graph, and whether it leads its shard (ADR-012, ADR-017). The leader of the records group builds it from the node heartbeats. Its version is the leader's term and a counter that rises with each change. The leader sends each node only what changed since that node's version, and a removed replica is sent as removed. A node whose version has another term, or is too far behind, fetches the whole table. `metadata` owns the table; this design only carries it. `query` uses it to prefer ready replicas, and `cluster` for status without a majority (DES-008).
+**The readiness table** gives each node, for every replica, its size, its progress, the tail of its graph, and whether it leads its shard (ADR-012, ADR-022). The leader of the records group builds it from the node heartbeats. Its version is the leader's term and a counter that rises with each change. The leader sends each node only what changed since that node's version, and a removed replica is sent as removed. A node whose version has another term, or is too far behind, fetches the whole table. `metadata` owns the table; this design only carries it. `query` uses it to prefer ready replicas, and `cluster` for status without a majority (DES-008).
 
 A piece of a snapshot whose checksum fails ends the transfer, and the receiver starts again (DES-005).
 
@@ -224,7 +227,9 @@ All budgets are proposed, on the reference cluster of REQ-021.
 
 | What | Budget |
 |---|---|
-| A call that does nothing, round trip | 200 µs at p95 |
+| A call that does nothing, round trip | 200 µs at p95, 300 µs at p99 |
+| A search message to one node and its answer of k = 10 hits, the search itself not counted | 0.4 ms at p99 (ARCH-001) |
+| Link batches for 5,000 inserts per second | About 10 MiB per second to each follower (estimate) |
 | Log entries for 5,000 puts per second of 3 KiB | 16 MiB per second to each follower, under 5% of a core |
 | Heartbeats of 10,000 groups to one node | One message of about 400 KiB every 200 ms |
 | Heartbeat delay, also with a follower that stopped reading | 50 ms at p99 |
@@ -242,13 +247,13 @@ All budgets are proposed, on the reference cluster of REQ-021.
 | Restarted node | DES-007 step 4 | Messages that arrive late on the connection before a restart are dropped; a start number far too high is refused |
 | Certificate change | REQ-018 AC4 | Replace the files during load; new connections use them; no request fails; a bulk stream is not cut. Change the authority: all connections close |
 | Heartbeats under load | REQ-011 AC4 | A follower that stops reading entries, one group whose handler stalls on Control, and a snapshot at full rate: heartbeats of the other groups stay within 50 ms |
-| Readiness table | ADR-012; ADR-017 | Changes, removed replicas and a change of leader: every node ends with the leader's table |
+| Readiness table | ADR-012; ADR-022 | Changes, removed replicas and a change of leader: every node ends with the leader's table |
 | Renewal | REQ-018 AC4 | Messages of Control and Entries keep their order across a renewed connection |
 | Sizes | REQ-008 AC4, AC7; ARCH-001 Security | One message just over each limit; counts that do not fit; a stranger that sends 64 MiB on `Join` and opens many connections: the node stays within the stated memory |
 | Breaks and queues | REQ-011 AC4 | Break each connection, stop answering pings, fill each queue: the outcomes of Failure handling |
 | Retries | REQ-008 AC5, AC8 | Only repeatable calls are repeated, only after `NotSent` or `AnswerLost`, and none after the deadline |
 | Rate of bulk data | REQ-012 AC4, AC5 | The rate holds within 10% over a minute, with several moves at once |
-| Budgets | REQ-021 | Benchmarks on the reference cluster, and in a native image |
+| Budgets | REQ-021 | Benchmarks on the reference cluster (TST-014) |
 
 ## Open questions
 

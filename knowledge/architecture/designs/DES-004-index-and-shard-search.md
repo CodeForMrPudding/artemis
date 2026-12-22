@@ -189,7 +189,7 @@ A follower keeps a table from the leader's row numbers to its own. The first tim
 
 A follower's tail is its rows after the last row of the last batch it applied. It is scanned like the leader's.
 
-**A new leader,** or a follower that restarted, has no table. The follower asks the leader for `rowNames` in parts of 100,000 rows (proposed), and builds the table by key. Until it is built, it scans rows without links as its tail, and reports a long tail, so `query` sends it searches last (DES-002).
+**A new leader,** or a follower that restarted, has no table. The follower asks the leader for `rowNames` in parts of up to 100,000 rows and 64 MiB (proposed), and builds the table by key. Until it is built, it scans rows without links as its tail, and reports a long tail, so `query` sends it searches last (DES-002).
 
 **When a follower becomes leader,** its graph is already the old leader's as of the last batch. It inserts its tail itself, and the other followers ask it for names.
 
