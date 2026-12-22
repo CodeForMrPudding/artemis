@@ -133,7 +133,7 @@ Every message is a Protocol Buffers message of the package `artemis.node.v1`. Fi
 | Node heartbeat: shard sizes, progress, the tail of each graph, memory and disk state, clock of the day, and the lease question (ADR-012; DES-004, DES-005, DES-009) | Control | each node, to every voter of the records group | No | 1 MiB |
 | Answer of the leader: lease, cluster time, and the changes of the readiness table since the version the node has | Control | the leader of the records group | No | 1 MiB |
 | Log entries and their answers | Entries | `replication` | No; Raft repeats | 4 MiB |
-| Link batches of a shard's graph (DES-004, DES-007) | Entries | the shard's leader, to each follower | No; a follower that misses one asks for `rowNames` | 4 MiB |
+| Link batches of a shard's graph (DES-004, DES-007) | Entries | the shard's leader, to each follower | No; a follower that sees a gap asks for `batchesFrom` | 2 MiB |
 | Write, read, or search on one or more shards of the receiving node | Requests | `query`, to a node | Reads and searches yes; writes no, because `query` handles them by the errors of DES-007 | 17 MiB in, 64 MiB out (REQ-008 AC4, AC7) |
 | Readiness table, whole | Requests | any node, to the leader | Yes | 16 MiB |
 | Records, whole: for a takeover, or to check a newer records epoch (DES-009) | Bulk, as a snapshot, outside the rate of bulk data | a member, to a member that asks | No; asked again | 64 MiB. At most one fetch at a time from each sender, and one a minute for a newer epoch (proposed) |
@@ -144,8 +144,9 @@ Every message is a Protocol Buffers message of the package `artemis.node.v1`. Fi
 | Change of replicas, handing over, split, continue (DES-007) | Requests | `cluster`, to a replica | Yes; each is safe to repeat | 64 KiB |
 | Start question, seeds, join | Requests | a starting node | Yes | 64 KiB |
 | Vectors and payloads of a search's final hits (`fetch`, DES-002) | Requests | `query`, to the replica that found them | No; the view may be gone | 64 MiB |
-| `rowNames`: keys of a leader's rows (DES-007) | Requests | a follower, to the shard's leader | Yes | 1 KiB in, 64 MiB out: up to 100,000 keys, fewer when they are long; the follower asks for the rest |
-| Graph file: header, then pieces (DES-007) | Bulk | the shard's leader, to a follower | No; the follower asks again | As a snapshot |
+| `batchesFrom`: kept link batches from a sequence number (DES-007) | Requests | a follower, to the shard's leader | Yes | 64 KiB in, 64 MiB out |
+| `rowNames`: keys and positions of a leader's rows (DES-007) | Requests | a follower, to the shard's leader | Yes | 1 KiB in, 64 MiB out: up to 100,000 keys, fewer when they are long; the follower asks for the rest |
+| Graph file: header with its row count and size, then pieces (DES-007) | Bulk | the shard's leader, to a follower | No; the follower asks again | As a snapshot; the receiver checks the size against the row count before it takes memory (DES-004) |
 | Snapshot: manifest, then pieces | Bulk | the leader of a shard, to a new replica | No; the receiver starts again (DES-005) | 64 MiB for the manifest; a piece is 1 MiB with 16 bytes before it: offset, length and CRC32C checksum |
 
 **The readiness table** gives each node, for every replica, its size, its progress, the tail of its graph, and whether it leads its shard (ADR-012, ADR-022). The leader of the records group builds it from the node heartbeats. Its version is the leader's term and a counter that rises with each change. The leader sends each node only what changed since that node's version, and a removed replica is sent as removed. A node whose version has another term, or is too far behind, fetches the whole table. `metadata` owns the table; this design only carries it. `query` uses it to prefer ready replicas, and `cluster` for status without a majority (DES-008).

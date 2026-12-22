@@ -117,10 +117,11 @@ The wanted number of replicas is the smaller of `artemis.cluster.replication-fac
 
 A new replica goes to a node chosen by these rules, in this order:
 
-1. The node is `up`, its disk is `OK` (DES-005), its memory for the index has room for the shard's graph (DES-004), and it holds no replica of the shard.
+1. The node is `up`, its disk is `OK` (DES-005), and it holds no replica of the shard.
 2. Among the failure domains, the one that holds the fewest replicas of this shard (REQ-011 AC10). Nodes without a domain form one domain together.
-3. Within it, the node with the least data. Data on the way, by moves already planned, counts too.
-4. With equal data, the node with fewer replicas, then the lower member number.
+3. Within it, a node whose memory for the index has room for the shard's graph. Room means the free index memory in its heartbeat is at least the shard's rows times 4 KiB (DES-004, DES-010). When no node has room, this rule is skipped: the replica is still placed, and its searches are slower.
+4. Then the node with the least data. Data on the way, by moves already planned, counts too.
+5. With equal data, the node with fewer replicas, then the lower member number.
 
 When no node passes rule 1, the shard stays under-replicated, and the coordinator logs the message "No re-replication target" of UX-002 once every 10 minutes (proposed).
 
@@ -236,7 +237,7 @@ With 100 nodes and 100,000 shards, one evaluation reads every shard once, in abo
 | A replica does not answer during removal | It counts as down | Possibly `WouldLoseData` |
 | The list changes between two removal calls | The confirmation no longer matches | `WouldLoseData` with the new list |
 | Disk of a target becomes `LOW` | No new moves to it; running ones finish if they fit | Nothing |
-| A node's memory for the index is full | No new replicas go to it; the coordinator moves replicas away as for data above the mean | Slower searches on that node until they move |
+| A node's memory for the index is full | New replicas go elsewhere when another node has room (Placement rule 3). In v1, rebalancing moves data by size only, not by memory | Slower searches for the shards whose vectors stay on disk |
 | The node of a chosen replica fails after the removal command | The shard waits. Status shows it unavailable. Removing that node too judges the shard again and chooses anew | Nothing for this call |
 | The coordinator fails between the steps of a removal | The next one reads the plans `continue`, waits as in step 4, and goes on | The repeat of the call finds the node removed |
 
@@ -271,3 +272,4 @@ With 100 nodes and 100,000 shards, one evaluation reads every shard once, in abo
 - (smari) Confirm the numbers for rebalancing (proposed): every minute, a goal of 5%, 2 moves at a time for each node, and one handover per second.
 - (smari) Confirm the other numbers (proposed): the log message every 10 minutes, 5 s for answers during removal, plans in batches of 1,000, 4 snapshots at a time, 30 s before a new coordinator marks nodes down, 5 minutes for failures of many nodes, and the performance budgets.
 - (smari) Leadership is spread over the nodes, because leaders answer strong searches (ADR-023). Confirm one handover per second (proposed).
+- (smari) Confirm that memory for the index is a preference, not a condition, so a full cluster still keeps every replica (PRD-001 principle 5).

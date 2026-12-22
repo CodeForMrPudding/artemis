@@ -84,8 +84,9 @@ flowchart LR
 | `split` | Shard, epoch, hash position, new shard's id, two new epochs (DES-006) | — | as `changeReplicas` |
 | `returnAllowance` | Shard, epoch, bytes and records wanted | What was given back, with an id | `NotLeader`, `StaleEpoch`, `NoMajority` |
 | `continueFrom` | Shard, new epoch, chosen replica | — | `StaleEpoch` |
-| `rowNames` | Shard, epoch, first row, count | For each of the leader's rows, its key (DES-004) | `NotLeader`, `StaleEpoch` |
-| `graphFile` | Shard, epoch | The leader's graph as a file, read in pieces like a snapshot | `NotLeader`, `StaleEpoch` |
+| `rowNames` | Shard, epoch, first row, count | For each of the leader's rows that counts now, its key and the position that added it (DES-004) | `NotLeader`, `StaleEpoch`, `InvalidRange` |
+| `batchesFrom` | Shard, epoch, term, first sequence number | The kept link batches from there | `NotLeader`, `StaleEpoch`, `NotKept` |
+| `graphFile` | Shard, epoch | The leader's graph as a file, with the position it covers, read in pieces like a snapshot | `NotLeader`, `StaleEpoch`, `NoGraph` |
 
 These errors are expected outcomes, so they are checked exceptions. Failures of disk and network stay `IOException` (STD-003 rule 4). `query` turns them into the codes of UX-001. Every `UNAVAILABLE` in this table names the shard in `missing_shards`:
 
@@ -96,7 +97,7 @@ These errors are expected outcomes, so they are checked exceptions. Failures of 
 | `NoMajority` | The leader cannot confirm itself within one election timeout, or there is none. A write gets this error only before it is in the log | Yes, until the deadline | `UNAVAILABLE` (REQ-011 AC5) |
 | `TooFarBehind` | A follower cannot reach the position of the read within 1 s (proposed) | Yes, on another replica | `UNAVAILABLE` |
 | `Damaged` | The data for this request is damaged here | Yes, on another replica | `UNAVAILABLE` (REQ-009 AC8) |
-| `Overloaded` | Over 64 MiB of writes wait on this shard (proposed). Writes wait longer when too many records lack a graph, because the leader then slows them (ADR-017) | No | `OVERLOADED` |
+| `Overloaded` | Over 64 MiB of writes wait on this shard (proposed). Writes wait longer while the graph's tail is at its limit (ADR-022) | No | `OVERLOADED` |
 | `DiskFull` | The leader's disk is `LOW`, and no other whole replica has space: for puts only. Or it is `FULL`: for every write (DES-005) | No | `UNAVAILABLE` |
 | `QuotaExceeded` | No storage allowance is left for a put (ADR-019). A delete never gets this error | No | `STORAGE_QUOTA_EXCEEDED` |
 | `OutcomeUnknown` | A write was in the leader's log, and the deadline passed or leadership was lost | No | `TIMEOUT` with `outcome_unknown` |
@@ -179,9 +180,9 @@ A new leader first appends an `Empty` entry of its own term. It serves reads onl
 
 ### Handing over leadership
 
-The leader hands over when its node loses the serving lease (ADR-005), when a change removes it, or when `cluster` asks. It also does so when its disk is low (DES-005) and another whole replica has space, which replicas report with their heartbeats. It stops taking writes and waits until the target holds every entry of its log. The target must be whole. From this moment the whole handover has one election timeout (ADR-005).
+The leader hands over when its node loses the serving lease (ADR-005), when a change removes it, or when `cluster` asks. It also does so when its disk is low (DES-005) and another whole replica has space, which replicas report with their heartbeats. Likewise when its graph's tail passes 100,000 rows (proposed) and another whole replica has a short one (ADR-022). It stops taking writes and waits until the target holds every entry of its log. The target must be whole. From this moment the whole handover has one election timeout (ADR-005).
 
-The leader then stops answering under its lease (ADR-023), and tells the target to start an election at once. The target skips the question before an election, and the others vote although they just heard a leader. When the time runs out, the old leader stops leading if it has no lease. Otherwise it takes writes again and reports `TargetNotReady`. Waiting writes go to the new leader through `NotLeader`.
+The leader then stops answering under its lease (ADR-023), and tells the target to start an election at once. The target skips the question before an election, and the others vote although they just heard a leader. When the time runs out, the old leader stops leading if it has no serving lease. Otherwise it takes writes again and reports `TargetNotReady`. Waiting writes go to the new leader through `NotLeader`.
 
 ### Recovery steps
 
@@ -306,20 +307,23 @@ Reads that arrive while a heartbeat is under way share the next one. An incomple
 
 ### Leader lease
 
-The lease of ADR-023, with these rules:
+The read lease of ADR-023, with these rules. It is not the serving lease of ADR-007.
 
 - **Start.** For each heartbeat, the leader notes when it sent it, by a clock that is never set (`System.nanoTime`). When a majority, counting itself, has answered that heartbeat in its term, the lease runs until that time plus 900 ms: 90% of the shortest election timeout (proposed).
 - **The clock of the day.** The leader also notes the clock of the day at the start. If the two clocks have moved apart by more than 100 ms since then (proposed), the lease has ended. This catches a machine that was suspended, as in ADR-007.
 - **Check.** A read or search takes its view first, then compares both clocks with the lease. The check costs well under 1 µs.
 - **End.** The lease ends at once when the leader starts a handover, steps down, sees a higher term, or loses its serving lease (ADR-005). A heartbeat every 200 ms renews it.
 - **Followers** count the shortest election timeout from when the heartbeat arrived, with the same clock. They refuse votes inside it, as Elections says.
+- **After a start.** A replica that starts, or becomes a voter after a change of replicas, neither votes nor starts an election for the shortest election timeout. It may have answered a heartbeat it no longer remembers.
+- **The shortest election timeout** is one cluster setting (ADR-006); a node whose value differs refuses to start.
 
 ### Graph batches and files
 
 `index` on the leader makes link batches (DES-004). This module sends them to each follower as their own message over the node connection (DES-010), never through the log. Each batch names the leader's term and the shard's epoch; a follower drops one from an older term or another epoch.
 
-- At most 4 batches are in flight to each follower (proposed). When a follower does not keep up, the leader drops the batches it has not sent, and the follower later asks for `rowNames` and gets the links of the rows it lacks as the next batches.
-- `graphFile` sends the leader's graph after a rebuild, or to a replica that has none. It goes in pieces of 1 MiB, at the rate DES-008 gives to snapshots.
+- At most 4 batches are in flight to each follower (proposed). When a follower does not keep up, the leader stops sending to it. The follower sees the gap by the sequence numbers and asks for `batchesFrom` (DES-004).
+- `batchesFrom` answers from the batches the leader keeps, up to 64 MiB for each shard. Older ones are answered with `NotKept`, and the follower then asks for `graphFile`.
+- `graphFile` sends the leader's graph, with the position it covers, after a rebuild or to a replica that has none. It goes in pieces of 1 MiB, at the rate DES-008 gives to snapshots.
 - `rowNames` answers from the leader's memory, in parts of at most 100,000 rows (DES-004).
 
 ### Changing replicas
@@ -454,7 +458,7 @@ Every message may be repeated, lost or reordered without harm. Writes are safe t
 | Storage allowance | REQ-019 AC2 | Grant, use up, call back and split an allowance, with a leader change after each step |
 | Checks on messages | REQ-018 AC6, AC7 | One refused message for each check under Security |
 | Write rate | REQ-021 AC3 | A load of 30 minutes on the reference cluster |
-| Leader lease | REQ-013 AC1, AC2; ADR-023 | The simulator of ADR-006 with clocks that drift by up to 10%, stand still, and jump: no read misses an acknowledged write. A suspended leader, a handover during a read, and a vote asked inside a lease |
+| Leader lease | REQ-013 AC1, AC2; ADR-023 | The simulator of ADR-006 with clocks that drift by up to 10%, stand still, and jump: no read misses an acknowledged write. A suspended leader, a handover during a read, a vote asked inside a lease, and a follower that restarts inside one |
 | Graph batches and files | REQ-011 AC9 | Lost, repeated, reordered and old-term batches; a follower that falls behind; a leader change while a graph file travels |
 
 ## Open questions
@@ -462,4 +466,4 @@ Every message may be repeated, lost or reordered without harm. Writes are safe t
 - (smari) Confirm these values (all proposed): batches of 1 MiB or 1 ms, 64 MiB of waiting writes, and 1 s for a follower to catch up for a read.
 - (smari) Confirm also (proposed): the 1 s lag before a learner may vote, and 1 s to 30 s between questions for terms.
 - (smari) Confirm also (proposed): 10,000 groups in a heartbeat, a comparison with the cluster records every second, and the performance budgets.
-- (smari) Confirm the lease (proposed): 900 ms from the heartbeat's sending, 100 ms of disagreement between the clocks, and 4 link batches in flight.
+- (smari) Confirm the lease (proposed): 900 ms from the heartbeat's sending, 100 ms of disagreement between the clocks, and 4 link batches in flight. Also a handover when the tail passes 100,000 rows.

@@ -214,7 +214,7 @@ The code of a query follows the same rules. Under `manhattan` it uses the scale 
 ## Constraints
 
 - ADR-014: the Vector API, the fixed shape, the plain version, whole numbers for codes, the fallback, and magnitudes in float64.
-- ADR-004: little-endian; no shared arenas, which the Vector API needs in a native image.
+- ADR-004: little-endian; no shared arenas, which the Vector API needed in a native image.
 - ADR-001: Java 25 on the virtual machine; no code loaded at run time.
 - ARCH-001: `math` uses no other module, except `observability`, and runs on its callers' threads.
 - STD-003 for code.

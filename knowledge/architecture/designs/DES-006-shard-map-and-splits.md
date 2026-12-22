@@ -167,3 +167,4 @@ The fullest node holds at most 1.1 times the mean. The cluster is therefore full
 ## Open questions
 
 - (smari) Confirm the numbers (proposed): 16 prepared hash objects for each collection, a check of sizes each minute, 2 splits at a time for each node, a day before a shard without a point is tried again, 50 ms and then every 100 ms before asking the records leader, and the budgets.
+- (smari) Confirm the first shards of a new collection: one for each `up` node, at most 16, with equal ranges of hashes (proposed).

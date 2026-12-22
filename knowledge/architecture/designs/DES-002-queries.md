@@ -162,7 +162,7 @@ Without the flag, and for reads and searches, the answer follows the last thing 
 2. It groups the shards by the node of the picked replica. Each other node gets one message with the search plan, a search id, k, the filter, the options and its shards. Shards on this node are searched directly, at the same time.
 3. Each replica checks its right to serve and the epoch at its read position (DES-007). It searches its view (DES-004), and returns its best k by score and then key. Each hit has key, score and metadata (REQ-004 AC9).
 4. The node merges as below.
-5. If the request asked for vectors or payloads, they usually come with the hits: when k times the largest record of the collection is at most 1 MiB (proposed), each shard sends them for its own hits. Otherwise the node fetches them for the final k only (`fetch`). It asks the shards that found them. Each replica keeps its view for this, so the fetched record is the one that was scored.
+5. If the request asked for vectors or payloads, they usually come with the hits. Each shard sends them for its own hits when their sizes together are at most 256 KiB (proposed); it knows them after its search. Otherwise it sends only the sizes, and the node fetches the missing ones for the final k (`fetch`). It asks the shards that found them. Each replica keeps its view for this, so the fetched record is the one that was scored.
 
 **Kept views.** The key of a kept view is the sending node's member number, its start number and the search id. Two searches therefore never share one. A view is released after `fetch`, when the search is cancelled or fails, or after 5 s (proposed). A node keeps at most 1,000 such views, and at most 100 for one sending node (proposed); beyond that a search keeps none, and its `fetch` gets `Expired`. A search whose `fetch` gets `Expired` is repeated once on that shard, and then ends by the rules of "Errors at the deadline".
 
@@ -273,4 +273,4 @@ The tables above say what each answer causes. In addition:
 - (smari) Confirm the limits on statements (proposed): numbers and integers of at most 100 characters, and at most 64 conditions with names and values as metadata allows. They are new in UX-001.
 - (smari) Confirm the other numbers (proposed): 20 ms for 1 MiB of text, 3 redirects, and waits of 10 ms up to 1 s.
 - (smari) Confirm also (proposed): 5 s and 1,000 views, 3 failures in 1 s, 1,000 requests for one shard, the limits on one node, and the budgets.
-- (smari) Confirm hedging and answers with the hits (proposed): a delay of the leader's p95 and at least 0.5 ms, at most 10% of searches hedged, and records sent with the hits up to 1 MiB.
+- (smari) Confirm hedging and answers with the hits (proposed): a delay of the leader's p95 and at least 0.5 ms, at most 10% of searches hedged, and records sent with the hits up to 256 KiB for each shard.

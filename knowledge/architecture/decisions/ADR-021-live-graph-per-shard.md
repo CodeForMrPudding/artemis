@@ -9,7 +9,7 @@ decided:
 links:
   test_specs: [TST-004]
   ux: [UX-001]
-  requirements: [REQ-004, REQ-005, REQ-006, REQ-009, REQ-013, REQ-021]
+  requirements: [REQ-004, REQ-005, REQ-006, REQ-009, REQ-013, REQ-021, REQ-023]
   decisions: [ADR-003, ADR-004, ADR-005, ADR-009, ADR-014, ADR-017, ADR-020, ADR-022, ADR-023]
   designs: [ARCH-001, DES-004, DES-005, DES-007, DES-010, DES-006, DES-008]
   standards: []
@@ -19,7 +19,7 @@ links:
 
 ## Context
 
-REQ-021 asks for a search p99 of 2 ms inside the node at recall@10 of 0.95 (AC1, AC2). It also asks for more searches and faster loading per processor core than the compared systems (AC5, AC6). smari set these targets on 2026-12-18 and gave the design a free hand on 2026-12-21 (CR-004).
+REQ-021 asks for a search p99 of 2 ms inside the node at recall@10 of 0.95 (AC1, AC2). It also asks for more searches and faster loading per processor core than the compared systems (AC5, AC6). smari set these targets on 2026-12-18, and gave the design a free hand on 2026-12-21 (CR-004).
 
 ADR-009 gives each segment its own graph. A shard of 3 GiB then has about 10 graphs, each walked with the full `ef`, which DES-004 puts at 10 ms. Every replica also builds its own graphs, so each record costs three builds, and vectors come through the block cache (ADR-020).
 
@@ -29,15 +29,21 @@ Without a decision, a search walks ten graphs where one would do, and loading sp
 
 Each shard replica keeps one HNSW graph over all its records in off-heap memory, changed in place. The shard's leader builds it, and followers copy the leader's changes.
 
-- **Rows.** Each put that a shard applies becomes a row of its graph. Each replica numbers its rows in its own order; a follower maps the leader's row numbers to its own by key (DES-004).
-- **In memory, for each row of 768 dimensions:** the full vector, 3,072 bytes; its code of one byte for each component, 776 bytes (ADR-009); links, 132 bytes with `m` = 16; a row entry of 24 bytes and the key. That is about 4 KiB.
+- **Rows.** Each put that a shard applies becomes a row of its graph. Each replica numbers its rows in its own order.
+- **Naming a row between replicas.** A row is named by its key and the log position that added it. A follower maps the leader's rows to its own by that pair (DES-004).
+- **Memory for each row of 768 dimensions:** the full vector, 3,072 bytes; its code, 776 bytes (ADR-009); links, 132 bytes with `m` = 16. Add a row entry of 24 bytes, an entry of 16 bytes in the key table, and the key. That is about 4 KiB.
 - **Walk on codes, score on full vectors.** The walk compares codes. Every score that leaves the shard comes from the full vectors, as before (REQ-005 AC5).
-- **Deletes and replacements** mark the old row gone in a bitmap. A walk passes through gone rows but never returns them. When gone rows pass 20% of the graph (proposed), the leader builds a new graph from the live rows in the background and swaps it in.
+- **Deletes and replacements** mark the old row gone, at the position of the change. A walk passes through gone rows but never returns them.
+- **Rebuild.** When gone rows pass 20% of the graph (proposed), the leader builds a new graph from the live rows in the background. Changes that arrive meanwhile go to both graphs, and the new one then takes over.
 - **Readers take no lock.** A writer fills a link list, then publishes its count with release ordering; a reader reads the count with acquire ordering (ADR-004). A short lock on each row orders writers.
-- **Followers copy the links.** The leader sends its link changes to each follower in batches, at least once a second (proposed). A follower checks a batch and applies it once its own log has applied those rows. A graph that a rebuild replaces travels as a file (DES-007). ADR-022 says how rows newer than the last batch are searched.
-- **Checkpoints.** Each replica writes its graph to a checkpoint file every 10 minutes (proposed), in blocks with checksums (DES-005). After a restart it makes its rows from the records in storage, and takes their links from the checkpoint by key. A damaged or missing checkpoint means a build from the records; searches meanwhile go to other replicas.
-- **Memory.** Codes, links and row entries must fit in the node's memory for the index. Full vectors stay in memory when they fit too; otherwise they are read through the block cache (ADR-020), and that shard's searches fall outside the targets of REQ-021. The node reports which shards do so.
-- **When even the codes do not fit,** puts to the shard stop as for a full disk (DES-005). The leader hands over to a replica with room, and placement moves shards (DES-008).
+- **Followers copy the links.** The leader sends its link changes to each follower in numbered batches, at least once a second (proposed). A follower applies them in order, once its own log has applied those rows; on a gap it asks again.
+- **Rebuilt graphs** travel to followers as a file (DES-007). ADR-022 says how rows not yet covered are searched.
+- **Checkpoints.** Each replica writes its graph to a checkpoint file every 10 minutes (proposed), in blocks with checksums (DES-005). After a restart it makes its rows from the records in storage, and takes their links from the checkpoint by key.
+- **Without a checkpoint,** a follower asks the leader for its graph file, and a leader builds from the records. Searches stay correct meanwhile, and slower (ADR-022).
+- **Memory.** Codes, links, row entries, the key table and the filter lists must fit in the node's memory for the index. Full vectors stay in memory when they fit too.
+- **When full vectors do not fit,** they are read through the block cache (ADR-020). That shard's searches then fall outside the targets of REQ-021, and the node reports it.
+- **When even the codes do not fit,** puts to the shard stop as for a full disk (DES-005). Placement prefers nodes with room (DES-008).
+- **Files and messages** of the graph hold keys and nearly the vectors. They travel only over mutual TLS (ADR-011). Encryption at rest, when it comes, covers checkpoints as it covers segments (REQ-023).
 
 **Kept from ADR-009**, which this record replaces once smari approves it:
 
@@ -61,7 +67,7 @@ Each shard replica keeps one HNSW graph over all its records in off-heap memory,
 - The link batches are a new message between nodes. They are a protected area, and a follower checks every row number and count before use (DES-007, DES-010).
 - A graph is derived data. Losing it costs time, never records: it is rebuilt from the records.
 - Two replicas may briefly hold graphs that differ by one batch, so an approximate search may differ slightly between them, as before (ADR-009).
-- Splits share the parent's graph: each half marks the other half's rows as gone, then rebuilds when the 20% limit says so (DES-006).
+- Splits share the parent's graph. In each half the other half's rows do not count, so each half rebuilds (DES-006).
 
 ## Open questions
 

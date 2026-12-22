@@ -8,7 +8,7 @@ created: 2026-12-21
 decided:
 links:
   requirements: [REQ-011, REQ-013, REQ-021]
-  decisions: [ADR-005, ADR-006, ADR-007, ADR-021]
+  decisions: [ADR-005, ADR-006, ADR-007, ADR-021, ADR-022]
   designs: [ARCH-001, DES-002, DES-007, DES-008, DES-004]
   standards: []
   plans: []
@@ -23,15 +23,17 @@ ADR-021 also gives the leader the freshest graph, so the leader is the cheapest 
 
 ## Decision
 
-A shard's leader holds a lease, and answers key reads and strong searches under it without asking a majority.
+A shard's leader holds a read lease, and answers key reads and strong searches under it without asking a majority. The read lease is not the serving lease of ADR-007, which decides whether a node may serve at all.
 
 - **The lease.** Each heartbeat that a majority answers extends it. It runs from when the leader sent that heartbeat, for 90% of the shortest election timeout (proposed).
+- **One timeout for all.** The shortest election timeout is one setting for the whole cluster (ADR-006). A replica whose value differs refuses to start.
 - **No vote inside a lease.** A replica that heard from its leader less than the shortest election timeout ago neither votes for another nor starts an election. Followers count from when the heartbeat arrived, which is after it was sent.
+- **After a start.** A replica that starts, or becomes a voter, may have answered a heartbeat it no longer remembers. It therefore neither votes nor starts an election for the shortest election timeout.
 - **Handover** is the one exception, because its target starts an election at once (DES-007). The old leader stops answering under its lease before it tells the target to start.
-- **Clocks.** The lease uses a clock that is never set. The leader also compares the clock of the day, as ADR-007 does; when the two disagree, for example after the machine was suspended, the lease has ended.
-- **View first.** The leader takes its view, then checks its lease. A pause between the two therefore cannot serve old data.
+- **Clocks.** The lease uses a clock that is never set. The leader also compares the clock of the day, as ADR-007 does. When the two have moved apart by more than 100 ms (proposed), for example after the machine was suspended, the lease has ended.
+- **View first.** The view is the leader's applied state. A leader applies an entry before it acknowledges it (DES-007), so the view holds every acknowledged write. The leader takes its view, then checks its lease; a pause between the two cannot serve old data.
 - **A new leader** answers under its lease only after it has applied the first entry of its own term. Until then, and whenever the lease has ended, it uses the read index of ADR-005.
-- **Followers** still answer strong searches with a read index. `query` sends a search there when a leader is slow (DES-002).
+- **Followers** still answer strong searches with a read index. `query` sends a search there when a leader is slow (DES-002). The follower's read index also asks the leader, so this helps when the leader's search is slow, not when the leader is cut off. A leader that is cut off gives `UNAVAILABLE` until a new leader is elected (REQ-011 AC4).
 
 ## Options considered
 
@@ -48,4 +50,4 @@ A shard's leader holds a lease, and answers key reads and strong searches under 
 
 ## Open questions
 
-- (smari) Confirm the lease at 90% of the shortest election timeout (proposed).
+- (smari) Confirm the lease at 90% of the shortest election timeout, and 100 ms between the clocks (proposed).

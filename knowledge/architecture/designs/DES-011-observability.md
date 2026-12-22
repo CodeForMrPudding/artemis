@@ -104,15 +104,16 @@ Names follow Prometheus: the prefix `artemis_`, units in the name, `_total` for 
 | `artemis_replication_lag_entries` | gauge | `shard` | On a leader: entries between its last one and its slowest follower | REQ-015 AC1: lag |
 | `artemis_replication_apply_lag_seconds` | gauge | `shard` | On any replica: age of the oldest committed entry not yet applied | REQ-015 AC1: lag; REQ-013 AC3 |
 | `artemis_rebalance_moves` | gauge | `kind` | On the node that leads the cluster records: plans under way, by their kind of DES-008: `replace`, `move`, `add`, `remove`, `continue`, `split`. Handovers of leaders are not plans and are not counted | REQ-015 AC1: rebalancing |
-| `artemis_index_jobs_waiting` | gauge | — | Build jobs in the queue (DES-004) | REQ-015 AC1: build queue |
+| `artemis_index_jobs_waiting` | gauge | — | Rebuilds that wait for memory or threads (DES-004) | REQ-015 AC1: build queue |
 | `artemis_index_tail_rows` | gauge | `shard` | Rows that count but are not yet in the graph (ADR-022) | REQ-015 AC1: build queue |
-| `artemis_index_memory_bytes` | gauge | `shard` | Memory of the shard's live graph; a second series `on_disk` counts shards whose full vectors are not in memory (ADR-021) | ARCH-001 Failure handling |
+| `artemis_index_memory_bytes` | gauge | `shard` | Memory of the shard's live graph (ADR-021) | ARCH-001 Failure handling |
+| `artemis_index_vectors_on_disk` | gauge | `shard` | 1 when the shard's full vectors are not in memory, else 0 (ADR-021) | ARCH-001 Failure handling |
 | `artemis_writes_held_seconds` | histogram | — | Time a write waited at the tail limit (ADR-022) | REQ-021 AC6, AC7 |
 | `artemis_reads_without_lease_total` | counter | — | Reads and searches on a leader that used a read index because no lease held (ADR-023) | ARCH-001 Failure handling |
 | `artemis_search_hedges_total` | counter | — | Parts of strong searches sent to a follower after the hedge delay (DES-002) | REQ-021 AC2 |
 | `artemis_cache_requests_total` | counter | `cache`, `file`, `result` | Lookups in the block cache by type of file, and in the last log entries (`cache="log"`, `file="log"`); result `hit` or `miss` (DES-005) | REQ-015 AC1: hit rates |
 | `artemis_cache_bytes` | gauge | `cache` | Bytes held by each cache | DES-005 |
-| `artemis_memory_bytes` | gauge | `pool` | Storage memory by its parts of DES-005: `memtables`, `log`, `index_build`, `block_cache`; and `heap` and `log_queue` | DES-005 |
+| `artemis_memory_bytes` | gauge | `pool` | Storage memory by its parts of DES-005: `memtables`, `log`, `index`, `block_cache`; and `heap` and `log_queue` | DES-005 |
 | `artemis_disk_free_bytes` | gauge | — | Free space on the data directory's disk | DES-005 |
 | `artemis_disk_state` | gauge | `state` | 1 for the current state: `ok`, `low` or `full` (DES-005) | DES-005 |
 | `artemis_log_sync_duration_seconds` | histogram | — | Time of one sync of a shard's log | REQ-009 |
@@ -136,7 +137,7 @@ Micrometer's own meters for the process add CPU, threads, memory and garbage col
 
 **Histograms** have fixed buckets in seconds: 0.000025, 0.00005, 0.0001, 0.00025, 0.0005, 0.001, 0.0015, 0.002, 0.003, 0.004, 0.006, 0.01, 0.02, 0.05, 0.1, 0.5, 1, 5, 30, 60 and 600 (proposed). They fit the 2 ms and 4 ms of REQ-021 AC2 and AC7, and the longest deadline of DES-001.
 
-**How many series.** UX-001 and UX-002 have about 30 operations and 35 error codes. Each operation ends with only some codes, so `artemis_requests_total` stays well below 30 × 36. With 30 histograms of 20 series and the other families, a node has about 2,000 series without `shard`. The families with `shard` add five series for each replica, and no design limits replicas per node. Above 5,000 replicas on a node (proposed), they are left out, and the node logs that once a day (proposed). The totals without `shard` remain, so a node has at most about 27,000 series.
+**How many series.** UX-001 and UX-002 have about 30 operations and 35 error codes. Each operation ends with only some codes, so `artemis_requests_total` stays well below 30 × 36. With 30 histograms of 24 series and the other families, a node has about 2,100 series without `shard`. The families with `shard` add seven series for each replica, and no design limits replicas per node. Above 5,000 replicas on a node (proposed), they are left out, and the node logs that once a day (proposed). The totals without `shard` remain, so a node has at most about 37,000 series.
 
 **Cluster families** appear only on the node that leads the cluster records, so a sum over the nodes counts each shard once. Monitoring should take the maximum over all nodes, which GUIDE-002 says.
 
@@ -241,7 +242,7 @@ Budgets on the reference machine (proposed):
 | All observability work of a request that is not sampled | 5 µs |
 | The same, sampled | 100 µs, not counting the export |
 | A log line on the calling thread, without a stack | 2 µs |
-| Rendering `/metrics` with 27,000 series, the most there can be | 80 ms, at most once per second |
+| Rendering `/metrics` with 37,000 series, the most there can be | 110 ms, at most once per second |
 | `/health/ready` | 1 ms |
 
 5 µs is 0.25% of the 2 ms that REQ-021 AC2 allows a search.

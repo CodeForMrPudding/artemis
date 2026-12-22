@@ -30,7 +30,7 @@ Each shard is one Raft group, and a node runs many groups side by side.
 - **Split:** one entry in the shard's log. Every replica creates the second group at that point, from the segments it already has. The leader of the old group also leads the new one from its start, so no election delays requests (REQ-010 AC3).
 - **Epoch:** each shard has a number that rises with every split, replica change or forced removal. A request or message with an older epoch is refused.
 - **Right to serve:** a replica serves its shard only while its node holds the serving lease (ADR-007). The cluster records must also list that replica at its current epoch. A forced removal takes effect after one lease period, so replicas given up have stopped by then.
-- **Leader without a lease:** it hands leadership to another replica. If that does not succeed within one election timeout, it stops leading (ADR-006).
+- **Leader without a serving lease (ADR-007):** it hands leadership to another replica. If that does not succeed within one election timeout, it stops leading (ADR-006).
 
 Groups share threads and connections. Heartbeats between two nodes travel together in one message.
 

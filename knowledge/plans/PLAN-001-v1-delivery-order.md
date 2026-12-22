@@ -27,12 +27,12 @@ Modules are built from the bottom of ARCH-001's table upwards, so each one uses 
 |---|---|---|---|---|
 | 0 | Proofs in a native image (below); done by CR-003 | ADR-010, ADR-014, ADR-015, DES-005, DES-010 | Its measurements, recorded in its CR | — |
 | 1 | Record format and codec | DES-013 | TST-013 | — |
-| 2 | Distances, in a new module `math` | DES-003 | TST-003 | 0 |
-| 3 | Observability, in a new module `observability` | DES-011 | TST-011 | 0, 2 |
-| 4 | Storage, with the crash simulator | DES-005 | TST-005 | 0, 1, 3 |
+| 2 | Distances, in a new module `math` | DES-003 | TST-003 | — |
+| 3 | Observability, in a new module `observability` | DES-011 | TST-011 | 2 |
+| 4 | Storage, with the crash simulator | DES-005 | TST-005 | 1, 3 |
 | 5 | Index and search inside a shard: the live graph, its tail and link batches (ADR-021, ADR-022) | DES-004 | TST-004 | 2, 3, 4 |
 | 6 | Credentials, permissions and certificates | DES-012 | TST-012 | 3 |
-| 7 | Messages between nodes | DES-010 | TST-010 | 0, 3, 6 |
+| 7 | Messages between nodes | DES-010 | TST-010 | 3, 6 |
 | 8 | Replication, with the simulator of ADR-006 | DES-007 | TST-007 | 5, 7 |
 | 9 | Cluster records | DES-009 | TST-009 | 8 |
 | 10 | Shard map and splits, creating the module `cluster` | DES-006 | TST-006 | 9 |
@@ -56,9 +56,9 @@ CR-003 carried out step 0. The image ran distances in cache at 57 to 68% of the 
 
 **Step 1 is on hold.** smari put it on hold on 2026-12-18 (CR-004). CR-004 does not change DES-013, so the hold can lift when smari says.
 
-**Gates inside steps.** Step 5 starts with a trial under `tools/`, as `index-trial` did, on real embeddings. It measures inserting into a live graph while walks run, recall at the default effort, and codes of one bit for each component (ADR-021). Locally it uses 500,000 rows, within 3 GB; 2 million rows need smari's go-ahead or the reference cluster. A rate below 1,500 rows per second per thread, or recall below 0.95, reopens ADR-021 and ADR-022 before step 8.
+**Gates inside steps.** Step 5 starts with a trial under `tools/`, as `index-trial` did, on real embeddings. It measures inserting into a live graph while walks run, recall at the default effort, and codes of one bit for each component (ADR-021). It also measures the p99 of one search of one shard at recall 0.95, and the cost of applying link batches on a follower. Locally it uses 500,000 rows, within 3 GB; 2 million rows need smari's go-ahead or the reference cluster. Any of these reopens ADR-021 and ADR-022 before step 8: a rate below 1,500 rows per second per thread, recall below 0.95, a p99 above 1.0 ms, or batches above 5 µs per row.
 
-Step 5 then runs a load of 30 minutes at 5,000 puts per second, and step 8 does not start until the tail stays under its limit. Step 8 runs the cases for leases of TST-007 before any other module relies on them. Step 4 measures the cost of the block cache that ADR-020 asks for.
+Step 5 then runs a load of 30 minutes at 5,000 puts per second, and step 8 does not start until the tail stays under its limit. Locally the load replaces keys within a set of 500,000 rows, inside 3 GB; the full load runs on the reference cluster with smari's go-ahead. Step 8 runs the cases for leases of TST-007 before any other module relies on them. Step 4 measures the cost of the block cache that ADR-020 asks for.
 
 ## Which step runs a case
 

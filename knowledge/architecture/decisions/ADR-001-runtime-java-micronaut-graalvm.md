@@ -23,10 +23,10 @@ CR-003 measured the native image against the virtual machine on 2026-12-18. Dist
 
 ## Decision
 
-All Artemis code is Java 25 on Micronaut 5, and production runs it on the Java virtual machine of Oracle GraalVM 25, the JDK that CR-003 measured.
+All Artemis code is Java 25 on Micronaut 5. Production runs it on the Java virtual machine of Oracle GraalVM 25, the JDK that CR-003 measured.
 
-- The virtual machine is the delivery form, with the generational Z collector, whose pauses stay under 1 ms. No native image is built.
-- Before a node reports ready, it runs the distance and checksum code until the compiler has optimized it, so the first searches are not slow (DES-001).
+- The virtual machine is the delivery form, with the generational Z collector. Its pauses are expected under 1 ms (proposed), and TST-014 measures them. No native image is built.
+- Before a node reports ready, it runs the distance and checksum code until the compiler has optimized it (DES-001). The first searches are then not slow.
 - Code uses compile-time injection and no runtime reflection, as Micronaut expects. It no longer needs to run as a native image.
 - Every module may declare its settings as a configuration record (STD-003 rule 7) and use compile-time injection. Classes that hold logic take what they need in the constructor, so a test builds them without Micronaut.
 - Production runs only on Linux; smari chose this on 2026-12-17. It covers x86-64 and ARM64 (proposed). Windows and macOS are for development. Java cannot sync a directory on Windows, so a power loss there may undo a rename (DES-005).

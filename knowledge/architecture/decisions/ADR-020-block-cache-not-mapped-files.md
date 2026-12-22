@@ -48,7 +48,7 @@ DES-005 gives the details.
 - A search pays nothing for the cache while its shard's vectors fit in memory (ADR-021). Otherwise each full vector it scores first finds its block in the cache and holds it, at some tens of nanoseconds each.
 - The operating system may keep a second copy of a block in its own cache. It gives that memory back when programs need it.
 - Operators get one more setting, the memory for storage.
-- A miss reads 64 KiB, also for one vector of 3 KiB. Searches are therefore slow while the vectors and graphs they need do not fit in the cache, as ADR-009 says.
+- A miss reads 64 KiB, also for one vector of 3 KiB. Searches of a shard whose full vectors stay on disk are therefore slower (ADR-021).
 - Deleting a file frees its disk space as soon as its last reader is done. ADR-004 no longer depends on the garbage collector for that.
 - Encryption at rest (REQ-023) can decrypt each block as it enters the cache.
 

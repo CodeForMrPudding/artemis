@@ -12,7 +12,7 @@ entry_step:
 stage: pre-development
 handoff:
 links:
-  requirements: [REQ-004, REQ-005, REQ-006, REQ-009, REQ-013, REQ-015, REQ-021]
+  requirements: [REQ-004, REQ-005, REQ-006, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-015, REQ-021]
   decisions: [ADR-001, ADR-003, ADR-004, ADR-005, ADR-008, ADR-009, ADR-010, ADR-011, ADR-014, ADR-015, ADR-017, ADR-020, ADR-021, ADR-022, ADR-023]
   designs: [ARCH-001, PRD-001, DES-001, DES-002, DES-003, DES-004, DES-005, DES-006, DES-007, DES-008, DES-009, DES-010, DES-011, DES-013]
   ux: [UX-001, UX-002]
@@ -75,7 +75,10 @@ REQ-021, PRD-001 and REQ-013 were approved; editing them returned each to draft,
 | ARCH-001 | Budgets of 2 ms at p99 and 4 ms while loading; the new search path, threads and failures |
 | TST-014 | P-7 to P-11 measure every target of REQ-021 |
 | PLAN-001 | Step 0 done by CR-003; step 1 on hold; a trial opens step 5; new risks |
-| ADR-004, ADR-008, DES-009, UX-001, GUIDE-001 | Checked, unchanged: off-heap little-endian holds for the graph; hash partitioning stays; the cluster records are not on the search path; clients see no change |
+| ADR-008 | Amended: a new collection starts with one shard for each `up` node, at most 16. The hash scheme stays |
+| ADR-012 | The heartbeat carries each graph's tail instead of rows without a graph |
+| REQ-010, REQ-011, REQ-012 | Checked, unchanged: splits still happen at the same sizes, and a search over up to 16 first shards is the fan-out REQ-010 allows; failover and the 10 s of REQ-011 AC4 hold; leaders spread within REQ-012's rebalancing |
+| ADR-004, DES-009, UX-001, GUIDE-001 | Checked, unchanged: off-heap little-endian holds for the graph; the cluster records are not on the search path; clients see no change |
 
 **Entry stage:** product, under PIPE-001, because the change sets requirement targets and adds a product goal.
 
@@ -136,7 +139,7 @@ The v1 design spends its time in five places. Each move below removes one, and t
 
 **Unchanged:** the record format (DES-013), the log, segments and manifest (ADR-003), Raft's safety rules, off-heap little-endian data (ADR-004) and the fixed 32 lanes (ADR-014). Every score that leaves a shard still comes from the full vectors.
 
-**Why reliability holds.** A graph is derived data: it is rebuilt from the records when it is lost or damaged, and it only chooses candidates. A leader lease counts on a clock that is never set, with a margin for drift, and compares the clock of the day as ADR-007 does. A leader takes its view first and checks its lease after, so a pause between the two cannot serve old data.
+**Why reliability holds.** A graph is derived data: it is rebuilt from the records when it is lost or damaged, and it only chooses candidates. A leader lease counts on a clock that is never set, with a margin for drift. It also compares the clock of the day, as ADR-007 does. A leader takes its view first and checks its lease after, so a pause between the two cannot serve old data.
 
 **Added to the impact.** DES-006: a new collection starts with one shard for each node, so writes reach every leader at once. DES-008: leaders spread evenly, since they now answer every strong search, and placement counts memory as well as disk. DES-013 does not change, so the hold on PLAN-001 step 1 can be lifted (smari).
 
@@ -146,7 +149,9 @@ This CR designs; the steps of PLAN-001 build the modules, each in its own CR. It
 
 | Step | What changes | Files | Test cases | How to verify locally |
 |---|---|---|---|---|
-| 1 | Drop the native image options from `node`, and run the node with the Z collector | `node/build.gradle.kts`: remove the `graalvmNative` block; add `-XX:+UseZGC` to `applicationDefaultJvmArgs` beside `--add-modules=jdk.incubator.vector` | None new: the existing tests of `storage` and `node` must pass | `gradlew.bat build` passes. `gradlew.bat :node:run` logs "Startup completed", and the log of `-Xlog:gc` names ZGC |
+| 1 | Drop the native image options from `node`, and run the node with the Z collector | `node/build.gradle.kts`: remove the `graalvmNative` block; add `-XX:+UseZGC` to `applicationDefaultJvmArgs` beside `--add-modules=jdk.incubator.vector` | None new: the existing tests of `storage` and `node` must pass | `gradlew.bat build` passes. `gradlew.bat :node:installDist`, then start `node/build/install/node/bin/node.bat` with `JAVA_OPTS=-Xlog:gc`: it logs "Startup completed", and the first line of the log names ZGC |
+
+The step runs at development, after smari approves ADR-001 and merges this stage.
 
 **Traces to:** REQ-021 AC2, through ADR-001.
 
@@ -161,10 +166,12 @@ Questions 1 to 6 of intake and the eight of the product stage were answered by s
 For pre-development, smari decides:
 
 - (smari) **The virtual machine instead of a native image** (ADR-001). This reverses a decision smari approved on 2026-12-18. CR-003's results are the reason.
-- (smari) **The block checksum of CR-003.** On the virtual machine CRC32C runs at about 26 GB per second, so the recommendation changes: keep CRC32C, and drop the move to XXH64.
+- (smari) **The block checksum of CR-003.** On the virtual machine CRC32C runs at about 26 GB per second. The recommendation therefore changes: keep CRC32C, and drop the move to XXH64.
 - (smari) **Lifting the hold on PLAN-001 step 1.** DES-013 does not change in this CR.
 - (smari) **ADR-009 and ADR-017 become `superseded`** by ADR-021 and ADR-022 when smari approves them.
-- (smari) The numbers marked proposed in the new and changed items, each listed in its own Open questions: the lease, the tail limit, link batches, checkpoints, hedging, first shards, warm-up, memory shares and the budgets.
+- (smari) **AGENTS.md** still names the GraalVM native image under Code rules. Only smari changes that file; it should name the virtual machine once ADR-001 is approved.
+- (smari) **REQ-001 and UX-001** name ADR-009 for the index settings. ADR-021 keeps them, so the references hold once ADR-009 is superseded; no edit is proposed.
+- (smari) The numbers marked proposed in the new and changed items, each in its own Open questions. They cover the lease, the tail limit, link batches, checkpoints and hedging. They also cover first shards, warm-up, memory shares and the budgets.
 
 ## Known to be out of date until pre-development
 
