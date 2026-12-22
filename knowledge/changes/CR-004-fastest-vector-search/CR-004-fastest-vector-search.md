@@ -221,12 +221,16 @@ Resolved at pre-development: ARCH-001, TST-014, ADR-017, ADR-009 and DES-004 now
 | 1 | pre-development | reviewer D | PD1-D3: only handover ends a lease in the cases | ADR-023; DES-007 | blocking | Fixed, verified in round 2: TST-007 U-24 to U-27 |
 | 1 | pre-development | reviewer D | PD1-D4 to D14: references, U-19 wording, older term, crash points, checkpoints during inserts, full puts, collector pauses, P-11, long cells, a blank line | TST-001 to TST-014 | advisory | Fixed, except long table cells, left as earlier rounds did |
 | 2 | pre-development | reviewer A | PD2-A1, A2: ADR-023 cited ADR-006 for a setting it does not name; ARCH-001's key read still described only the read index | ADR-006; ADR-023 | advisory | Fixed. Reviewer A passed: no blocking findings |
-| 2 | pre-development | reviewer B | PD2-B1: a view opened before a rebuild's R could search the new graph, which lacks rows gone before R | REQ-013 AC2 | blocking | Fixed, not reviewed: each graph keeps its R; a search uses the newest graph whose R is at most its P; the old graph stays while such views are open; TST-004 U-49 |
-| 2 | pre-development | reviewer B | PD2-B2: a follower could not find a gone row by key and position, and read it as damage | REQ-013 AC2; ADR-021 | blocking | Fixed, not reviewed: a name table keeps gone rows until a rebuild; `rowNames` gives gone positions; a row the follower never had only drops its links; TST-004 U-44 |
+| 2 | pre-development | reviewer B | PD2-B1: a view opened before a rebuild's R could search the new graph, which lacks rows gone before R | REQ-013 AC2 | blocking | Fixed, verified in round 3: each graph keeps its R; a search uses the newest graph whose R is at most its P; the old graph stays while such views are open; TST-004 U-49 |
+| 2 | pre-development | reviewer B | PD2-B2: a follower could not find a gone row by key and position, and read it as damage | REQ-013 AC2; ADR-021 | blocking | Fixed in part, round 3: a name table keeps gone rows until a rebuild; `rowNames` gives gone positions; TST-004 U-44. The leader's own rows from `open` are still not covered (PD3-1) |
 | 2 | pre-development | reviewer B | PD2-B3 to B12: graph file bounds, term changes, generations, links above W, kept history, checkpoint location and invalidation, memory failure, follower self-build, rebuild numbering | DES-004; ADR-021 | advisory | Fixed, with TST-004 U-50. Dismissed: storing adding positions in checkpoints, because storage holds no positions; a changed key keeps old links, which costs recall only until a rebuild |
 | 2 | pre-development | reviewer C | PD2-C1 to C7: heartbeat field, warm-up on a node without replicas, stale lines in DES-003 and DES-007, the ADR-012 link, small machines, the plan's build line and heap | DES-001; DES-008; GUIDE-002 | advisory | Fixed. Reviewer C passed: no blocking findings |
-| 2 | pre-development | reviewer D | PD2-D1: no case for a call to the leader that keeps failing | AGENTS.md reliability lens; DES-004 | blocking | Fixed, not reviewed: TST-004 U-48 |
+| 2 | pre-development | reviewer D | PD2-D1: no case for a call to the leader that keeps failing | AGENTS.md reliability lens; DES-004 | blocking | Fixed, verified in round 3: TST-004 U-48 |
 | 2 | pre-development | reviewer D | PD2-D2: U-40 missing from REQ-009 AC3 | DES-004 Testing | advisory | Fixed |
+| 3 | pre-development | all four, one reviewer: the three round 2 fixes | PD3-1: a leader's own rows made by `open` have no adding position, so a follower cannot match them by key and adding position | REQ-013 AC2; ADR-021; AGENTS.md reliability lens | blocking | Open, with smari |
+| 3 | pre-development | requirement-fit | PD3-2: Rebuilding does not say the new name table drops gone rows, or what happens to the old table while a view holds the old graph; no test of its size | REQ-013 AC2; AGENTS.md reliability lens | advisory | Open, with smari |
+| 3 | pre-development | reliability | PD3-3: `status` does not report an old graph held by a view; ADR-021 says only that the new graph takes over | REQ-021 AC2; DES-004 | advisory | Open, with smari |
+| 3 | pre-development | reliability | PD3-4: U-48 does not check a call that hangs past the 10 s deadline, or a long outage with the search deadline held | AGENTS.md reliability lens | advisory | Open, with smari |
 
 ## Approvals
 
@@ -236,12 +240,14 @@ Resolved at pre-development: ARCH-001, TST-014, ADR-017, ADR-009 and DES-004 now
 
 ## Hand-off
 
-**2026-12-21, to smari: request to approve the pre-development stage.** Round 2 raised three blocking findings, PD2-B1, PD2-B2 and PD2-D1. Each is fixed, but no reviewer has seen the fixes, so the stage stops here as AGENTS.md requires.
+**2026-12-21, to smari, after round 3.** smari allowed a third round on the three unreviewed fixes. It verified PD2-B1 and PD2-D1, and raised one blocking finding, PD3-1, on the rest of PD2-B2.
 
-- **What was tried:** two rounds with four reviewers each, one group of items per reviewer. Round 1 found 12 blocking findings and round 2 verified all of them.
-- **What is open:** the three fixes above, unreviewed. They touch DES-004 (Searching a shard, Rebuilding, Rows in memory, Following the leader) and TST-004 U-44, U-48 and U-49.
+- **What was tried:** three rounds. Round 1 found 12 blocking findings, round 2 verified them and found 3, round 3 verified 2 of those.
+- **What is open:** PD3-1, and the advisory PD3-2 to PD3-4. They touch DES-004 (Naming a row between replicas, Matching a row, A new leader, Rebuilding), ADR-021 and TST-004 U-44 and U-48.
 - **Branch:** `cr-004-fastest-vector-search-pre-development`, on top of the product branch; nothing is pushed.
-- **To approve:** the items in the impact table marked new, amended or changed, with the decisions under Open questions. Or allow a third round to verify the three fixes first.
+- **Needed from smari:** whether to fix PD3-1 and verify it in a fourth round, or to approve the stage with the fix unreviewed.
+
+**2026-12-21, earlier, after round 2.** Round 2 raised PD2-B1, PD2-B2 and PD2-D1. smari allowed round 3.
 
 The product-stage hand-off of 2026-12-21 closed the same day: smari allowed round 4, which passed, and approved the product stage.
 
