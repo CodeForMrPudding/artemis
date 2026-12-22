@@ -2,7 +2,7 @@
 id: TST-004
 type: test-spec
 title: Index and search inside a shard — test specification
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-18
 links:

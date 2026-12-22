@@ -2,7 +2,7 @@
 id: TST-001
 type: test-spec
 title: Client API and the node — test specification
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-18
 links:

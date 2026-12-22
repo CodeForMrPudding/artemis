@@ -2,7 +2,7 @@
 id: DES-005
 type: design
 title: Storage
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-17
 links:

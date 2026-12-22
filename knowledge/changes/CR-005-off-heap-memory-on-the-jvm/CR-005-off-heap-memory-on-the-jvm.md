@@ -14,7 +14,7 @@ handoff:
 links:
   requirements: [REQ-009, REQ-021, REQ-014]
   decisions: [ADR-001, ADR-004, ADR-014, ADR-020, ADR-021]
-  designs: [DES-001, DES-003, DES-004, DES-005, DES-013]
+  designs: [DES-001, DES-003, DES-004, DES-005, DES-013, DES-007]
   ux: [UX-002]
   test_specs: [TST-001, TST-004, TST-005]
   guides: [GUIDE-002]
@@ -91,6 +91,7 @@ A close therefore runs on a background thread. It costs searches about 3 µs at 
 | DES-013 | When a `RecordView`'s memory stays valid, and what happens after a close |
 | DES-001 | The memory check names the start script's limit of 64 TiB, and how the node reads Java's limit |
 | DES-003 | Its line on ADR-004 updated |
+| DES-007 | A search answered `ViewTooOld` by `index` is taken again with a new view and every check of the search path |
 | GUIDE-002, UX-002 | Memory: do not lower the start script's limit; without the script, pass it by hand |
 | TST-001 | U-20: the setting against Java's limit |
 | TST-004 | U-51 to U-54: every user, the count race, a failed close, a read after a close. P-11: searches while arenas close, also of 8 GiB, on Linux (0.05 ms at p99, proposed) |
@@ -149,12 +150,14 @@ smari answered the three questions of intake on 2026-12-22 (Decisions). Still fo
 | 2 | pre-development | reliability | PD2-3: the last giver needs acquire as well as release; a failed take must read with acquire; "gone" was not a value of the pointer | STD-003; AGENTS.md reliability lens | advisory | Fixed: an atomic add with acquire and release; the count read with acquire; the list is published as gone |
 | 2 | pre-development | reliability | PD2-4: a failed read after a claim left the block claimed and out of the table | ADR-020 | advisory | Fixed: the block is freed, the waiters get the checked error, the cache counts it; U-27b |
 | 2 | pre-development | reliability | PD2-5: the stress cases named no oracle, and ARM depends on CI | AGENTS.md reliability lens | advisory | Fixed: a mark in every piece or block, checked after each read; until CI has ARM the run is reported as not done |
-| 3 | pre-development | all four, one reviewer: the round 2 fixes | PD3-1: a view opened again at a later position skipped the epoch check and the right to serve, so after a `Split` it could search half the range | DES-007; REQ-013 AC2 | blocking | Fixed, not reviewed: the new view repeats both checks and fails with `StaleEpoch`; `query` routes again; U-51 |
+| 3 | pre-development | all four, one reviewer: the round 2 fixes | PD3-1: a view opened again at a later position skipped the epoch check and the right to serve, so after a `Split` it could search half the range | DES-007; REQ-013 AC2 | blocking | Fixed, verified in round 4: the new view repeats both checks and fails with `StaleEpoch`; `query` routes again; U-51 |
 | 3 | pre-development | requirement-fit | PD3-2: when the reopen happens and who does it | DES-002; DES-005 | advisory | Fixed: at open, before any hit is scored or the view is kept; `storage` closes the old view and opens a new one |
 | 3 | pre-development | reliability | PD3-3: a graph at count 0 still in the list; no single writer of the list | ADR-004 | advisory | Fixed: only a count above 0 is live; the list changes by compare-and-set of a new copy |
 | 3 | pre-development | reliability | PD3-4: the users table lacked the rebuilder's count on the new graph | DES-004 | advisory | Fixed |
 | 3 | pre-development | reliability | PD3-5: no forced interleaving of the count drop and a view's compare-and-set | PD2-1 | advisory | Fixed: U-51 |
 | 3 | pre-development | reliability | PD3-6: whether waiters of a failed read get the error at once | DES-005 | advisory | Fixed: after the one retry |
+| 4 | pre-development | all four, one reviewer: the round 3 fixes | PD4-1: verified PD3-1 to PD3-6; no interleaving with a split, a leader change or a lease end serves a wrong or partial answer | REQ-013 AC2; DES-007 | none | No finding |
+| 4 | pre-development | architecture-standards | PD4-2: the repeated checks belong to `replication`, and the text did not say the reopen goes back to it | DES-007 | advisory | Fixed, not reviewed: `index` answers `ViewTooOld`, and `replication` takes a new view with every check of its search path (DES-004, DES-007). Round 4 passed with no blocking findings |
 
 ## Approvals
 
@@ -162,6 +165,10 @@ smari answered the three questions of intake on 2026-12-22 (Decisions). Still fo
 |---|---|---|---|---|
 
 ## Hand-off
+
+**2026-12-22, closed: the stage passed.** Round 4, which smari allowed, passed with no blocking findings. Every item the stage changed is now `proposed`, for smari's approval. Its one advisory fix, PD4-2, is not reviewed.
+
+The earlier hand-offs below are kept as the record.
 
 **2026-12-22, to smari, after pre-development round 3.** smari allowed a third round on the round 2 fixes. It verified PD2-2 to PD2-5, and found that the fix of PD2-1 opened a view again without the epoch check (PD3-1).
 

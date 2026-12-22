@@ -2,7 +2,7 @@
 id: DES-007
 type: design
 title: Replication
-status: approved
+status: proposed
 owner: smari
 created: 2026-12-16
 links:
@@ -13,7 +13,7 @@ links:
   standards: [STD-003]
   plans: [PLAN-001]
   test_specs: [TST-007]
-  changes: [CR-002, CR-004]
+  changes: [CR-002, CR-004, CR-005]
   code: [tools/recovery-model/RecoveryModel.java]
   tests: []
 ---
@@ -302,6 +302,8 @@ The simulator of ADR-006 and the crash simulator cover these during development,
 | Bounded search | As a strong search, but the follower may use a position that it asked for less than 1 s ago |
 
 **The epoch is checked again at the position that is read.** A read or search may wait while a split or a change of replicas is applied. When the shard's epoch at that position differs from the one in the request, it fails with `StaleEpoch`, naming its own, and `query` repeats it. A newer epoch means the request is behind; an older one means this replica is. Without this, a search would return only half of a shard that was just split, or a key twice.
+
+**A view too old for the index.** `index` answers `ViewTooOld` when no live graph of the shard is old enough for the view (DES-004). That happens only when a rebuild ended while the view was being taken. Replication then takes a new view and searches it, with every check above. The new view is past every graph's start, so it repeats only when another rebuild ends while that view is taken, which is far rarer still.
 
 Reads that arrive while a heartbeat is under way share the next one. An incomplete replica serves no reads, and its answer to a heartbeat does not count.
 

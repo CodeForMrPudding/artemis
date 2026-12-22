@@ -2,7 +2,7 @@
 id: DES-004
 type: design
 title: Index and search inside a shard
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-17
 links:
@@ -75,7 +75,7 @@ flowchart LR
 | Operation | Input | Result | Errors |
 |---|---|---|---|
 | `ShardIndex.applied` | Records that the shard applied at one position, in order | Rows added, older versions marked gone | — |
-| `ShardSearcher.search` | View, metric, query vector, k, filter, exact or effort, deadline | Up to k hits in order, each with score and key, and the mode | `Damaged`, `Overloaded`, `DeadlinePassed`, `IOException` |
+| `ShardSearcher.search` | View, metric, query vector, k, filter, exact or effort, deadline | Up to k hits in order, each with score and key, and the mode | `Damaged`, `Overloaded`, `DeadlinePassed`, `IOException`, `ViewTooOld` |
 | `ShardSearcher.read` | View, hit | The record of the hit, checked (DES-013) | `Damaged`, `IOException` |
 | `LinkFollower.apply` | A link batch from the leader | Nothing; the links are in the graph | `CorruptRecordException`, `NotReady`, `Gap` |
 | `ShardIndex.rowNames` | First row, count of at most 100,000 | The leader's applied position; for each of its rows, its name: key, start position with its mark, and the position that made it gone | `NotLeader`, `StaleEpoch`, `InvalidRange` |
@@ -293,7 +293,7 @@ Each replica writes its graph to a checkpoint file every 10 minutes and every 1 
 - **The list of live graphs.** The shard publishes its live graphs as one list, newest first, each with its R, with release ordering. A graph leaves the list when its count reaches 0. A shard that leaves the node publishes the list as gone. Only a graph whose count is above 0 is live: a reader skips one at 0 as if it were gone. The list changes only by compare-and-set of a new copy, so a swap and a removal cannot overwrite each other.
 - **Taking a count.** A user reads the list with acquire ordering and picks its graph. It then adds 1 by compare-and-set, only while the count is above 0. A failed compare-and-set reads the count with acquire ordering; at 0 the graph is closing, and the user reads the list again.
   - A list marked gone refuses the request as for a replica the node does not hold (DES-005).
-  - A view whose P is below the R of every live graph is opened again, at open, before any hit is scored or the view is kept for `fetch` (DES-002). `storage` closes the old view and opens a new one at the shard's applied position, which is past every R. The new view repeats the epoch check and the check of the right to serve at its position, and fails with `StaleEpoch` as DES-007 says; `query` then routes again (DES-002). A later position keeps every consistency a search asks for, since REQ-013 asks only for the writes before the search began.
+  - A view whose P is below the R of every live graph cannot be searched here. The searcher answers `ViewTooOld` before it scores any hit, and before the view is kept for `fetch` (DES-002). The caller in `replication` then takes a new view at the shard's applied position, which is past every R, with every check of its search path: the epoch at that position and the lease or read index (DES-007). After a `Split` that fails with `StaleEpoch`, and `query` routes again (DES-002). A later position keeps every consistency a search asks for, since REQ-013 asks only for the writes before the search began.
 - **Giving it back** subtracts 1 by an atomic add with acquire and release ordering, so every earlier use of the graph comes before the close. The user that brings it to 0 hands the arena to the closing thread, and no one can take a count again.
 - **The index's own count** is dropped from the old graph after a swap publishes the new list. A shard that leaves the node first publishes its list as gone, then the index drops its counts. Removing the replica does not wait: its memory returns when its last user is done.
 - **Closing** runs on one background thread; a close of 64 MiB took about 4 ms (ADR-004). A close that throws is logged, counted by `status`, and tried again after 1 s (proposed). Its memory counts as used until it closes.
