@@ -18,7 +18,7 @@ links:
   plans: [PLAN-001]
   pipelines: []
   changes: [CR-002, CR-005]
-  code: [node/src/main/java/io/artemis/node/Application.java, node/src/main/resources/application.yml, storage/src/main/java/io/artemis/storage/StorageConfiguration.java]
+  code: [node/src/main/java/io/artemis/node/Application.java, node/src/main/resources/application.yml, storage/src/main/java/io/artemis/storage/StorageConfiguration.java, node/build.gradle.kts]
   tests: [node/src/test/java/io/artemis/node/NodeTest.java]
 acceptance:
   - AC1: A single node started with no peers forms a one-node cluster that serves every operation, with one replica per shard (REQ-011 AC8)

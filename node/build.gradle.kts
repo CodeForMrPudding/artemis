@@ -17,7 +17,8 @@ application {
     mainClass = "io.artemis.node.Application"
     // ADR-014: distance kernels use the incubating Vector API.
     // ADR-001: production runs on the virtual machine with the Z collector, whose pauses stay under 1 ms.
-    applicationDefaultJvmArgs = listOf("--add-modules=jdk.incubator.vector", "-XX:+UseZGC")
+    // ADR-004: Java's limit of direct memory far above any machine, so that only artemis.storage.memory-mib counts.
+    applicationDefaultJvmArgs = listOf("--add-modules=jdk.incubator.vector", "-XX:+UseZGC", "-XX:MaxDirectMemorySize=64t")
 }
 
 java {

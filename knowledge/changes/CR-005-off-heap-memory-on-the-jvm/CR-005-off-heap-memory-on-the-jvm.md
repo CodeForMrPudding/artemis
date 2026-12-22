@@ -22,7 +22,7 @@ links:
   plans: [PLAN-001]
   pipelines: []
   changes: [CR-004]
-  code: [tools/arena-trial/ArenaCloseTrial.java]
+  code: [tools/arena-trial/ArenaCloseTrial.java, node/build.gradle.kts]
   tests: []
 ---
 
