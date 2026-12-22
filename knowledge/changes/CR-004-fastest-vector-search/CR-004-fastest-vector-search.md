@@ -126,6 +126,8 @@ PLAN-001 itself is not edited now, because it is approved and an edit returns it
 
 Step 0's open question, the block checksum (CR-003), is decided separately and does not wait for this CR.
 
+**Lifted by smari on 2026-12-22,** with the pre-development stage approved. DES-013 did not change in this CR, so step 1 may start in its own CR.
+
 ## Dependencies
 
 CR-003, unmerged. This CR cannot wait for it: smari asked for it to open now, and it cites CR-003's Outcome, which exists only on CR-003's branch. This CR uses CR-003's measurements of the virtual machine against the native image as evidence for ADR-001, and links it. The branch starts from `cr-003-native-image-proofs`, so the two CRs link each other without a conflict when both merge. CR-003 merges first; this branch is rebased on `master` after it.
@@ -172,7 +174,6 @@ Questions 1 to 6 of intake and the eight of the product stage were answered by s
 
 smari approved the pre-development stage on 2026-12-22 (Approvals), and with it the virtual machine instead of a native image (ADR-001). Still for smari:
 
-- (smari) **Lifting the hold on PLAN-001 step 1.** DES-013 does not change in this CR.
 - (smari) **ADR-009 and ADR-017 become `superseded`** by ADR-021 and ADR-022 when smari approves them.
 - (smari) **AGENTS.md** still names the GraalVM native image under Code rules. Only smari changes that file; it should name the virtual machine once ADR-001 is approved.
 - (smari) **REQ-001 and UX-001** name ADR-009 for the index settings. ADR-021 keeps them, so the references hold once ADR-009 is superseded; no edit is proposed.
