@@ -2,7 +2,7 @@
 id: TST-014
 type: test-spec
 title: The whole cluster — test specification
-status: approved
+status: draft
 owner: smari
 created: 2026-12-18
 links:
@@ -16,7 +16,7 @@ links:
 
 ## Scope
 
-Artemis as clients and operators see it: several nodes, each running the native image, reached only through the client port, the node port, the monitoring port and the files an operator supplies. It covers every flow of UX-001 and UX-002, faults across nodes checked by a history checker, and the targets of REQ-021 on the reference cluster (ARCH-001 Testing).
+Artemis as clients and operators see it: several nodes, each running on the Java virtual machine (ADR-001), reached only through the client port, the node port, the monitoring port and the files an operator supplies. It covers every flow of UX-001 and UX-002, faults across nodes checked by a history checker, and the targets of REQ-021 on the reference cluster (ARCH-001 Testing).
 
 TST-001 to TST-013 test each module. This specification tests what only the whole cluster shows, and repeats the flows end to end. Values that a design or requirement marks (proposed) stay proposed here.
 
@@ -61,10 +61,13 @@ Each flow lists its criteria in UX-001 and UX-002; the use case of a flow covers
 | REQ-018 AC2 | UC-O1 |
 | REQ-018 AC6 | S-2 |
 | REQ-019 AC5 | UC-O10 |
-| REQ-021 AC1 | P-1 |
-| REQ-021 AC2 | P-2 |
+| REQ-021 AC1 | P-7 |
+| REQ-021 AC2 | P-8 |
 | REQ-021 AC3 | P-6 |
-| REQ-021 AC4 | P-1 |
+| REQ-021 AC4 | P-7 |
+| REQ-021 AC5 | P-9 |
+| REQ-021 AC6 | P-10 |
+| REQ-021 AC7 | P-11 |
 
 ## Unit
 
@@ -124,20 +127,25 @@ Every fault schedule comes from a seed. A failure prints the seed and the schedu
 
 ## Performance
 
-Targets of REQ-021 and budgets of ARCH-001, on the reference cluster of REQ-021: 3 nodes, 3 replicas, 16 cores, 64 GiB and NVMe each.
+Targets of REQ-021 and budgets of ARCH-001, on the reference cluster of REQ-021: 3 nodes, 3 replicas, 16 cores, 128 GiB and NVMe each. The reference data sets are VectorDBBench's Cohere sets of 1 million and 10 million vectors of 768 dimensions, and VectorDBBench runs the searches, as REQ-021 says. CR-004 retired P-1 and P-2.
 
 | Case | Budget | Load | Expected |
 |---|---|---|---|
-| P-1 | Recall@10 at least 0.95 under cosine at the default effort; mean recall not lower at a higher effort | The reference data set of 1 million vectors of 768 dimensions, against exact search | Met (REQ-021 AC1, AC4) |
-| P-2 | p95 within 20 ms at 100 searches per second, divided as ARCH-001 says | The same data set | Met (REQ-021 AC2); each part within its share |
-| P-3 | p99 within 2 times its steady value during rebalancing | Add a node under the load of P-2 | Met (REQ-012 AC5) |
+| P-1 | ~~Recall@10 at least 0.95 under cosine at the default effort; mean recall not lower at a higher effort~~ | Retired by CR-004. See P-7 | — |
+| P-2 | ~~p95 within 20 ms at 100 searches per second, divided as ARCH-001 says~~ | Retired by CR-004. See P-8 | — |
+| P-3 | p99 within 2 times its steady value during rebalancing | Add a node under the load of P-8 | Met (REQ-012 AC5) |
 | P-4 | A node with 1 GiB of unflushed log per shard ready within 60 s | Restart after a kill | Met (REQ-009 AC6) |
 | P-5 | At least 0.8 × N × one node's capacity ÷ replicas stored | Fill clusters of 3 and 5 equal nodes | Met (REQ-010 AC2) |
 | P-6 | 5,000 puts per second on one shard leader | 30 minutes (proposed) at the default sync policy | Met (REQ-021 AC3) |
+| P-7 | Recall@10 at least 0.95 under cosine at the default effort; mean recall not lower at a higher effort | Each reference data set, against exact search | Met (REQ-021 AC1, AC4) |
+| P-8 | p99 within 2 ms inside the receiving node, divided as ARCH-001 says | Each reference data set fully loaded, no writes; VectorDBBench sends one strong search at a time, at least 10,000 (proposed) | Met (REQ-021 AC2); each part within its share |
+| P-9 | More searches per second per processor core than each compared system, at recall@10 of 0.95 or more | Each reference data set; for each system, the concurrency that gives it the most searches per second; 3 copies where the system can keep them | Met (REQ-021 AC5). The report names the leaderboard's date, each system's version and settings |
+| P-10 | More vectors loaded per second per processor core than each compared system | Each reference data set, from empty until the system reports it ready to search; Artemis at its default sync policy; each other system acknowledging only after a sync to disk, by its documented setting or else its most durable one | Met (REQ-021 AC6). The report names each system's setting |
+| P-11 | p99 within 4 ms and recall@10 of 0.95 or more while loading | The first 90% of each data set loaded; the rest written at half the whole cluster's rate of P-10, while VectorDBBench sends one strong search at a time. Recall against exact search over the records acknowledged before each search. A run with fewer than 10,000 searches (proposed) is repeated from a fresh load, and the p99 is taken over all runs | Met (REQ-021 AC7) |
 
 ## Use cases
 
-Each case runs its flow through the public ports of a cluster of the native image, with the steps, states and messages of its UX specification. Codes are those of the UX catalogues.
+Each case runs its flow through the public ports of a cluster, with the steps, states and messages of its UX specification. Codes are those of the UX catalogues.
 
 | Case | Use case | Steps | Expected |
 |---|---|---|---|
@@ -170,7 +178,8 @@ Each case runs its flow through the public ports of a cluster of the native imag
 
 ## Test data and environments
 
-- A test cluster of 3 to 5 nodes of the native image, in containers or virtual machines whose network, clocks, processes and power can be controlled.
+- A test cluster of 3 to 5 nodes, in containers or virtual machines whose network, clocks, processes and power can be controlled.
 - The history checker of Integration, with a client library that records every request on the test machine's steady clock.
-- The reference cluster and the reference data set of REQ-021 for the performance cases; where they run is an open question of ARCH-001.
+- The reference cluster and the reference data sets of REQ-021 for the performance cases; where they run is an open question of ARCH-001.
+- VectorDBBench and the compared systems at the versions the report names, installed on the same reference cluster.
 - Test certificates and secrets made for each run; no real data.
