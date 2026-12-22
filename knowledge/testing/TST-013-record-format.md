@@ -2,7 +2,7 @@
 id: TST-013
 type: test-spec
 title: Record format and codec — test specification
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-18
 links:

@@ -2,7 +2,7 @@
 id: TST-007
 type: test-spec
 title: Replication — test specification
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-18
 links:

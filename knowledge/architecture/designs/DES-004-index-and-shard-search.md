@@ -2,7 +2,7 @@
 id: DES-004
 type: design
 title: Index and search inside a shard
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-17
 links:
@@ -204,7 +204,7 @@ A follower keeps a table from the leader's row numbers to its own.
 2. A batch must follow the last one applied: the next sequence number in the same term, and its "batch before" equal to the last row applied. Otherwise it is a `Gap`.
 3. It waits until the follower has applied the batch's last position. A batch for rows it has not applied waits, up to 10 s (proposed).
 4. For each row the batch names for the first time, the follower finds its own row by the name, in its name table (Matching a row), and adds the entry.
-5. It writes the link lists, translated to its own row numbers, with the same release ordering. Then it moves its own watermark past the rows the batch covered.
+5. It writes the link lists, translated to its own row numbers, with the same release ordering. Then it moves its own watermark past the rows the batch covered. A row it passes that has no links, because its name waits or matched nothing, goes on the follower's list of unlinked rows.
 
 **Matching a row.** Each name is sent with a position S: a batch's last position, or the applied position of a `rowNames` answer. The follower matches a name only once it has applied S, and it judges both sides as of S.
 
@@ -213,14 +213,15 @@ A follower keeps a table from the leader's row numbers to its own.
 - **The rule.** A leader's row of key K matches the follower's row of K whose start position is at most S, when their stretches as of S share a position. Follower rows that start after S are not judged by this name, whether `open` made them or the follower applied them.
 - **Why it is exact.** At each position one version of K counts, the same on every replica, because apply is deterministic. Each known stretch lies inside its version's true stretch, so rows of different versions never share a position. For one version gone at or before S, both stretches end just before that gone position and are not empty, so both hold the position before it. For one version still counting at S, both contain S. Either way they share a position.
 - **A row that starts after S.** A follower row that the follower applied after S holds a later version, so it never matches. Only a row that `open` made, at an opening position after S, may hold the same version. A name waits only when it matched no candidate and such a row of K exists; a name that matched never waits.
-- **The wait ends.** The follower asks for `rowNames` again, with the wait of Calls to the leader. The first answer sent at or after its opening position settles every waiting name for good, because from then on each of its rows is a candidate or a later version. The leader reaches that position, since the follower applied it only once it was committed. Meanwhile links to the leader's row are left out; searches stay exact on the rows that count, and only recall can suffer.
+- **At once.** A name whose gone position is at or before S never waits: a row that `open` made after S cannot hold a version gone by S. It is settled as no match.
+- **The wait ends.** The follower asks for `rowNames` again, with the wait of Calls to the leader. `rowNames` comes in parts, each sent with its own position, and each name is judged against the position of the part that carries it. The first name sent at or after the follower's opening position settles its key's waiting name for good, because from then on each of its rows is a candidate or a later version. The leader reaches that position, since the follower applied it only once it was committed. Meanwhile links to the leader's row are left out, and the follower's row stays in its tail or on its list of unlinked rows, which every search scans. Searches therefore stay exact, and only recall can suffer.
 - **No match.** A leader's row with none is one the follower never had, for example a version gone before the follower opened. Links to it are left out, which costs recall only, until the next rebuild. Two matches cannot happen; if they do, the batch is refused as damaged (see Security).
 
 **A gap** keeps the follower's watermark where it was, so the rows after it stay in its tail and are scanned. The follower asks the leader for `batchesFrom` the missing sequence number. If the leader no longer keeps them, it asks for the graph file.
 
-**A new term** starts at sequence 1. The follower first rebuilds its table from the new leader's `rowNames`, then applies the batches. It asks for the graph file only when a row of its own graph has no match among the names, apart from a row that starts after the answer's position (Matching a row).
+**A new term** starts at sequence 1. The follower first rebuilds its table from the new leader's `rowNames`, then applies the batches. It asks for the graph file only when a row of its own graph has no match among the names, apart from two kinds of row that start after the answer's position: rows the follower applied since, which later batches name, and rows `open` made, which wait (Matching a row).
 
-A follower's tail is its rows from its own watermark on. It is scanned like the leader's.
+A follower's tail is its rows from its own watermark on, and its list of unlinked rows. It is scanned like the leader's, so a row that counts is found by the walk or the scan. A row leaves the list once it has links, or once it is gone and no open view is older than its gone position.
 
 **A new leader,** or a follower that restarted, has no table. The follower asks the new leader for `rowNames` in parts of up to 100,000 rows and 64 MiB (proposed), and builds the table. Each name holds the key, the start position with its mark, and the gone position. Until then it scans every row without links as its tail, and reports a long tail, so `query` sends it searches last (DES-002).
 

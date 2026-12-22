@@ -10,7 +10,7 @@ pipeline: PIPE-001
 entry_stage: product
 entry_step:
 stage: pre-development
-handoff: smari
+handoff:
 links:
   requirements: [REQ-004, REQ-005, REQ-006, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-015, REQ-021]
   decisions: [ADR-001, ADR-003, ADR-004, ADR-005, ADR-008, ADR-009, ADR-010, ADR-011, ADR-012, ADR-014, ADR-015, ADR-017, ADR-020, ADR-021, ADR-022, ADR-023]
@@ -234,11 +234,14 @@ Resolved at pre-development: ARCH-001, TST-014, ADR-017, ADR-009 and DES-004 now
 | 4 | pre-development | all four, one reviewer: the round 3 fixes | PD4-1: a leader name with no gone position reads as never gone. A follower past the sent position P has replaced the key since, so the name overlaps both versions; and a follower row that starts above P cannot be judged | REQ-013 AC2; ADR-021 | blocking | Fixed in part, round 5: names judged as of their position S; rows that start after S wait; U-44. Exact except at the boundary of a row gone at S (PD5-1) |
 | 4 | pre-development | reliability | PD4-2: the Security check on names does not say what a missing gone position means | DES-004 Security | advisory | Fixed, verified in round 5 |
 | 4 | pre-development | architecture-standards | PD4-3: the `rowNames` row of the operations table lost its cell separator; the applied position reads as an input | STD-003 | advisory | Fixed, verified in round 5 |
-| 5 | pre-development | all four, one reviewer: the round 4 fixes | PD5-1: a stretch "ends at S" reads as including S. A row gone at S would then match the follower's row that starts at S, its replacement | REQ-013 AC2; DES-004 Which rows count | blocking | Open, with smari |
-| 5 | pre-development | requirement-fit | PD5-2: the waiting rule also catches a name that already matched; a hot key could make a name wait again and again | DES-004; TST-004 U-44 | advisory | Open, with smari |
-| 5 | pre-development | architecture-standards | PD5-3: A new term asks for the graph file when a row has no match, also a row that starts after S and only waits | DES-004 | advisory | Open, with smari |
-| 5 | pre-development | reliability | PD5-4: U-44 lacks a name with no gone position against rows gone before or at S, two rows after S, the wait ending, and exact searches during it | AGENTS.md reliability lens | advisory | Open, with smari |
-| 5 | pre-development | requirement-fit | PD5-5: the Security check for two matches does not limit itself to rows that start at or before S | DES-004 Security | advisory | Open, with smari |
+| 5 | pre-development | all four, one reviewer: the round 4 fixes | PD5-1: a stretch "ends at S" reads as including S. A row gone at S would then match the follower's row that starts at S, its replacement | REQ-013 AC2; DES-004 Which rows count | blocking | Fixed, verified in round 6: a stretch includes its start and excludes its gone position; U-44 |
+| 5 | pre-development | requirement-fit | PD5-2: the waiting rule also catches a name that already matched; a hot key could make a name wait again and again | DES-004; TST-004 U-44 | advisory | Fixed, verified in round 6 |
+| 5 | pre-development | architecture-standards | PD5-3: A new term asks for the graph file when a row has no match, also a row that starts after S and only waits | DES-004 | advisory | Fixed, verified in round 6 |
+| 5 | pre-development | reliability | PD5-4: U-44 lacks a name with no gone position against rows gone before or at S, two rows after S, the wait ending, and exact searches during it | AGENTS.md reliability lens | advisory | Fixed, verified in round 6 |
+| 5 | pre-development | requirement-fit | PD5-5: the Security check for two matches does not limit itself to rows that start at or before S | DES-004 Security | advisory | Fixed, verified in round 6 |
+| 6 | pre-development | all four, one reviewer: the round 5 fixes | PD6-1: "searches stay exact" during the wait was not shown; a follower row without links could fall below the watermark and be missed | REQ-013 AC2; DES-004 Searching a shard | advisory | Fixed, not reviewed: such rows go on a list of unlinked rows, scanned with the tail; U-44. Round 6 passed with no blocking findings |
+| 6 | pre-development | requirement-fit | PD6-2: a name gone at or before S waits for nothing | DES-004 Matching a row | advisory | Fixed: settled at once as no match |
+| 6 | pre-development | architecture-standards | PD6-3: `rowNames` comes in parts with their own positions; the new-term exception was wider than the waiting case | DES-004; STD-003 | advisory | Fixed: judged per part; the exception names its two kinds of row |
 
 ## Approvals
 
@@ -247,6 +250,10 @@ Resolved at pre-development: ARCH-001, TST-014, ADR-017, ADR-009 and DES-004 now
 | product | REQ-021, REQ-013, PRD-001 | smari | 2026-12-21 | in conversation: "Check with a reviewer and continue if there are no more issues", answering the request to approve these three; round 4 passed with no blocking findings |
 
 ## Hand-off
+
+**2026-12-22, closed: the stage passed.** smari allowed rounds 3 to 6, each limited to the fixes of the round before. Round 6 passed with no blocking findings. Its three advisory findings are fixed; PD6-1 is not reviewed. Every item the stage changed is now `proposed`, for smari's approval.
+
+The earlier hand-offs below are kept as the record.
 
 **2026-12-22, to smari, after round 5.** smari allowed a fifth round on the round 4 fixes. It found the rule exact except at one boundary, a row gone at S, and raised that as PD5-1. PD4-2 and PD4-3 are verified.
 

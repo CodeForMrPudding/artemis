@@ -2,7 +2,7 @@
 id: ADR-021
 type: decision
 title: Keep one live graph per shard in memory, built by the leader
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-21
 decided:

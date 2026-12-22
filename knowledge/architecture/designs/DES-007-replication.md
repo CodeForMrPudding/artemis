@@ -2,7 +2,7 @@
 id: DES-007
 type: design
 title: Replication
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-16
 links:

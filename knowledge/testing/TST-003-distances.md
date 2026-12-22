@@ -2,7 +2,7 @@
 id: TST-003
 type: test-spec
 title: Distances and exact top-k — test specification
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-18
 links:
