@@ -241,7 +241,7 @@ The last entries of each log also stay in memory, up to 8 MiB for each shard (pr
 
 A **memtable** holds the records of the newest entries. It is a skip list in off-heap memory, sorted by `order` and then by key. One thread applies entries to a shard, and any number of threads read without a lock.
 
-- Memory comes in pieces of 2 MiB (proposed) from a fixed supply for the node. A piece returns to the supply when the last reader of its memtable is done. Each piece names its memtable, and the memtable's number goes up each time a piece is handed out again. A reader that reaches a piece of another memtable stops with an internal error and the node logs it (ADR-004). Nothing is cleared, because a reader only reaches records that were written completely.
+- Memory comes in pieces of 2 MiB (proposed) from a fixed supply for the node. A piece returns to the supply when the last reader of its memtable is done. That rule is the guard. Each piece also names its memtable, as a check for faults: a reader that reaches a piece of another memtable stops with an internal error, and the node logs it (ADR-004). Nothing is cleared, because a reader only reaches records that were written completely.
 - Each record lies so that its vector starts at a multiple of 64 bytes.
 - A memtable is closed for writing and flushed at 64 MiB (ADR-003), which is 32 pieces. Everything counts: records, the links of the skip list, and 24 bytes for each row that is marked as gone.
 - It is also flushed 10 minutes after its first entry (proposed), and before a split or snapshot. A shard whose entries are not records, such as the cluster records, is flushed after 64 MiB of log (proposed).
@@ -399,7 +399,12 @@ Not included are the Java heap and the writes that wait, up to 64 MiB for each b
 **The block cache:**
 
 - A reader names file and block, holds the block while it uses it, and lets it go.
-- **A block names what it holds:** file id and block number, set before the block is published. A reader that has taken its hold checks both before it reads. A block that names something else, because it was given to another file meanwhile, is let go and looked up again. A block reused for another file therefore never reaches an old reader (ADR-004). It holds at most 8 blocks at a time (proposed).
+- **A block names what it holds:** a file id and a block number. The file id is the random 128-bit id in the file's header, so two files never share one. Each block also has a state: the number of its holds, or claimed.
+  1. A reader looks up file and block in the cache's table, and finds a block.
+  2. It holds the block: it adds 1 to the holds by compare-and-set, which fails while the block is claimed. On failure it looks up again.
+  3. It reads the block's name with acquire ordering. When the name is not the one it asked for, it lets go and looks up again.
+  4. It reads the bytes, then lets go: it subtracts 1 with release ordering.
+- **Giving a block to another file.** The cache claims a block whose holds are 0, by compare-and-set, and removes it from the table. It reads the new data, checks its checksum and writes the new name. Then it sets the state to 0 with release ordering and puts it in the table. A reader that held the block before the claim is done; one that holds it after sees the new name. So a block never hands an old reader another file's bytes (ADR-004). It holds at most 8 blocks at a time (proposed).
 - The key of a block is the file id and its number. After a split, both shards therefore share the blocks in memory.
 - A block that is not there is read and its checksum is verified. Others that want the same block wait for that one read.
 - When the cache is full, a block that was not used for the longest time gives way. This is approximate: each block has a "recently used" flag, and a pointer goes round and clears the flags. A block that is held never gives way. When all are held, a reader waits up to its deadline and then gets `Overloaded`.

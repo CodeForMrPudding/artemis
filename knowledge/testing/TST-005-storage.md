@@ -35,12 +35,12 @@ Replication decides what a report means (DES-007), and logs the messages of UX-0
 | REQ-004 AC7 | U-24 |
 | REQ-009 AC1 | C-1 to C-20, F-1 |
 | REQ-009 AC2 | C-1 to C-20, I-3, UC-1 |
-| REQ-009 AC3 | U-4 to U-7, U-17, U-30, F-3 |
+| REQ-009 AC3 | U-4 to U-7, U-17, U-30, F-3, U-27b |
 | REQ-009 AC4 | U-7, F-2 |
 | REQ-009 AC5 | U-2, F-1 |
 | REQ-009 AC6 | P-7 |
 | REQ-009 AC7 | U-3, F-1 |
-| REQ-009 AC8 | U-7, F-2, U-27b |
+| REQ-009 AC8 | U-7, F-2, U-27b, U-27c |
 | REQ-009 AC9 | U-2, U-3, F-1 |
 | REQ-010 AC3 | U-16, U-19, C-12 to C-14, P-4 |
 | REQ-011 AC9 | U-20, C-15 |
@@ -94,7 +94,8 @@ Unit cases run against the model `Disk` of the crash simulator unless they say o
 | U-25 | Lifetimes | A view open during a flush and a compaction; then closed; a snapshot reader open; a view open for 61 s | Memory and files stay while a view or reader holds them, and go after; one warning for the old view |
 | U-26 | Readers without locks | 16 reader threads and one applying thread for 10 million entries, on x86 and on ARM | No reader ever sees a record in part, or a position before its links |
 | U-27 | Block cache | Many readers and few blocks; many readers of one missing block; 8 held blocks and a 9th; all held at the deadline; both halves after a split | One read for the waiters; the 9th waits for one to be released; `Overloaded` at the deadline; one copy of a shared block; hits and misses counted by type of file |
-| U-27b | Reused memory | A block evicted and given to another file between a reader's look-up and its hold; a memtable piece handed out again while a broken reader still points into it | The reader sees the other name, lets go and reads its own block; never another file's bytes. The memtable reader stops with an internal error and a log line (ADR-004) |
+| U-27b | Reused blocks | A block given to another file between a reader's look-up and its hold, and between its hold and its read of the name; 32 threads reading through a cache of 4 blocks while blocks are given away, on x86 and on ARM | A hold on a claimed block fails and the reader looks up again; a reader that sees another name lets go and looks up again; no reader ever gets another file's bytes |
+| U-27c | Memtable pieces | A piece handed out again while a broken reader still points into it, forced in a test | The check finds it: an internal error and a log line (ADR-004) |
 | U-27a | Cache of log entries | Followers nearly up to date read from memory; others from files | Hits and misses of the log-entry cache counted |
 | U-28 | Memory | Memtables that fill the supply; the log entries kept in memory, 8 MiB for each shard | `apply` waits for a flush instead of passing the supply; the shares follow DES-005 |
 | U-29 | Open files | 4,001 files in use | The least recently used is closed and opened again when needed |

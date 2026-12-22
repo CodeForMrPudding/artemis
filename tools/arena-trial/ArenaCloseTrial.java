@@ -8,7 +8,16 @@ import jdk.incubator.vector.FloatVector;
 import jdk.incubator.vector.VectorOperators;
 import jdk.incubator.vector.VectorSpecies;
 
-/** CR-005: what closing a shared arena costs the threads that keep searching. */
+/**
+ * CR-005: what closing a shared arena costs the threads that keep searching.
+ *
+ * <p>Five threads search one arena that stays open. Another arena of 64 MiB, which no reader
+ * touches, is closed every 30 ms. The trial measures the closing thread and the searches.
+ *
+ * <p>Run: {@code java -XX:+UseZGC -Xmx1g -XX:MaxDirectMemorySize=2g -XX:ActiveProcessorCount=6
+ * --add-modules jdk.incubator.vector tools/arena-trial/ArenaCloseTrial.java}. Results of
+ * 2026-12-22, Windows 11, Intel i5-13600K, Oracle GraalVM 25.0.4: ADR-004.
+ */
 public class ArenaCloseTrial {
     static final VectorSpecies<Float> S = FloatVector.SPECIES_256;
     static final int DIM = 768, ROWS = 20_000, READERS = 5;

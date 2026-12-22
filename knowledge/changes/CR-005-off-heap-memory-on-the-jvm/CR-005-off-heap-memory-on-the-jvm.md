@@ -71,7 +71,7 @@ Made by smari on 2026-12-22, in conversation: "I accept all three recs, go ahead
 
 ## Design (pre-development)
 
-A trial measured the cost of a close before the design relied on it (`tools/arena-trial/ArenaCloseTrial.java`). It ran on 2026-12-22, twice, with 5 search threads, the Z collector and 6 processors:
+A trial measured the cost of a close before the design relied on it (`tools/arena-trial/ArenaCloseTrial.java`). It ran on 2026-12-22, twice, on Windows 11, with 5 search threads, the Z collector and 6 processors. The searches read one arena; another of 64 MiB, which no reader touched, was closed every 30 ms:
 
 | What | Result |
 |---|---|
@@ -79,21 +79,23 @@ A trial measured the cost of a close before the design relied on it (`tools/aren
 | Searches of 64 rows while an arena closes every 30 ms | p50 14.7 µs either way; p99 from 17.7–18.1 µs to 20.9–21.4 µs; p99.9 from 62–90 µs to 122–130 µs |
 | The Vector API on memory of a shared arena | Works on the virtual machine |
 
-A close therefore runs on a background thread, and costs searches a few microseconds. Artemis closes an arena only when a shard leaves or a rebuild ends, far less often than the trial.
+A close therefore runs on a background thread. It costs searches about 3 µs at p99, and about doubles p99.9. Arenas of many GiB and a node's full number of threads are not measured; TST-004 P-11 does that on Linux. Artemis closes an arena only when a shard leaves or a rebuild ends, far less often than the trial.
 
 | Item | Outcome |
 |---|---|
 | ADR-004 | Amended: two kinds of memory, closes in the background, a check of each reused block, one limit that counts. Context and Consequences corrected; the trial recorded |
-| DES-005 | Memory names both kinds; memtable pieces and cache blocks name their owner, checked before use |
-| DES-004 | Arenas: one for each shard's index and each rebuilt graph, closed in the background after the last user |
+| DES-005 | Memory names both kinds. A cache block is claimed before reuse, and a reader checks its name after its hold. A memtable piece names its memtable as a check for faults |
+| DES-004 | Arena lifetime: one arena for each graph; every user named, with one rule for taking and giving back a count; closes in the background, retried when they fail |
 | DES-013 | When a `RecordView`'s memory stays valid, and what happens after a close |
-| DES-001 | The memory check names the start script's limit of 64 TiB |
+| DES-001 | The memory check names the start script's limit of 64 TiB, and how the node reads Java's limit |
 | DES-003 | Its line on ADR-004 updated |
-| GUIDE-002 | Memory: do not lower the start script's limit |
+| GUIDE-002, UX-002 | Memory: do not lower the start script's limit; without the script, pass it by hand |
 | TST-001 | U-20: the setting against Java's limit |
-| TST-004 | U-51: arenas of search data; P-11: searches while an arena closes (0.05 ms at p99, proposed) |
-| TST-005 | U-27b: a reused block or memtable piece never reaches an old reader |
-| ADR-020, ADR-021, UX-002 | Checked, unchanged: the cache stays one area of reused blocks; ADR-004 now says where a graph's memory comes from; no message changes |
+| TST-004 | U-51 to U-54: every user, the count race, a failed close, a read after a close. P-11: searches while arenas close, also of 8 GiB, on Linux (0.05 ms at p99, proposed) |
+| TST-005 | U-27b: reused blocks under many threads; U-27c: the memtable check |
+| ADR-020, ADR-021 | Checked, unchanged: the cache stays one area of reused blocks; ADR-004 now says where a graph's memory comes from |
+| ADR-014 | Checked, unchanged: its line that shared arenas cannot be combined with the Vector API holds for the native image, which is no longer built |
+| `node/build.gradle.kts` | Its native options, with the comment "ADR-004: no shared arenas", are removed by CR-004's development step, not here |
 
 ## Dependencies
 
@@ -117,7 +119,7 @@ The step runs at development, after smari approves this stage and CR-004 merges.
 
 smari answered the three questions of intake on 2026-12-22 (Decisions). Still for smari:
 
-- (smari) The limit of 64 TiB and P-11's 0.05 ms (proposed).
+- (smari) The limit of 64 TiB, P-11's 0.05 ms and the retry of a failed close after 1 s (proposed).
 
 ## Reviews
 
@@ -129,6 +131,17 @@ smari answered the three questions of intake on 2026-12-22 (Decisions). Still fo
 | 1 | intake | requirement-fit | I1-4: the limit had no value marked proposed and no other ways; memtables were tied to the same answer | AGENTS.md Ask, don't guess | advisory | Fixed: 64 TiB (proposed), the other ways with reasons, the block cache and memtables a question of their own |
 | 1 | intake | requirement-fit | I1-5: name CR-004's development branch | AGENTS.md Commits and merges | advisory | Fixed |
 | 2 | intake | requirement-fit | I2-1, I2-2: the Context's claim that the build turns shared arenas on is wrong too; DES-003 has two lines on ADR-004 | ADR-004; DES-003 | advisory | Fixed. Round 2 verified I1-1 to I1-5 and passed with no blocking findings, so the CR moves to pre-development |
+| 1 | pre-development | all four, one reviewer | PD1-1: not every user of an arena held a count; Rebuilding and Arenas gave two rules | AGENTS.md reliability lens; DES-004 | blocking | Fixed, not reviewed: DES-004 Arena lifetime names every user, with one rule used by Rebuilding and ADR-004 |
+| 1 | pre-development | reliability | PD1-2: the count could be taken at 0, the current graph had no owner, the ordering was not given, and a failed close had no handling | AGENTS.md reliability lens; STD-003 | blocking | Fixed, not reviewed: the index holds a count; compare-and-set only above 0; release and acquire ordering; a failed close is logged, counted and retried |
+| 1 | pre-development | reliability | PD1-3: the owner check of a cache block did not close the race of look-up and hold; file ids could repeat; the memtable check was called a guard | AGENTS.md reliability lens | blocking | Fixed, not reviewed: claim before reuse, hold by compare-and-set, name read again with acquire; file ids are random and 128 bits; the memtable check detects faults |
+| 1 | pre-development | reliability | PD1-4: one scripted case each; no count race, no user during a swap or removal, no failed close, no stress of the cache | AGENTS.md reliability lens | blocking | Fixed, not reviewed: TST-004 U-51 to U-54; TST-005 U-27b under 32 threads on x86 and ARM, U-27c |
+| 1 | pre-development | reliability | PD1-5: the trial closed other arenas, of 64 MiB, on an unnamed system; the summary understated p99.9 | ADR-004; REQ-021 AC2 | advisory | Fixed: ADR-004, the CR and the trial's header say what was measured, on Windows 11; P-11 adds 8 GiB and the full thread count on Linux |
+| 1 | pre-development | reliability | PD1-6: how the node reads Java's limit; a node started without the script | DES-001; GUIDE-002; UX-002 | advisory | Fixed: the HotSpot diagnostic bean, 0 meaning the heap's maximum; GUIDE-002 and UX-002 say to pass the option by hand; U-20 |
+| 1 | pre-development | security | PD1-7: raising the limit also raises Netty's | Security lens | advisory | Fixed: ADR-004 names the limits that bound network input; U-20 checks the reservations |
+| 1 | pre-development | architecture-standards | PD1-8: the build's native options and ADR-014 still speak of no shared arenas | ADR-014; ADR-001 | advisory | Fixed: ADR-004 says the native image is no longer built; CR-004 removes the options; ADR-014 checked |
+| 1 | pre-development | architecture-standards | PD1-9: replaced key tables and filter lists stay in the arena | DES-004; DES-005 | advisory | Fixed: they count as used until the arena closes |
+| 1 | pre-development | requirement-fit | PD1-10: U-27b fits REQ-009 AC8 loosely | REQ-009 | advisory | Fixed: U-27b also under AC3, a record never returned wrong |
+| 1 | pre-development | architecture-standards | PD1-11: a stray space in DES-004; ADR-004's decision date | STD-001 | advisory | Fixed the space. The date is set when smari approves |
 
 ## Approvals
 

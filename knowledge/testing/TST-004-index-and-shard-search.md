@@ -47,7 +47,7 @@ CR-004 replaced the graphs per segment. Cases about them are struck through and 
 | REQ-009 AC3 | U-26, U-30, S-4, U-47, U-40 |
 | REQ-011 AC9 | U-35, U-36, I-6, I-8, U-40, U-43, U-44, U-48 |
 | REQ-012 AC5 | I-6, for writes; latency during rebalancing in TST-008 F-2 |
-| REQ-013 AC2 | U-8, U-34, I-5, F-5, U-43, U-44, U-45, U-46, U-49, U-50, U-51 |
+| REQ-013 AC2 | U-8, U-34, I-5, F-5, U-43, U-44, U-45, U-46, U-49, U-50, U-51, U-52, U-53, U-54 |
 | REQ-015 AC1 | U-28 |
 | REQ-021 AC1 | F-2, U-25 |
 | REQ-021 AC2 | P-5, P-11 |
@@ -112,7 +112,10 @@ CR-004 replaced the graphs per segment. Cases about them are struck through and 
 | U-48 | A call to the leader that keeps failing | `rowNames`, `batchesFrom` and `graphFile` fail again and again, then succeed; a call that hangs past 10 s; an outage of 10 minutes while puts go on | Asked again after 1 s, 2 s, 4 s and on, up to 30 s; a hanging call counts as failed at 10 s; no error reaches a caller; the tail grows and searches find every row of it, each ending by its deadline; the follower reports its tail; it catches up once a call succeeds |
 | U-49 | A view older than a rebuild | A view opened at P below R, used for a search after the swap; then closed | The search uses the old graph and finds every row that counts at P; the old graph's memory returns only after that view is closed |
 | U-50 | No memory for a row | Memory for the index cannot be had while rows are applied | `status` reports it; the shard's searches use exact search over `storage` and leave no record out, until the index is rebuilt |
-| U-51 | Arenas of search data | A rebuild that ends while views hold the old graph; a shard that leaves the node; a read of a closed arena forced in a test | Each closed on a background thread only after its last user, and its memory returned; the forced read fails with an internal error and a log line, never with bytes (ADR-004) |
+| U-51 | Arena users | Each user of DES-004's table holding the old graph when a rebuild swaps; each holding the current graph when the shard leaves the node | Each finishes normally. The arena closes only after the last of them, on the background thread, and its memory returns; `status` shows it waiting meanwhile |
+| U-52 | Count race | 16 threads taking and giving counts while swaps and removals of the shard run, 1 million times, on x86 and on ARM | No count is taken at 0; no read of a closed arena; each arena closes once, after its last user |
+| U-53 | A close that fails | A close made to throw | Logged; counted by `status`; tried again after 1 s; the memory counts as used until it closes |
+| U-54 | A read after a close | A read of a closed arena, forced in a test | An internal error and a log line, never bytes (ADR-004) |
 
 ## Functional
 
@@ -162,7 +165,7 @@ Budgets of DES-004 (proposed), on the reference cluster, one shard of 2 million 
 | P-8 | Inserting on the leader: 1,500 rows per second for each index thread | 14 index threads, no searches; then with the searches of P-6 | Within the budget |
 | P-9 | Applying link batches on a follower: 5 µs per row | The batches of P-8 | Within the budget |
 | P-10 | `open` with a sound checkpoint: 30 s | A shard of 2 million rows | Within the budget |
-| P-11 | Closing an arena: searches within 0.05 ms more at p99 (proposed) | 5 search threads; a 64 MiB arena closed every 30 ms (`tools/arena-trial`) | Within the budget |
+| P-11 | Closing an arena: searches within 0.05 ms more at p99 (proposed) | On Linux, a node's search threads; arenas of 64 MiB every 30 ms (`tools/arena-trial`), and one of 8 GiB with the node's full number of threads | Within the budget, for each |
 
 ## Use cases
 

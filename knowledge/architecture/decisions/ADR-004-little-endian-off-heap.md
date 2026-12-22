@@ -34,11 +34,12 @@ Every number Artemis writes to disk or sends between nodes is little-endian, nam
 
 | Memory | From | Freed |
 |---|---|---|
-| Each shard's search data: its live graph, codes, full vectors, keys, row entries, key and name tables and filter lists (ADR-021) | An arena of its own, from `Arena.ofShared`. A rebuild's new graph gets a new arena | When Artemis's own count of its users falls to zero: the shard has left the node, or no search holds the old graph after a rebuild (DES-004) |
+| Each shard's search data: its live graph, codes, full vectors, keys, row entries, key and name tables and filter lists (ADR-021) | An arena of its own, from `Arena.ofShared`. A rebuild's new graph gets a new arena | When its count of users falls to zero: the shard has left the node, or a rebuild's old graph has no user left. DES-004 names every user and how a count is taken |
 | Memtables and the block cache | Fixed blocks from `Arena.global` | Never while the node runs. The blocks are used again and again, so flushing and reading allocate nothing |
 
-- **Closing an arena** happens on a background thread, never on a search or apply thread. A read of a closed arena throws instead of returning bytes. Artemis treats that as a fault of its own: the request fails with an internal error, and the node logs it.
-- **A reused block is checked before use.** Each block of the block cache and of a memtable carries what it holds now: file id and block number, or memtable and generation. A reader holds the block, then checks that these match what it asked for, and only then reads it (DES-005).
+- **Closing an arena** happens on a background thread, never on a search or apply thread. A close that throws is logged and tried again; the memory counts as used until it closes. A read of a closed arena throws instead of returning bytes. Artemis treats that as a fault of its own: the request fails with an internal error, and the node logs it.
+- **A reused cache block is guarded.** Before it rewrites a block, the cache claims it, and a claimed block cannot be held. A reader that has its hold reads the block's name again, file id and block number, and reads the bytes only when the name matches. A file id is random and 128 bits long, so two files never share one (DES-005).
+- **A memtable piece names its memtable,** as a check for faults. The guard there is that a piece returns to the supply only after the last reader of its memtable (DES-005).
 - **One limit of memory counts.** The start script sets `-XX:MaxDirectMemorySize=64t` (proposed), far above any machine, so Java never refuses memory that Artemis allows. `artemis.storage.memory-mib` is the limit, and Artemis keeps to it (DES-005).
 
 ## Options considered
@@ -55,7 +56,10 @@ Every number Artemis writes to disk or sends between nodes is little-endian, nam
 
 - Java counts this memory against `MaxDirectMemorySize` (JDK source, `SegmentFactories.java`). Its default is the size of the heap, which would refuse a node its memory. The start script raises it, and DES-001 checks `artemis.storage.memory-mib` against the machine's memory.
 - A shard that leaves the node, or a rebuild that ends, gives its memory back to the machine. The memory of memtables and of the block cache stays with the node.
-- **A close costs little to searches.** In the trial of 2026-12-22, 5 threads searched one shard's arena on an Intel i5-13600K, under the Z collector. A 64 MiB arena was closed every 30 ms, far more often than Artemis closes one:
+- **A close costs searches little.** In the trial of 2026-12-22, on Windows 11 and an Intel i5-13600K, 5 threads searched one arena under the Z collector. Meanwhile another arena of 64 MiB, which no reader touched, was closed every 30 ms, far more often than Artemis closes one:
   - the closing thread waited about 4 ms, 5.6 to 6.2 ms at most;
-  - searches of 64 rows took 14.7 µs at p50 either way; p99 rose from 17.7–18.1 µs to 20.9–21.4 µs, and p99.9 from 62–90 µs to 122–130 µs.
+  - searches of 64 rows took 14.7 µs at p50 either way. p99 rose from 17.7–18.1 µs to 20.9–21.4 µs, and p99.9 about doubled, from 62–90 µs to 122–130 µs.
+  - The trial did not measure arenas of many GiB, or a node's full number of threads. TST-004 P-11 does, on Linux.
 - The Vector API reads memory of a shared arena as it reads any other (ADR-014).
+- Netty's limit of direct memory follows Java's, so it rises too. Network input stays bounded by its own limits: the reservations of the client port (DES-001) and the limits of each message and stream (DES-010).
+- The native image is no longer built (ADR-001). Shared arenas would not work in it.
