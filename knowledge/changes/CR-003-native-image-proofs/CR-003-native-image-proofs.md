@@ -87,7 +87,7 @@ Production runs on Linux (ADR-001), and this machine is Windows without WSL. The
 
 ## Open questions
 
-- (smari) CRC32C in the native image (Outcome, decision 1): keep CRC32C at about 2 GB/s, or change the block checksum of DES-005 to XXH64 in a new CR at pre-development (recommended)? Linux numbers may still change the figures.
+- ~~(smari) CRC32C in the native image (Outcome, decision 1)~~ Answered by smari on 2026-12-21: keep CRC32C. CR-004 moves production to the virtual machine, where CRC32C runs at about 26 GB/s, so the move to XXH64 is dropped.
 
 ## Reviews
 
