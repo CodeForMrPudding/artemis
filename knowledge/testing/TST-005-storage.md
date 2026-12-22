@@ -2,7 +2,7 @@
 id: TST-005
 type: test-spec
 title: Storage — test specification
-status: approved
+status: draft
 owner: smari
 created: 2026-12-18
 links:
@@ -86,7 +86,7 @@ Unit cases run against the model `Disk` of the crash simulator unless they say o
 | U-17 | `ShardStore.check` | An entry of another kind than the shard holds; one of another dimension; one that breaks DES-013 | `CorruptRecordException`; nothing enters the log |
 | U-18 | Audit events by age | Events below the age limit, then the entry that removes them | They disappear from views and counts; events above the limit stay |
 | U-19 | `split`, `splitPoint` | Split at the point; delete and replace records in each half while both share files; one half deletes its links and the other reads; one key that holds most bytes | Each half keeps its records and counts; no old version or second copy appears; `splitPoint` gives none for the large key |
-| U-20 | Snapshots | Copy a replica with its graphs; break off a transfer at each piece; a snapshot while the disk is `LOW` | The copy has the same records and counts; a broken transfer leaves nothing and starts again; at `LOW` the snapshot is refused |
+| U-20 | Snapshots | Copy a replica; break off a transfer at each piece; a snapshot while the disk is `LOW` | The copy has the same records and counts; a broken transfer leaves nothing and starts again; at `LOW` the snapshot is refused |
 | U-21 | Compaction rules | 4 segments within a factor of 4; a segment with exactly 30% waste and one with more; shards with exactly 15% waste and with more, checked each 10 minutes; a segment with every row gone | Merged; only the segment above 30% rewritten; only the shard above 15% compacted, to at most 10%; dropped |
 | U-22 | Compaction limits | Several shards with jobs; a node writing at full rate | A quarter of the cores; at most 200 MiB per second; one job for each shard; reads past the cache; damaged blocks are never copied |
 | U-23 | Flush triggers | 64 MiB of memtable; 10 minutes after the first entry; three quarters of the supply; a shard of non-records after 64 MiB of log; before a split or snapshot | A flush in each case; the largest memtable first when the supply is short |
@@ -187,7 +187,8 @@ It replaces `Disk` with a model in memory that records every write, sync, creati
 | I-4 | Storage checker | `python tools/storage-model/storage_model.py`, every case one at a time, one core, about 2 GB | Exit code 0: no failure in `entries`, `views`, `split` and `refill`, and a failure found in each of the nine `broken-...` cases. Run by hand after every change to flush, compaction, split or refill, and in CI once it exists |
 | I-5 | Log checker | `python tools/log-model/log_model.py` | Exit code 0: no crash taken for damage, no changed sector missed |
 | I-6 | Full disk | A model disk that fills up at every step, then frees space | `DiskFull` where DES-005 says; no damage; work goes on once space returns |
-| I-7 | Damaged index file | A damaged `codes`, `filters` or `graph` file | Dropped from the manifest and built again; searches compare those rows exactly meanwhile |
+| I-7 | ~~Damaged index file~~ | Retired by CR-004. See I-8 | — |
+| I-8 | `storage` and `index` | `applied` for every put, replacement, delete and event; a failure inside `index`; checkpoints written through `checkpointFile` and a crash at each step | `applied` runs on the applying thread before the position is published; apply never fails because of `index`; a checkpoint is replaced whole or not at all |
 
 ## Security
 
@@ -214,7 +215,7 @@ Budgets of DES-005 (proposed), on the reference machine of REQ-021 with 768 dime
 | P-5 | `get` 50 µs at p95 from the cache, 1 ms with two blocks from the disk; finding and holding a cached block 50 ns on average | Random keys | Within the budgets |
 | P-6 | Opening a shard with 200 MiB of unflushed log in 10 s | Reference machine | Within the budget |
 | P-7 | Opening a shard with 1 GiB of unflushed log in 60 s; all shards of a node with full memtables in 60 s | Reference machine | Within the budgets (REQ-009 AC6) |
-| P-8 | Checksums and the block cache in a native image | The benchmarks above on the virtual machine and in a native image | Measured, as DES-005 asks; a poor result goes back to DES-005 |
+| P-8 | ~~Checksums and the block cache in a native image~~ | Retired by CR-004. ADR-001 dropped the native image | — |
 
 ## Use cases
 
@@ -229,5 +230,5 @@ The messages of O7, "Damage found, repairing" and "Node ready", come from `repli
 - Random entries from fixed seeds; the model `Disk` of the crash simulator.
 - A real Linux disk and a virtual machine whose power can be cut, for F-1.
 - An x86 and an ARM machine for U-26.
-- The reference machine of REQ-021 for the performance cases, and the native image build.
+- The reference machine of REQ-021 for the performance cases.
 - No real data and no secrets.

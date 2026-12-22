@@ -2,12 +2,12 @@
 id: TST-008
 type: test-spec
 title: Membership, placement and node removal — test specification
-status: approved
+status: draft
 owner: smari
 created: 2026-12-18
 links:
   plans: [PLAN-001]
-  requirements: [REQ-009, REQ-011, REQ-012, REQ-014, REQ-015, REQ-020]
+  requirements: [REQ-009, REQ-011, REQ-012, REQ-014, REQ-015, REQ-020, REQ-021]
   designs: [DES-008]
   ux: [UX-002]
   changes: [CR-002]
@@ -54,6 +54,7 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | REQ-015 AC4 | U-1 |
 | REQ-020 AC1 | U-10 |
 | REQ-020 AC5 | U-10 |
+| REQ-021 AC5 | U-16 |
 
 ## Unit
 
@@ -82,6 +83,8 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | U-13 | Plans | A target fails; a source fails before the joint change; a target's disk becomes `LOW` | The plan picks another target, becomes a replacement, or stops new moves to that node |
 | U-13a | Coordinator details | Voters before and after their own copy is confirmed; 3,000 plans at once; a step answered `StaleEpoch` | Notes about other nodes start only once the voter's copy is confirmed; plans written in batches of 1,000; the coordinator reads the shard's record again |
 | U-14 | Plans that cannot go on | A shard without a majority with a plan; a replica that does not answer during removal; the node of a chosen replica fails after the removal command; a replica silent for 4.9 s and 5 s during removal | The plan waits and status shows the shard unavailable; the replica counts as down, which may give `WouldLoseData`; the shard waits, and removing that node too chooses again; only the second counts as down |
+| U-15 | Placement and memory for the index | A node whose memory for the index is full; one that has room | No new replica goes to the full node, and the coordinator moves replicas away from it; the other is chosen |
+| U-16 | Leaders spread | 3 nodes with 6 shards, all led on one node; then a node added | Leadership is handed over until each node leads about the same number, at most one handover per second |
 
 ## Functional
 
