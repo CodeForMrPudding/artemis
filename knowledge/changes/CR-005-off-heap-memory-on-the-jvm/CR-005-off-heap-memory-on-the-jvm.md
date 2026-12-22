@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: pre-development
 entry_step: architecture
-stage: intake
+stage: pre-development
 handoff:
 links:
   requirements: [REQ-009, REQ-021]
@@ -34,7 +34,7 @@ The proposal was to correct two facts in ADR-004 that no longer hold, and to set
 
 ## Impact assessment
 
-ADR-004 decides how Artemis holds bulk data off the heap. Four parts of it rest on the native image, which production no longer uses: the Context paragraph, the rule of no shared arenas, the option rejected with it, and the second Consequence. Its first Consequence was never true: `node/build.gradle.kts` has not set the limit of direct memory.
+ADR-004 decides how Artemis holds bulk data off the heap. Four parts of it rest on the native image, which production no longer uses: the Context paragraph, the rule of no shared arenas, the option rejected with it, and the second Consequence. Its first Consequence was never true: `node/build.gradle.kts` has not set the limit of direct memory. Its Context says the build turns shared arenas on, but since CR-003 the build turned them off, and since CR-004 it has no native options at all.
 
 | Item | What changes |
 |---|---|
@@ -46,7 +46,7 @@ ADR-004 decides how Artemis holds bulk data off the heap. Four parts of it rest 
 | DES-013 | "A `RecordView` is valid as long as its memory is": what a view sees when its memory is freed |
 | DES-001 | The setting check against "the limit of direct memory", and where that limit comes from |
 | UX-002, GUIDE-002 | Memory: how operators set the limit of direct memory, if they must. GUIDE-002 gives the heap 4 GiB, its proposed value |
-| DES-003 | Its line on ADR-004 gives the native image as the reason for no shared arenas |
+| DES-003 | Its second line on ADR-004, under Decisions, gives the native image as the reason for no shared arenas |
 | TST-001, TST-004, TST-005 | Cases for the memory check, for memory that returns, and for a read after memory is freed or reused |
 | ADR-014 | Checked, likely unchanged: its Context records what was checked on 2026-12-16, which stays true |
 | PLAN-001 | Checked, unchanged: its rows for step 0 name ADR-004 for proofs in a native image, which CR-003 ran and closed |
@@ -83,11 +83,12 @@ Filled in at pre-development.
 
 | Round | Stage | Lens | Finding | Cites | Severity | Decision |
 |---|---|---|---|---|---|---|
-| 1 | intake | requirement-fit | I1-1: the impact search missed ADR-020 and the block cache, ADR-021, PLAN-001, DES-013, and two more parts of ADR-004 | change-requests.md step 4; ADR-020; ADR-021 | blocking | Fixed, not reviewed: each added to the table and the links; the block cache is a question of its own |
+| 1 | intake | requirement-fit | I1-1: the impact search missed ADR-020 and the block cache, ADR-021, PLAN-001, DES-013, and two more parts of ADR-004 | change-requests.md step 4; ADR-020; ADR-021 | blocking | Fixed, verified in round 2: each added to the table and the links; the block cache is a question of its own |
 | 1 | intake | requirement-fit | I1-2: ADR-004's "the build sets that limit high" was never true; the 4 GiB heap is GUIDE-002's proposed value | DES-001; GUIDE-002 | advisory | Fixed |
 | 1 | intake | requirement-fit | I1-3: "not a protected area" was too strong; memtables and the block cache can serve wrong data | AGENTS.md Protected areas | advisory | Fixed: that code goes to smari as protected-area code |
 | 1 | intake | requirement-fit | I1-4: the limit had no value marked proposed and no other ways; memtables were tied to the same answer | AGENTS.md Ask, don't guess | advisory | Fixed: 64 TiB (proposed), the other ways with reasons, the block cache and memtables a question of their own |
 | 1 | intake | requirement-fit | I1-5: name CR-004's development branch | AGENTS.md Commits and merges | advisory | Fixed |
+| 2 | intake | requirement-fit | I2-1, I2-2: the Context's claim that the build turns shared arenas on is wrong too; DES-003 has two lines on ADR-004 | ADR-004; DES-003 | advisory | Fixed. Round 2 verified I1-1 to I1-5 and passed with no blocking findings, so the CR moves to pre-development |
 
 ## Approvals
 
