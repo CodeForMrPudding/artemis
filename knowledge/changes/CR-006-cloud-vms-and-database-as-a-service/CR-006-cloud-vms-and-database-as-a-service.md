@@ -78,6 +78,20 @@ REQ-021 measures every target on one reference cluster of three machines with lo
 
 **What does not apply:** no code changes in this CR's product stage. UX-002 gets no new operator command at product: zones are labelled as failure domains, which UX-002 already has. Machine types, disks and zones go into GUIDE-002 at pre-development. The database service itself is out of scope: this CR records it so that designs keep it open.
 
+## Decisions
+
+Made by smari on 2026-12-22, in conversation: "I accept all five recs, go ahead".
+
+| Question | Decision |
+|---|---|
+| Provider and machine type | AWS `i4i.4xlarge` first (proposed); other providers once the targets hold |
+| "Top tier for the hardware" | AC5 and AC6 per virtual processor against the compared systems on the same machines; AC2's 2 ms inside the receiving node, in one zone |
+| Zones | Targets in one zone. Over three zones, a zone lost loses no acknowledged write, and searches meet a looser target, set once measured |
+| Disks | Targets on local NVMe. Network disks supported, with a loading target set once measured; GUIDE-002 warns about stopping every machine at once |
+| The database service | A later direction in PRD-001, with the four things designs keep open |
+
+**At the product stage:** REQ-021 gains AC8 to AC11 and the terms of the cloud reference cluster. PRD-001 gains the service builder as a later user, principle 6 and the section Later direction.
+
 ## Dependencies
 
 None to branch: this CR branches from `master`. CR-005, not yet merged, changes several of the files this CR adds back-links to: REQ-009, REQ-014, REQ-021, UX-002, GUIDE-002, PLAN-001, DES-007 and CR-004. Their `changes:` lines will conflict, so whichever CR merges second is rebased on `master` and keeps both links.
