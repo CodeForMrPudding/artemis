@@ -227,10 +227,13 @@ Resolved at pre-development: ARCH-001, TST-014, ADR-017, ADR-009 and DES-004 now
 | 2 | pre-development | reviewer C | PD2-C1 to C7: heartbeat field, warm-up on a node without replicas, stale lines in DES-003 and DES-007, the ADR-012 link, small machines, the plan's build line and heap | DES-001; DES-008; GUIDE-002 | advisory | Fixed. Reviewer C passed: no blocking findings |
 | 2 | pre-development | reviewer D | PD2-D1: no case for a call to the leader that keeps failing | AGENTS.md reliability lens; DES-004 | blocking | Fixed, verified in round 3: TST-004 U-48 |
 | 2 | pre-development | reviewer D | PD2-D2: U-40 missing from REQ-009 AC3 | DES-004 Testing | advisory | Fixed |
-| 3 | pre-development | all four, one reviewer: the three round 2 fixes | PD3-1: a leader's own rows made by `open` have no adding position, so a follower cannot match them by key and adding position | REQ-013 AC2; ADR-021; AGENTS.md reliability lens | blocking | Open, with smari |
-| 3 | pre-development | requirement-fit | PD3-2: Rebuilding does not say the new name table drops gone rows, or what happens to the old table while a view holds the old graph; no test of its size | REQ-013 AC2; AGENTS.md reliability lens | advisory | Open, with smari |
-| 3 | pre-development | reliability | PD3-3: `status` does not report an old graph held by a view; ADR-021 says only that the new graph takes over | REQ-021 AC2; DES-004 | advisory | Open, with smari |
-| 3 | pre-development | reliability | PD3-4: U-48 does not check a call that hangs past the 10 s deadline, or a long outage with the search deadline held | AGENTS.md reliability lens | advisory | Open, with smari |
+| 3 | pre-development | all four, one reviewer: the three round 2 fixes | PD3-1: a leader's own rows made by `open` have no adding position, so a follower cannot match them by key and adding position | REQ-013 AC2; ADR-021; AGENTS.md reliability lens | blocking | Fixed in part, round 4: rows named by key and the stretch where they are known to count; TST-004 U-44. The rule fails when the follower is past the position the name was sent with (PD4-1) |
+| 3 | pre-development | requirement-fit | PD3-2: Rebuilding does not say the new name table drops gone rows, or what happens to the old table while a view holds the old graph; no test of its size | REQ-013 AC2; AGENTS.md reliability lens | advisory | Fixed, verified in round 4: a new name table at rebuild; old tables go with the old graph; U-25 |
+| 3 | pre-development | reliability | PD3-3: `status` does not report an old graph held by a view; ADR-021 says only that the new graph takes over | REQ-021 AC2; DES-004 | advisory | Fixed, verified in round 4 |
+| 3 | pre-development | reliability | PD3-4: U-48 does not check a call that hangs past the 10 s deadline, or a long outage with the search deadline held | AGENTS.md reliability lens | advisory | Fixed, verified in round 4 |
+| 4 | pre-development | all four, one reviewer: the round 3 fixes | PD4-1: a leader name with no gone position reads as never gone. A follower past the sent position P has replaced the key since, so the name overlaps both versions; and a follower row that starts above P cannot be judged | REQ-013 AC2; ADR-021 | blocking | Open, with smari |
+| 4 | pre-development | reliability | PD4-2: the Security check on names does not say what a missing gone position means | DES-004 Security | advisory | Open, with smari |
+| 4 | pre-development | architecture-standards | PD4-3: the `rowNames` row of the operations table lost its cell separator; the applied position reads as an input | STD-003 | advisory | Open, with smari |
 
 ## Approvals
 
@@ -239,6 +242,12 @@ Resolved at pre-development: ARCH-001, TST-014, ADR-017, ADR-009 and DES-004 now
 | product | REQ-021, REQ-013, PRD-001 | smari | 2026-12-21 | in conversation: "Check with a reviewer and continue if there are no more issues", answering the request to approve these three; round 4 passed with no blocking findings |
 
 ## Hand-off
+
+**2026-12-22, to smari, after round 4.** smari allowed a fourth round on the round 3 fixes. It verified PD3-2 to PD3-4, and raised one blocking finding, PD4-1, on the rule of PD3-1.
+
+- **What is open:** PD4-1, and the advisory PD4-2 and PD4-3. They touch DES-004 (Matching a row, Security, Operations) and TST-004 U-44.
+- **Branch:** `cr-004-fastest-vector-search-pre-development`; nothing is pushed.
+- **Needed from smari:** whether to fix PD4-1 and verify it in a fifth round, or to approve the stage with the fix unreviewed.
 
 **2026-12-21, to smari, after round 3.** smari allowed a third round on the three unreviewed fixes. It verified PD2-B1 and PD2-D1, and raised one blocking finding, PD3-1, on the rest of PD2-B2.
 
