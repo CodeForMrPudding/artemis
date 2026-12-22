@@ -217,7 +217,7 @@ Each replica writes its graph to a checkpoint file every 10 minutes and every 1 
 2. It reads the checkpoint, if there is one, and checks it. It gives each row the links that the checkpoint holds for its key. A key whose value changed since then keeps the old links, which costs recall until the next rebuild, never correctness.
 3. Rows that the checkpoint does not name are the tail. On the leader the inserter takes them; a follower asks the leader for names.
 
-A damaged or missing checkpoint gives a graph with no links. All rows are then the tail; a leader builds them, and searches prefer other replicas meanwhile (DES-002).
+A follower with no usable checkpoint, such as a new replica, asks the leader for its graph as a file, as after a rebuild. A leader without one inserts all rows itself. Until then all rows are the tail, and searches prefer other replicas (DES-002).
 
 ### Memory
 
@@ -268,7 +268,7 @@ With the last setting:
 
 | Failure | What the module does | What the caller sees |
 |---|---|---|
-| Damaged checkpoint | Ignores it and starts with no links; the leader inserts all rows | Nothing; searches prefer other replicas |
+| Damaged checkpoint | Ignores it; a follower asks the leader for the graph file, a leader inserts all rows | Nothing; searches prefer other replicas |
 | Damaged or wrong link batch or graph file | Drops it and asks the leader for names or the file again; after 3 failures it builds the graph itself (proposed) | Nothing |
 | Damaged vectors or records in `storage` | Ends the search | `Damaged`; `query` asks another replica |
 | Deadline passes | Every task checks the time after each 1,000 comparisons (proposed) and stops | `DeadlinePassed` |
