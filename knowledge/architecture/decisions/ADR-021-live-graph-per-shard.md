@@ -7,6 +7,7 @@ owner: smari
 created: 2026-12-21
 decided:
 links:
+  test_specs: [TST-004]
   ux: [UX-001]
   requirements: [REQ-004, REQ-005, REQ-006, REQ-009, REQ-013, REQ-021]
   decisions: [ADR-003, ADR-004, ADR-005, ADR-009, ADR-014, ADR-017, ADR-020, ADR-022, ADR-023]
