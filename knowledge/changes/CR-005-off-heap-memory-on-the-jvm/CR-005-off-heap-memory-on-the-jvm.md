@@ -10,7 +10,7 @@ pipeline: PIPE-001
 entry_stage: pre-development
 entry_step: architecture
 stage: pre-development
-handoff: smari
+handoff:
 links:
   requirements: [REQ-009, REQ-021, REQ-014]
   decisions: [ADR-001, ADR-004, ADR-014, ADR-020, ADR-021]
@@ -69,6 +69,7 @@ Made by smari on 2026-12-22, in conversation: "I accept all three recs, go ahead
 | The block cache and memtables | Keep their fixed, reused memory, with a check of each block's owner before use |
 | The limit of direct memory | The start script sets `-XX:MaxDirectMemorySize=64t` (proposed); `artemis.storage.memory-mib` is the limit that counts |
 | A third review round at pre-development, 2026-12-22 | Allowed: "Continue with the third review", limited to the fixes of round 2 |
+| A fourth review round at pre-development, 2026-12-22 | Allowed: "Run the fourth review round", limited to the fixes of round 3 |
 
 ## Design (pre-development)
 
