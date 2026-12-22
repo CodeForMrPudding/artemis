@@ -2,7 +2,7 @@
 id: DES-005
 type: design
 title: Storage
-status: approved
+status: draft
 owner: smari
 created: 2026-12-17
 links:
@@ -241,7 +241,7 @@ The last entries of each log also stay in memory, up to 8 MiB for each shard (pr
 
 A **memtable** holds the records of the newest entries. It is a skip list in off-heap memory, sorted by `order` and then by key. One thread applies entries to a shard, and any number of threads read without a lock.
 
-- Memory comes in pieces of 2 MiB (proposed) from a fixed supply for the node. A piece returns to the supply when the last reader of its memtable is done. Nothing is cleared, because a reader only reaches records that were written completely.
+- Memory comes in pieces of 2 MiB (proposed) from a fixed supply for the node. A piece returns to the supply when the last reader of its memtable is done. Each piece names its memtable, and the memtable's number goes up each time a piece is handed out again. A reader that reaches a piece of another memtable stops with an internal error and the node logs it (ADR-004). Nothing is cleared, because a reader only reaches records that were written completely.
 - Each record lies so that its vector starts at a multiple of 64 bytes.
 - A memtable is closed for writing and flushed at 64 MiB (ADR-003), which is 32 pieces. Everything counts: records, the links of the skip list, and 24 bytes for each row that is marked as gone.
 - It is also flushed 10 minutes after its first entry (proposed), and before a split or snapshot. A shard whose entries are not records, such as the cluster records, is flushed after 64 MiB of log (proposed).
@@ -382,7 +382,10 @@ Reading fails with `Damaged`, `IOException`, or `Overloaded` when no block becom
 
 ### Memory
 
-`artemis.storage.memory-mib` sets the memory of this module (UX-002). The minimum of 1 GiB leaves room for two full memtables. The memory is taken in steps of 64 MiB (proposed) when it is needed, and never given back.
+`artemis.storage.memory-mib` sets the memory of this module (UX-002). The minimum of 1 GiB leaves room for two full memtables. Both kinds of memory of ADR-004 count against it:
+
+- memtables and the block cache take their memory from `Arena.global`, in steps of 64 MiB (proposed) when it is needed, and never give it back;
+- the search data of each shard comes from an arena of its own, which returns its memory to the machine when the shard leaves the node or a rebuild ends (DES-004).
 
 | Share (proposed) | Use |
 |---|---|
@@ -395,7 +398,8 @@ Not included are the Java heap and the writes that wait, up to 64 MiB for each b
 
 **The block cache:**
 
-- A reader names file and block, holds the block while it uses it, and lets it go. It holds at most 8 blocks at a time (proposed).
+- A reader names file and block, holds the block while it uses it, and lets it go.
+- **A block names what it holds:** file id and block number, set before the block is published. A reader that has taken its hold checks both before it reads. A block that names something else, because it was given to another file meanwhile, is let go and looked up again. A block reused for another file therefore never reaches an old reader (ADR-004). It holds at most 8 blocks at a time (proposed).
 - The key of a block is the file id and its number. After a split, both shards therefore share the blocks in memory.
 - A block that is not there is read and its checksum is verified. Others that want the same block wait for that one read.
 - When the cache is full, a block that was not used for the longest time gives way. This is approximate: each block has a "recently used" flag, and a pointer goes round and clears the flags. A block that is held never gives way. When all are held, a reader waits up to its deadline and then gets `Overloaded`.

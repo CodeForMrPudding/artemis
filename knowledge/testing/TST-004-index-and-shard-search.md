@@ -2,7 +2,7 @@
 id: TST-004
 type: test-spec
 title: Index and search inside a shard — test specification
-status: approved
+status: draft
 owner: smari
 created: 2026-12-18
 links:
@@ -47,10 +47,10 @@ CR-004 replaced the graphs per segment. Cases about them are struck through and 
 | REQ-009 AC3 | U-26, U-30, S-4, U-47, U-40 |
 | REQ-011 AC9 | U-35, U-36, I-6, I-8, U-40, U-43, U-44, U-48 |
 | REQ-012 AC5 | I-6, for writes; latency during rebalancing in TST-008 F-2 |
-| REQ-013 AC2 | U-8, U-34, I-5, F-5, U-43, U-44, U-45, U-46, U-49, U-50 |
+| REQ-013 AC2 | U-8, U-34, I-5, F-5, U-43, U-44, U-45, U-46, U-49, U-50, U-51 |
 | REQ-015 AC1 | U-28 |
 | REQ-021 AC1 | F-2, U-25 |
-| REQ-021 AC2 | P-5 |
+| REQ-021 AC2 | P-5, P-11 |
 | REQ-021 AC3 | P-8, I-7 |
 | REQ-021 AC4 | F-2 |
 | REQ-021 AC5 | P-5; across the cluster in TST-014 |
@@ -112,6 +112,7 @@ CR-004 replaced the graphs per segment. Cases about them are struck through and 
 | U-48 | A call to the leader that keeps failing | `rowNames`, `batchesFrom` and `graphFile` fail again and again, then succeed; a call that hangs past 10 s; an outage of 10 minutes while puts go on | Asked again after 1 s, 2 s, 4 s and on, up to 30 s; a hanging call counts as failed at 10 s; no error reaches a caller; the tail grows and searches find every row of it, each ending by its deadline; the follower reports its tail; it catches up once a call succeeds |
 | U-49 | A view older than a rebuild | A view opened at P below R, used for a search after the swap; then closed | The search uses the old graph and finds every row that counts at P; the old graph's memory returns only after that view is closed |
 | U-50 | No memory for a row | Memory for the index cannot be had while rows are applied | `status` reports it; the shard's searches use exact search over `storage` and leave no record out, until the index is rebuilt |
+| U-51 | Arenas of search data | A rebuild that ends while views hold the old graph; a shard that leaves the node; a read of a closed arena forced in a test | Each closed on a background thread only after its last user, and its memory returned; the forced read fails with an internal error and a log line, never with bytes (ADR-004) |
 
 ## Functional
 
@@ -161,6 +162,7 @@ Budgets of DES-004 (proposed), on the reference cluster, one shard of 2 million 
 | P-8 | Inserting on the leader: 1,500 rows per second for each index thread | 14 index threads, no searches; then with the searches of P-6 | Within the budget |
 | P-9 | Applying link batches on a follower: 5 µs per row | The batches of P-8 | Within the budget |
 | P-10 | `open` with a sound checkpoint: 30 s | A shard of 2 million rows | Within the budget |
+| P-11 | Closing an arena: searches within 0.05 ms more at p99 (proposed) | 5 search threads; a 64 MiB arena closed every 30 ms (`tools/arena-trial`) | Within the budget |
 
 ## Use cases
 

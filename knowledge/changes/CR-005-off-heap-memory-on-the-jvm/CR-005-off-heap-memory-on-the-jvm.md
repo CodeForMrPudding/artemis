@@ -12,7 +12,7 @@ entry_step: architecture
 stage: pre-development
 handoff:
 links:
-  requirements: [REQ-009, REQ-021]
+  requirements: [REQ-009, REQ-021, REQ-014]
   decisions: [ADR-001, ADR-004, ADR-014, ADR-020, ADR-021]
   designs: [DES-001, DES-003, DES-004, DES-005, DES-013]
   ux: [UX-002]
@@ -22,7 +22,7 @@ links:
   plans: [PLAN-001]
   pipelines: []
   changes: [CR-004]
-  code: []
+  code: [tools/arena-trial/ArenaCloseTrial.java]
   tests: []
 ---
 
@@ -59,25 +59,65 @@ ADR-004 decides how Artemis holds bulk data off the heap. Four parts of it rest 
 
 **What does not apply:** no requirement changes, so there is no product stage. Little-endian bytes and every file format stay as they are.
 
+## Decisions
+
+Made by smari on 2026-12-22, in conversation: "I accept all three recs, go ahead".
+
+| Question | Decision |
+|---|---|
+| Shared arenas for a shard's graph and search data | Yes: an arena of its own for each, closed after its last user |
+| The block cache and memtables | Keep their fixed, reused memory, with a check of each block's owner before use |
+| The limit of direct memory | The start script sets `-XX:MaxDirectMemorySize=64t` (proposed); `artemis.storage.memory-mib` is the limit that counts |
+
+## Design (pre-development)
+
+A trial measured the cost of a close before the design relied on it (`tools/arena-trial/ArenaCloseTrial.java`). It ran on 2026-12-22, twice, with 5 search threads, the Z collector and 6 processors:
+
+| What | Result |
+|---|---|
+| The closing thread, for an arena of 64 MiB | About 4 ms, at most 6.2 ms |
+| Searches of 64 rows while an arena closes every 30 ms | p50 14.7 µs either way; p99 from 17.7–18.1 µs to 20.9–21.4 µs; p99.9 from 62–90 µs to 122–130 µs |
+| The Vector API on memory of a shared arena | Works on the virtual machine |
+
+A close therefore runs on a background thread, and costs searches a few microseconds. Artemis closes an arena only when a shard leaves or a rebuild ends, far less often than the trial.
+
+| Item | Outcome |
+|---|---|
+| ADR-004 | Amended: two kinds of memory, closes in the background, a check of each reused block, one limit that counts. Context and Consequences corrected; the trial recorded |
+| DES-005 | Memory names both kinds; memtable pieces and cache blocks name their owner, checked before use |
+| DES-004 | Arenas: one for each shard's index and each rebuilt graph, closed in the background after the last user |
+| DES-013 | When a `RecordView`'s memory stays valid, and what happens after a close |
+| DES-001 | The memory check names the start script's limit of 64 TiB |
+| DES-003 | Its line on ADR-004 updated |
+| GUIDE-002 | Memory: do not lower the start script's limit |
+| TST-001 | U-20: the setting against Java's limit |
+| TST-004 | U-51: arenas of search data; P-11: searches while an arena closes (0.05 ms at p99, proposed) |
+| TST-005 | U-27b: a reused block or memtable piece never reaches an old reader |
+| ADR-020, ADR-021, UX-002 | Checked, unchanged: the cache stays one area of reused blocks; ADR-004 now says where a graph's memory comes from; no message changes |
+
 ## Dependencies
 
 None to branch: this CR branches from `master`. Its development step changes `node/build.gradle.kts`, which CR-004's unmerged branch `cr-004-fastest-vector-search-development` also changes, so that step starts after CR-004 merges. The back-link this CR adds to CR-004 sits beside a line that branch also changes, so this branch is rebased on `master` once CR-004 merges.
 
 ## Implementation plan
 
-Filled in at pre-development.
+This CR designs. The modules that allocate and free the memory are built by PLAN-001 steps 1 to 5, each in its own CR, against these designs. Its own code is one change.
+
+| Step | What changes | Files | Test cases | How to verify locally |
+|---|---|---|---|---|
+| 1 | The start script raises Java's limit of direct memory | `node/build.gradle.kts`: add `-XX:MaxDirectMemorySize=64t` to `applicationDefaultJvmArgs`, beside the options CR-004 sets | TST-001 U-20, its part on the start script | `gradlew.bat build` passes. `gradlew.bat :node:installDist`; `node/build/install/node/bin/node.bat` holds the option. Started with `JAVA_OPTS=-XX:+PrintFlagsFinal`, it reports `MaxDirectMemorySize` as 70368744177664 |
+
+The step runs at development, after smari approves this stage and CR-004 merges. The rest of U-20 waits for the check of DES-001, built in PLAN-001.
+
+**Traces to:** REQ-014 AC7 and REQ-021 AC2, through ADR-004. The trial under `tools/arena-trial` traces to this CR.
+
+**Risk and rollback.** The limit only stops Java refusing memory; Artemis's own limit is unchanged. Rolling back removes one option.
 
 ## Open questions
 
-- (smari) **Shared arenas for a shard's graph and search data.** Recommended: yes. Each shard's live graph, codes and full vectors get an arena of their own (ADR-021). It is closed only after Artemis's own count of its readers falls to zero. Why:
-  - memory returns to the machine when a shard leaves the node, or a rebuild drops the old graph;
-  - a read after the close fails with a checked error, never with another shard's data;
-  - a close makes every thread pause briefly, and these closes are rare. Pre-development measures the pause.
-  - The other way is `Arena.global`, as now: memory never returns, and Artemis reuses it itself.
-- (smari) **The block cache and memtables keep their fixed, reused memory.** Recommended: yes. Their blocks are used again many times a second, so a close for each would cost too much. Their own hold counts keep a reused block from an old reader (ADR-020, DES-005), and pre-development adds a check of each block's owner and number before use.
-- (smari) **The limit of direct memory.** The start script sets `-XX:MaxDirectMemorySize=64t` (proposed), and `artemis.storage.memory-mib` stays the only limit that counts. Operators then set nothing new. The other ways are not recommended:
-  - operators set the limit themselves: one more setting to get wrong, and the default fails;
-  - the start script computes it from the machine's memory: different on each operating system, for the same result.
+smari answered the three questions of intake on 2026-12-22 (Decisions). Still for smari:
+
+- (smari) The limit of 64 TiB and P-11's 0.05 ms (proposed).
 
 ## Reviews
 

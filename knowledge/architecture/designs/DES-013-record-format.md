@@ -2,7 +2,7 @@
 id: DES-013
 type: design
 title: Record format and codec
-status: approved
+status: draft
 owner: smari
 created: 2026-12-17
 links:
@@ -119,7 +119,7 @@ Decoding gives exactly what was encoded:
 - The caller owns the memory. `open`, `check` and the accessors of `RecordView` create no objects that reach the heap.
 - `encodePut` creates none either for the vector, the key and the payload. Sorting the metadata needs the names and values as UTF-8 bytes, and these are short-lived objects.
 - The target may start at any multiple of 8. Reading works at any address.
-- A `RecordView` is valid as long as its memory is. It has no lock and can be used by several threads.
+- A `RecordView` is valid as long as its memory is. It has no lock and can be used by several threads. For a record in the block cache that is while its reader holds the block (DES-005), and for one in a shard's search data while the search holds the graph (DES-004). A view read after its arena is closed throws instead of returning bytes (ADR-004).
 
 **`open` is quick and `check` is complete:**
 

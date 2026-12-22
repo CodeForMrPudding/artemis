@@ -2,12 +2,12 @@
 id: DES-004
 type: design
 title: Index and search inside a shard
-status: approved
+status: draft
 owner: smari
 created: 2026-12-17
 links:
   requirements: [REQ-004, REQ-005, REQ-006, REQ-008, REQ-009, REQ-011, REQ-012, REQ-013, REQ-015, REQ-021]
-  decisions: [ADR-009, ADR-011, ADR-014, ADR-017, ADR-021, ADR-022, ADR-023]
+  decisions: [ADR-009, ADR-011, ADR-014, ADR-017, ADR-021, ADR-022, ADR-023, ADR-004]
   designs: [ARCH-001, DES-002, DES-003, DES-005, DES-007, DES-010, DES-011, DES-013]
   standards: [STD-003]
   plans: [PLAN-001]
@@ -274,7 +274,10 @@ Each replica writes its graph to a checkpoint file every 10 minutes and every 1 
 
 ### Memory
 
-`artemis.storage.memory-mib` sets the memory of `storage` and `index` together (UX-002); DES-005 gives the shares. The index takes, for each shard on the node, the codes, links, row entries, keys, key table and filter lists first. Full vectors follow while they fit. For shards where they do not, the index keeps them on disk and reports it.
+`artemis.storage.memory-mib` sets the memory of `storage` and `index` together (UX-002); DES-005 gives the shares.
+
+**Arenas.** Each shard's index takes its memory from an arena of its own (ADR-004), and a rebuild's new graph from a new one. Each search holds a count on the graph it uses (Rebuilding). When the shard leaves the node, or no search or view still needs the old graph, a background thread closes that arena; its memory returns to the machine. A search that reads a closed arena fails with an internal error and the node logs it; the counts keep this from happening.
+ The index takes, for each shard on the node, the codes, links, row entries, keys, key table and filter lists first. Full vectors follow while they fit. For shards where they do not, the index keeps them on disk and reports it.
 
 When those parts of a new row would not fit, `applied` still adds the row, but the node reports the shard as full. If memory cannot be had at all, the shard's searches use exact search over its rows in `storage` until the index is rebuilt, and `status` reports it; no record is left out. The leader then refuses puts for it with `DiskFull`, as for a full disk (DES-005).
 
