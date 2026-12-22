@@ -2,7 +2,7 @@
 id: DES-001
 type: design
 title: Client API and the node
-status: approved
+status: draft
 owner: smari
 created: 2026-12-17
 links:
@@ -194,7 +194,8 @@ flowchart TB
 
 - **Identity never waits for a majority.** A node that knows its identity goes on to the node port and the client port at once. Asking the members (DES-009) goes on in the background; until it ends the node has no lease.
 - **The client port** therefore opens before the replicas, in limited mode. `GetClusterStatus` and `RemoveNode` work while replicas recover (REQ-012 AC12). Other requests get `UNAVAILABLE` until the node is ready.
-- **Ready** when the node has joined, has a lease, and each of its replicas is recovered or reported offline (REQ-015 AC4, AC6). It logs "Node ready" of UX-002, and from then on serves everything.
+- **Warm-up.** Before it reports ready, the node runs the distance, code and checksum functions on generated data until the compiler has optimized them, for at most 10 s (proposed; ADR-001).
+- **Ready** when the node has joined, has a lease, has warmed up, and each of its replicas is recovered or reported offline (REQ-015 AC4, AC6). A replica counts as recovered once its graph is open (DES-004). It logs "Node ready" of UX-002, and from then on serves everything.
 - **No credential yet:** while the cluster has none, every request gets `UNAUTHENTICATED`, and a node without `artemis.security.initial-admin-secret` logs "No first credential" (REQ-016 AC5).
 
 ### Development mode

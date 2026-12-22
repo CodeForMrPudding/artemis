@@ -20,7 +20,7 @@ links:
 
 Damaged data on one shard must never stop the node or reach a client (REQ-009 AC3, AC8). Earlier drafts of ADR-003 and ADR-004 mapped segment files into memory and promised that a failed read becomes an error for that shard.
 
-A native image cannot keep that promise. When the disk fails to deliver a mapped page, the operating system sends the signal `SIGBUS`. The runtime of a native image answers it by ending the process (GraalVM 25.0.4 source, `PosixSubstrateSegfaultHandler.java`, checked on 2026-12-17). The Java virtual machine throws an error instead, but the native image is the delivery form (ADR-001).
+A native image cannot keep that promise. When the disk fails to deliver a mapped page, the operating system sends the signal `SIGBUS`. The runtime of a native image answers it by ending the process (GraalVM 25.0.4 source, `PosixSubstrateSegfaultHandler.java`, checked on 2026-12-17). The Java virtual machine throws an error instead. The native image was the delivery form when this was decided; since CR-004 it is the virtual machine (ADR-001), and the second gap below still rules out mapping.
 
 Mapping has a second gap. The operating system may drop a page and read it again later, and Artemis does not notice. Damage that appears in between would pass unchecked.
 

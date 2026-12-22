@@ -2,7 +2,7 @@
 id: DES-013
 type: design
 title: Record format and codec
-status: approved
+status: draft
 owner: smari
 created: 2026-12-17
 links:
@@ -186,7 +186,7 @@ At 5,000 puts per second (REQ-021 AC3), encoding and checking take 2% of one cor
 | The bytes are fixed | ADR-004 | Files with expected bytes in the repository, one for each kind, read and written on x86 and ARM |
 | Changed bytes | REQ-009 AC3 | Every single bit flipped, and every shorter length. `check` fails or the result is another valid entry; it never reads outside the memory |
 | Rules for each kind | REQ-002 AC7 | One refused entry for each rule under Layout, for all three kinds |
-| Same size and magnitude everywhere | REQ-019 AC2; REQ-005 AC4 | Formula against the written bytes; magnitude on the virtual machine and in a native image, and 0 exactly for all-zero vectors |
+| Same size and magnitude everywhere | REQ-019 AC2; REQ-005 AC4 | Formula against the written bytes; magnitude on x86 and ARM, and 0 exactly for all-zero vectors |
 | Memory on the heap, and the budgets | — | A benchmark that also counts allocated bytes |
 
 ## Open questions

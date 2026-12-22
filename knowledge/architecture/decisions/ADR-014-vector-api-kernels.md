@@ -2,10 +2,10 @@
 id: ADR-014
 type: decision
 title: Compute distances with the Java Vector API in a fixed shape
-status: approved
+status: draft
 owner: smari
 created: 2026-12-16
-decided: 2026-12-18
+decided:
 links:
   requirements: [REQ-004, REQ-005, REQ-021]
   decisions: [ADR-001, ADR-004, ADR-009, ADR-021]
@@ -43,4 +43,4 @@ Distance functions use the Java Vector API (`jdk.incubator.vector`), and every i
 
 - The module is still incubating, so its interface may change with a Java release. Only the math module may use it.
 - With 32 lanes and 4,096 components, each lane adds 128 numbers. DES-003 must show that the rounding error stays under the 1e-5 of REQ-005 AC5, and tests check it.
-- The speed in a native image is not measured yet. The first change to the math module measures it on the virtual machine and in a native image. A poor result reopens this decision and ADR-004.
+- CR-003 measured a native image at 57 to 68% of the virtual machine for distances in cache, so production runs on the virtual machine (ADR-001).

@@ -2,12 +2,12 @@
 id: DES-006
 type: design
 title: Shard map and splits
-status: approved
+status: draft
 owner: smari
 created: 2026-12-17
 links:
   requirements: [REQ-001, REQ-010, REQ-011, REQ-012, REQ-015, REQ-021]
-  decisions: [ADR-004, ADR-005, ADR-006, ADR-008, ADR-019]
+  decisions: [ADR-004, ADR-005, ADR-006, ADR-008, ADR-019, ADR-021]
   designs: [ARCH-001, DES-001, DES-002, DES-005, DES-007, DES-008, DES-009, DES-010, DES-011, DES-013]
   standards: [STD-003]
   plans: [PLAN-001]
@@ -76,7 +76,7 @@ The hash is the first 8 bytes of HMAC-SHA-256 over the key bytes, with the colle
 
 ### A new collection
 
-`CreateCollection` writes one command (DES-009): the collection with its secret, and one shard that covers all hashes, with its replicas placed as DES-008 says.
+`CreateCollection` writes one command (DES-009): the collection with its secret, and its first shards, with their replicas placed as DES-008 says. There is one first shard for each `up` node, at most 16 (proposed). They divide the hashes into equal ranges, so writes reach every node's leaders from the start (REQ-021 AC6).
 
 - Its replicas start whole, not `new`, with term 0, an empty log, and the set of replicas that the command names. Each node creates its replica when its copy shows it (DES-005 `createReplica`), and reports it. The replica takes part, votes or confirms nothing until the records have noted that report (DES-007 step 1). None can therefore have confirmed an entry before the note, and a directory that is missing after it means damage.
 - A node that crashes before the note creates the directory again, still whole.
@@ -104,6 +104,7 @@ Each step can be repeated. A new coordinator reads the plan and goes on from the
 **Rules:**
 
 - A shard has one plan at a time (DES-008), so a split waits for a change of replicas and the other way round.
+- Both halves start with the parent's graph, in which the other half's rows do not count. Each half's leader then rebuilds its graph in the background (DES-004).
 - A shard does not split while a majority of its replicas is not whole, or while its leader's disk is `LOW`. Splitting would not free space; moves do.
 - From step 3 on, writes to the moving half get `StaleEpoch` and are repeated after step 4 (DES-007). Steps 3 and 4 take under 1 s, so no request waits longer than REQ-010 AC3 allows.
 - **Audit shards** split the same way, at the current time instead of a hash. The upper half takes the events that come later (DES-009).

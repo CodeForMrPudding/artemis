@@ -2,13 +2,13 @@
 id: DES-008
 type: design
 title: Membership, placement and node removal
-status: approved
+status: draft
 owner: smari
 created: 2026-12-17
 links:
   ux: [UX-002]
   requirements: [REQ-009, REQ-011, REQ-012, REQ-014, REQ-015, REQ-020]
-  decisions: [ADR-005, ADR-006, ADR-007, ADR-011, ADR-012, ADR-016, ADR-023]
+  decisions: [ADR-005, ADR-006, ADR-007, ADR-011, ADR-012, ADR-016, ADR-021, ADR-023]
   designs: [ARCH-001, DES-001, DES-005, DES-006, DES-007, DES-009, DES-010, DES-011]
   standards: [STD-003]
   plans: [PLAN-001]
@@ -117,7 +117,7 @@ The wanted number of replicas is the smaller of `artemis.cluster.replication-fac
 
 A new replica goes to a node chosen by these rules, in this order:
 
-1. The node is `up`, its disk is `OK` (DES-005), and it holds no replica of the shard.
+1. The node is `up`, its disk is `OK` (DES-005), its memory for the index has room for the shard's graph (DES-004), and it holds no replica of the shard.
 2. Among the failure domains, the one that holds the fewest replicas of this shard (REQ-011 AC10). Nodes without a domain form one domain together.
 3. Within it, the node with the least data. Data on the way, by moves already planned, counts too.
 4. With equal data, the node with fewer replicas, then the lower member number.
@@ -151,7 +151,7 @@ Every minute (proposed) the coordinator compares the data of the nodes that are 
 
 **Time.** All data that must move, divided by the rate, plus one start of 10 minutes (REQ-012 AC1). The coordinator plans the moves in this time, and logs it when a group cannot reach its goal, for example because a node is full.
 
-**Leaders.** The coordinator also hands leadership over so that each node leads about the same number of shards, at most one handover per second (proposed). Leaders do the most work for writes.
+**Leaders.** The coordinator also hands leadership over so that each node leads about the same number of shards, at most one handover per second (proposed). Leaders do the most work for writes, build the graphs and answer strong searches (ADR-021, ADR-023). An even spread is therefore part of meeting REQ-021.
 
 ### Decommissioning
 
@@ -236,6 +236,7 @@ With 100 nodes and 100,000 shards, one evaluation reads every shard once, in abo
 | A replica does not answer during removal | It counts as down | Possibly `WouldLoseData` |
 | The list changes between two removal calls | The confirmation no longer matches | `WouldLoseData` with the new list |
 | Disk of a target becomes `LOW` | No new moves to it; running ones finish if they fit | Nothing |
+| A node's memory for the index is full | No new replicas go to it; the coordinator moves replicas away as for data above the mean | Slower searches on that node until they move |
 | The node of a chosen replica fails after the removal command | The shard waits. Status shows it unavailable. Removing that node too judges the shard again and chooses anew | Nothing for this call |
 | The coordinator fails between the steps of a removal | The next one reads the plans `continue`, waits as in step 4, and goes on | The repeat of the call finds the node removed |
 
@@ -269,4 +270,4 @@ With 100 nodes and 100,000 shards, one evaluation reads every shard once, in abo
 
 - (smari) Confirm the numbers for rebalancing (proposed): every minute, a goal of 5%, 2 moves at a time for each node, and one handover per second.
 - (smari) Confirm the other numbers (proposed): the log message every 10 minutes, 5 s for answers during removal, plans in batches of 1,000, 4 snapshots at a time, 30 s before a new coordinator marks nodes down, 5 minutes for failures of many nodes, and the performance budgets.
-- (smari) Should leadership be spread over the nodes (proposed)? No requirement asks for it, but writes cost the leader most.
+- (smari) Leadership is spread over the nodes, because leaders answer strong searches (ADR-023). Confirm one handover per second (proposed).

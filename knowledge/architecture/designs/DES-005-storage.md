@@ -570,7 +570,7 @@ All budgets are proposed, on the reference cluster of REQ-021 with 768 dimension
 | Compaction from 64 MiB to 8 GiB, in steps of 4 | up to 4 × |
 | Together | about 110 MiB per second for each busy shard, without graphs |
 
-**Checksum speed** is 21 GB per second for a block on a Java virtual machine (measured once on a development machine, 2026-12-17). A native image may be slower. The first change to this module measures it there, together with the cache.
+**Checksum speed** is 21 GB per second for a block on a Java virtual machine (measured once on a development machine, 2026-12-17). A native image reached only about 2 GB per second (CR-003), one reason production runs on the virtual machine (ADR-001).
 
 ## Testing
 
@@ -592,7 +592,7 @@ All budgets are proposed, on the reference cluster of REQ-021 with 768 dimension
 | Sync policies | REQ-009 AC5, AC7 | Count syncs; hold back a sync and see that `append` waits |
 | Full disk | ARCH-001 Failure handling | A simulated disk that fills up at every step; then space returns |
 | Bad snapshots | ARCH-001 Security | One refused snapshot for each check |
-| Budgets | REQ-021 AC3; REQ-015 AC1 | Benchmarks on the virtual machine and in a native image |
+| Budgets | REQ-021 AC3; REQ-015 AC1 | Benchmarks on the virtual machine |
 
 **The crash simulator** replaces `Disk` by a model in memory. It records every write, sync, rename and deletion.
 

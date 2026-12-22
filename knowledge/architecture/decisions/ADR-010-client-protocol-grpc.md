@@ -2,10 +2,10 @@
 id: ADR-010
 type: decision
 title: Serve clients over gRPC only
-status: approved
+status: draft
 owner: smari
 created: 2026-12-16
-decided: 2026-12-18
+decided:
 links:
   ux: [UX-001, UX-002]
   requirements: [REQ-007, REQ-008, REQ-015, REQ-018]
@@ -42,7 +42,7 @@ Clients use gRPC over HTTP/2 with Protocol Buffers messages. smari chose this on
 ## Consequences
 
 - Browsers cannot call Artemis directly, and manual calls need a tool such as `grpcurl`.
-- The library is `micronaut-grpc`, whose version 5 documentation exists. No source found confirms that it works in a native image. The first API change must prove that, and that the server can answer an oversized message as described.
+- The library is `micronaut-grpc`, whose version 5 documentation exists. The first API change must prove that the server can answer an oversized message as described.
 - gRPC client libraries refuse answers over 4 MiB unless told otherwise. GUIDE-001 tells developers to raise that to 64 MiB (REQ-008 AC7).
 - When a connection breaks, no answer arrives and the client library reports its own error. GUIDE-001 tells developers to treat a write's outcome as unknown then.
 - The generated clients are the client libraries of v1. Wrappers for single languages need their own CR.

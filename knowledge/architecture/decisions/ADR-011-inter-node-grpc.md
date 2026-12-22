@@ -2,10 +2,10 @@
 id: ADR-011
 type: decision
 title: Use gRPC with separate connections between nodes
-status: approved
+status: draft
 owner: smari
 created: 2026-12-16
-decided: 2026-12-18
+decided:
 links:
   ux: [UX-002]
   requirements: [REQ-011, REQ-012, REQ-015, REQ-018]
@@ -46,7 +46,6 @@ Nodes talk over gRPC with Protocol Buffers, on their own port with mutual TLS 1.
 - Protocol Buffers copy vector bytes once on receipt. If measurement shows this matters, a later decision can change the bulk stream alone.
 - Operators must issue one certificate per node, with the node id in it. GUIDE-002 says how.
 - A removed node may join again once its data is cleared, so a stolen certificate can still join as a new member. Joining is audited. The remedy is to replace the cluster authority, and GUIDE-002 says so.
-- gRPC with mutual TLS in a native image is proved together with ADR-010.
 
 ## Open questions
 

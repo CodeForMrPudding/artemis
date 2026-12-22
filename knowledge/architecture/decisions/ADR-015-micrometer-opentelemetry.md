@@ -2,10 +2,10 @@
 id: ADR-015
 type: decision
 title: Use Micrometer for metrics and OpenTelemetry for traces
-status: approved
+status: draft
 owner: smari
 created: 2026-12-16
-decided: 2026-12-18
+decided:
 links:
   requirements: [REQ-008, REQ-015, REQ-016]
   decisions: [ADR-010]
@@ -39,7 +39,6 @@ Metrics use Micrometer with its Prometheus registry, traces use OpenTelemetry, a
 - Only the observability module uses these libraries directly. Other modules use its interfaces.
 - Load balancers stop sending requests to a node that would refuse them. In a full outage every node is not ready, so operators must reach a node directly to repair the cluster. GUIDE-002 says so.
 - The trace address may use TLS, and traces never contain keys, vectors, metadata or payloads.
-- The first change to the observability module proves both libraries in a native image.
 
 ## Open questions
 
