@@ -104,6 +104,7 @@ Made by smari on 2026-12-18, in conversation, on the open questions of the produ
 | Write rate of a shard leader (REQ-021 AC3) | Kept as a floor of 5,000 puts per second, beside AC6 |
 | Recall-versus-latency setting (REQ-021 AC4) | Confirmed, per collection and per search |
 | Order of principles (PRD-001) | Confirmed: speed gives way to durability and to correct answers |
+| AC7's split (REQ-021), 2026-12-21, after round 3 | Accepted: load the first 90% of each data set, then search while the last 10% is written. No minimum length for the run |
 
 ## PLAN-001 step 1 on hold
 
@@ -123,7 +124,7 @@ Filled in at pre-development.
 
 ## Open questions
 
-Questions 1 to 6 of intake and the eight of the product stage were answered by smari on 2026-12-18 (Decisions). REQ-021 asks one new question, on AC7's 90% share. PRD-001 keeps one older question, on delivery milestones, which this CR does not touch.
+Questions 1 to 6 of intake and the eight of the product stage were answered by smari on 2026-12-18 (Decisions). smari accepted AC7's split of 90% and 10% on 2026-12-21. PRD-001 keeps one older question, on delivery milestones, which this CR does not touch.
 
 ## Known to be out of date until pre-development
 
@@ -152,7 +153,7 @@ UX-001 and GUIDE-001 cite only REQ-021 AC4, whose meaning is unchanged, so they 
 | 1 | product | requirement-fit | P1-5 to P1-10: searches during writes; AC4 said one data set; a set that does not fit; systems that cannot keep 3 copies; a sentence of 27 words in PRD-001; links to REQ-013; a count of open questions | authoring.md; STD-001 | advisory | Fixed: no writes during AC2 and AC5, with an open question on mixed load; AC4 covers each set; the cluster must hold both sets; the same 3 nodes; the sentence split; REQ-013 linked; the count added |
 | 2 | product | requirement-fit | P2-1 to P2-4: two sentences over 25 words in REQ-021; the CR implied REQ-013 returns to draft; stale review rows | STD-001; STD-002 | advisory | Fixed. Round 2 passed with no blocking findings: REQ-021 and PRD-001 are proposed, for smari's approval |
 | 3 | product | requirement-fit | P3-1: AC7's "half the vectors per second of AC6" did not say whether per core or for the whole cluster, a gap of up to 48 times | REQ-021 AC6; lenses.md | blocking | Fixed, not verified: half the rate of the whole cluster. Round 3 was an extra round smari allowed, so the fix goes to smari (Hand-off) |
-| 3 | product | requirement-fit | P3-2, P3-3: AC7 did not hold recall, said "a reference data set" and named no source for the written vectors or ground truth for recall | REQ-021 AC1, AC5, AC6 | advisory | Fixed: recall@10 of 0.95 at the default setting; each data set; the last 10% (proposed) of the same set is written; recall against exact search over records acknowledged before each search |
+| 3 | product | requirement-fit | P3-2, P3-3: AC7 did not hold recall, said "a reference data set" and named no source for the written vectors or ground truth for recall | REQ-021 AC1, AC5, AC6 | advisory | Fixed: recall@10 of 0.95 at the default setting; each data set; the last 10% of the same set is written; recall against exact search over records acknowledged before each search |
 | 3 | product | requirement-fit | P3-4: ADR-017, ADR-009 and DES-004 were missing from the out-of-date list; DES-004's 25 ms with rows not yet in a graph is far from 4 ms | ADR-017; ADR-009; DES-004 | advisory | Fixed: added to the list, with the risk named |
 | 3 | product | requirement-fit | P3-5: the eight decisions match the items; 128 GiB holds both sets with codes and graphs; REQ-013's strong default matches ADR-005; UX-001 and GUIDE-001 unchanged | REQ-013; ADR-005 | none | No finding. REQ-013 and PRD-001 passed this round |
 
@@ -167,8 +168,8 @@ Set 2026-12-21, after product round 3.
 
 - **What was tried:** smari allowed a third round for the text written from the product answers: REQ-021 AC7, the REQ-013 change and the CR's decisions.
 - **Why it stops here:** round 3 raised one blocking finding (P3-1), now fixed. No further round is allowed without smari, so the fix is unverified.
-- **Open findings:** none. P3-1 to P3-4 are fixed; the new 90% share in AC7 is proposed and asked in REQ-021.
+- **Open findings:** none. P3-1 to P3-4 are fixed; smari accepted AC7's 90% share on 2026-12-21.
 - **Branch:** `cr-004-fastest-vector-search`.
-- **Needed from smari:** confirm the 90% share, then approve REQ-021, REQ-013 and PRD-001, or allow a fourth round to verify P3-1 first.
+- **Needed from smari:** approve REQ-021, REQ-013 and PRD-001, or allow a fourth round to verify P3-1 first.
 
 ## Outcome

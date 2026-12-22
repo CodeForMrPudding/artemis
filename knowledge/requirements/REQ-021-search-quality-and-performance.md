@@ -27,7 +27,7 @@ acceptance:
   - AC4: A collection exposes a recall-versus-latency setting, per collection and, overriding it, per search; on each reference data set, mean recall@10 at a higher setting is at least the mean recall@10 at a lower one
   - AC5: On each reference data set and the reference cluster, at recall@10 of at least 0.95, Artemis answers more searches per second per processor core than each compared system
   - AC6: 'On the reference cluster, Artemis loads each reference data set at more vectors per second per processor core than each compared system, at the default sync policy; each compared system acknowledges a write only after it is synced to disk, by the setting its documentation names for that, or else its most durable setting, which the report names'
-  - AC7: On the reference cluster, with the first 90% (proposed) of each reference data set loaded, the searches of AC2 at the default recall-versus-latency setting answer at p99 within 4 ms and reach recall@10 of at least 0.95, while the rest of that data set is written to the same collection at half the vectors per second of the whole cluster that Artemis reached for that data set in AC6; recall is judged against exact search over the records acknowledged before each search began
+  - AC7: On the reference cluster, with the first 90% of each reference data set loaded, the searches of AC2 at the default recall-versus-latency setting answer at p99 within 4 ms and reach recall@10 of at least 0.95, while the rest of that data set is written to the same collection at half the vectors per second of the whole cluster that Artemis reached for that data set in AC6; recall is judged against exact search over the records acknowledged before each search began
 ---
 
 ## Why
@@ -56,6 +56,4 @@ AC2 and AC7 measure latency as VectorDBBench does, with one search at a time. AC
 
 ## Open questions
 
-smari answered the seven questions of the product stage on 2026-12-18 (CR-004, Decisions). One question came from writing AC7:
-
-- (smari) AC7 loads the first 90% (proposed) of each data set, then searches while the last 10% is written. On the 10 million set that is 1 million writes. Confirm the share.
+None. smari answered the seven questions of the product stage on 2026-12-18, and accepted AC7's split of 90% loaded and 10% written on 2026-12-21 (CR-004, Decisions).
