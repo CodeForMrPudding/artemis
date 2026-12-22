@@ -8,7 +8,7 @@ created: 2026-12-18
 links:
   requirements: [REQ-002, REQ-009, REQ-010, REQ-011, REQ-012, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020]
   ux: [UX-002]
-  changes: [CR-002, CR-004]
+  changes: [CR-002, CR-004, CR-005]
 ---
 
 ## Who this is for
@@ -23,7 +23,7 @@ UX-002 is the full contract: every setting, operation, state and message. This g
 
 1. **Operating system and Java:** run production on Linux, with the Java virtual machine of Oracle GraalVM 25 (ADR-001). Windows and macOS are for development only; Windows cannot sync a directory after a rename.
 2. **Disk:** give each node one data directory on a local disk, such as NVMe, with a file system that has hard links, such as ext4 or XFS. Only the user that runs Artemis may read it. Keep at least 120 GiB, so the reserve for compaction fits. Data on disk is not encrypted in v1; use disk encryption where you need it.
-3. **Memory:** set `artemis.storage.memory-mib`, at least 1,024. By default it is three quarters of the machine's memory. The Java heap and waiting writes come on top: keep the start script's options, and give the heap 4 GiB by setting `JAVA_OPTS=-Xmx4g` (proposed). Use machines of at least 32 GiB: on smaller ones, lower `artemis.storage.memory-mib` so that it, the heap and 2 GiB more fit.
+3. **Memory:** set `artemis.storage.memory-mib`, at least 1,024. By default it is three quarters of the machine's memory. The Java heap and waiting writes come on top: keep the start script's options, and give the heap 4 GiB by setting `JAVA_OPTS=-Xmx4g` (proposed). The start script also raises Java's limit of memory outside the heap (`-XX:MaxDirectMemorySize`); do not lower it in `JAVA_OPTS`, or a node with a larger `artemis.storage.memory-mib` does not start. A node started without the start script, with `java -jar` or in a container, needs `-XX:MaxDirectMemorySize=64t` given by hand. Use machines of at least 32 GiB: on smaller ones, lower `artemis.storage.memory-mib` so that it, the heap and 2 GiB more fit.
    - Searches are fastest when every replica's graph fits: about 4 KiB for each vector of 768 dimensions, times the replicas on the node. With 3 nodes and 3 replicas, each node holds every vector once.
    - When it does not fit, searches get slower, and `artemis_index_vectors_on_disk` shows which shards keep vectors on disk.
 4. **Nodes:** run at least 3 nodes for 3 replicas, the default. Set `artemis.cluster.replication-factor` before the cluster forms: it is read once then and never changes. Give each node a `artemis.cluster.failure-domain` label, such as its zone, when you have several. Use the same number of nodes in each domain, or the smallest domain limits capacity.

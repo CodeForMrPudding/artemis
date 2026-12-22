@@ -11,7 +11,7 @@ links:
   designs: [DES-004]
   decisions: [ADR-021, ADR-022]
   ux: [UX-001]
-  changes: [CR-002, CR-004]
+  changes: [CR-002, CR-004, CR-005]
   tests: []
 ---
 
@@ -47,10 +47,10 @@ CR-004 replaced the graphs per segment. Cases about them are struck through and 
 | REQ-009 AC3 | U-26, U-30, S-4, U-47, U-40 |
 | REQ-011 AC9 | U-35, U-36, I-6, I-8, U-40, U-43, U-44, U-48 |
 | REQ-012 AC5 | I-6, for writes; latency during rebalancing in TST-008 F-2 |
-| REQ-013 AC2 | U-8, U-34, I-5, F-5, U-43, U-44, U-45, U-46, U-49, U-50 |
+| REQ-013 AC2 | U-8, U-34, I-5, F-5, U-43, U-44, U-45, U-46, U-49, U-50, U-51, U-52, U-53, U-54 |
 | REQ-015 AC1 | U-28 |
 | REQ-021 AC1 | F-2, U-25 |
-| REQ-021 AC2 | P-5 |
+| REQ-021 AC2 | P-5, P-11 |
 | REQ-021 AC3 | P-8, I-7 |
 | REQ-021 AC4 | F-2 |
 | REQ-021 AC5 | P-5; across the cluster in TST-014 |
@@ -112,6 +112,10 @@ CR-004 replaced the graphs per segment. Cases about them are struck through and 
 | U-48 | A call to the leader that keeps failing | `rowNames`, `batchesFrom` and `graphFile` fail again and again, then succeed; a call that hangs past 10 s; an outage of 10 minutes while puts go on | Asked again after 1 s, 2 s, 4 s and on, up to 30 s; a hanging call counts as failed at 10 s; no error reaches a caller; the tail grows and searches find every row of it, each ending by its deadline; the follower reports its tail; it catches up once a call succeeds |
 | U-49 | A view older than a rebuild | A view opened at P below R, used for a search after the swap; then closed | The search uses the old graph and finds every row that counts at P; the old graph's memory returns only after that view is closed |
 | U-50 | No memory for a row | Memory for the index cannot be had while rows are applied | `status` reports it; the shard's searches use exact search over `storage` and leave no record out, until the index is rebuilt |
+| U-51 | Arena users | Each user of DES-004's table holding the old graph when a rebuild swaps; each holding the current graph when the shard leaves the node; a view opened at P below R before the swap and first searched after the old graph's other users are gone; a view whose P is taken before a swap and whose count after it; a rebuild that fails, and one whose shard leaves the node; forced in a test, the old graph's last other user gone between a view's read of the list and its compare-and-set; a view opened again across a `Split` | Each finishes normally. The arena closes only after the last of them, on the background thread, and its memory returns; `status` shows it waiting meanwhile. The early view searches the old graph and finds every row that counts at its P. The late view opens again past R and finds every row. A failed or abandoned rebuild's arena closes. The forced view skips the graph at 0, opens again and finds every row. The view across a `Split` gets `StaleEpoch` and `query` routes again |
+| U-52 | Count race | 16 threads taking and giving counts while swaps and removals of the shard run, 1 million times, on x86 and on ARM. Each arena starts with a mark of its own in every piece, which a reader checks after each read | No count is taken at 0; no read of a closed arena; every mark read is that of the arena counted; each arena closes once, after its last user. Until CI has ARM, the case runs on x86 and the ARM run is reported as not done |
+| U-53 | A close that fails | A close made to throw | Logged; counted by `status`; tried again after 1 s; the memory counts as used until it closes |
+| U-54 | A read after a close | A read of a closed arena, forced in a test | An internal error and a log line, never bytes (ADR-004) |
 
 ## Functional
 
@@ -161,6 +165,7 @@ Budgets of DES-004 (proposed), on the reference cluster, one shard of 2 million 
 | P-8 | Inserting on the leader: 1,500 rows per second for each index thread | 14 index threads, no searches; then with the searches of P-6 | Within the budget |
 | P-9 | Applying link batches on a follower: 5 µs per row | The batches of P-8 | Within the budget |
 | P-10 | `open` with a sound checkpoint: 30 s | A shard of 2 million rows | Within the budget |
+| P-11 | Closing an arena: searches within 0.05 ms more at p99 (proposed) | On Linux, a node's search threads; arenas of 64 MiB every 30 ms (`tools/arena-trial`), and one of 8 GiB with the node's full number of threads | Within the budget, for each |
 
 ## Use cases
 

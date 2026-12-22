@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: product
 entry_step:
-stage: development
+stage: done
 handoff:
 links:
   requirements: [REQ-004, REQ-005, REQ-006, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-015, REQ-021]
@@ -21,7 +21,7 @@ links:
   standards: []
   plans: [PLAN-001]
   pipelines: []
-  changes: [CR-002, CR-003]
+  changes: [CR-002, CR-003, CR-005]
   code: [node/build.gradle.kts]
   tests: []
 ---
@@ -305,3 +305,5 @@ The product-stage hand-off of 2026-12-21 closed the same day: smari allowed roun
 - AGENTS.md still names the GraalVM native image under Code rules; it should name the virtual machine with the Z collector.
 
 No CRs raised.
+
+**Merged and tested, 2026-12-22.** smari merged the development branch as pull request #4. On `master` after the merge, `gradlew.bat build` passes: 19 tests of `storage` and `node`, none failing, and `RecordCodecTest.roundTripsARecord` skipped as before. The step's test cases were the existing ones, so no gap is found. The CR is done; its `status` stays `draft` until smari approves it.

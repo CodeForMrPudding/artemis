@@ -13,7 +13,7 @@ links:
   standards: [STD-003]
   plans: [PLAN-001]
   test_specs: [TST-001]
-  changes: [CR-002, CR-004]
+  changes: [CR-002, CR-004, CR-005]
   code: []
   tests: []
 ---
@@ -190,7 +190,7 @@ flowchart TB
 | Identity | "Former member returns" (the node was removed, DES-009) |
 | Ports | "Invalid setting value", naming the address that could not be bound |
 | Distances | "Distance check failed", when the plain distance functions differ from their known answers (DES-003) |
-| Memory | "Invalid setting value" for `artemis.storage.memory-mib`, when it is not below the machine's memory or above the limit of direct memory (ADR-004) |
+| Memory | "Invalid setting value" for `artemis.storage.memory-mib`, when it is not below the machine's memory, or above Java's limit of direct memory. The start script sets that limit to 64 TiB (proposed), so only the first applies unless `JAVA_OPTS` lowers it (ADR-004). The node reads the limit as the option `MaxDirectMemorySize` of the HotSpot diagnostic bean; 0 means the option is not set, and the limit is then the heap's maximum |
 
 - **Identity never waits for a majority.** A node that knows its identity goes on to the node port and the client port at once. Asking the members (DES-009) goes on in the background; until it ends the node has no lease.
 - **The client port** therefore opens before the replicas, in limited mode. `GetClusterStatus` and `RemoveNode` work while replicas recover (REQ-012 AC12). Other requests get `UNAVAILABLE` until the node is ready.

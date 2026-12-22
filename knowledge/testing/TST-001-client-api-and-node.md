@@ -10,7 +10,7 @@ links:
   requirements: [REQ-008, REQ-009, REQ-011, REQ-012, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020]
   designs: [DES-001]
   ux: [UX-001, UX-002]
-  changes: [CR-002, CR-004]
+  changes: [CR-002, CR-004, CR-005]
   tests: []
 ---
 
@@ -38,7 +38,7 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | REQ-009 AC6 | Not tested here: TST-005 P-7 |
 | REQ-011 AC5 | U-11 |
 | REQ-012 AC12 | U-10 |
-| REQ-014 AC7 | U-12 |
+| REQ-014 AC7 | U-12, U-20 |
 | REQ-015 AC4 | U-15, U-19 |
 | REQ-015 AC6 | U-15 |
 | REQ-016 AC1 | U-3, U-4, F-3 |
@@ -92,6 +92,7 @@ Unit cases run `api` and `node` against fakes of the lower modules, with a setta
 | U-18 | Shutdown | `SIGTERM` under load; a second `SIGTERM`; a shutdown that passes 60 s | Readiness 503 at once; leaders handed over; requests finish within 30 s, or end as DES-002 says; a clean end recorded. The second signal or 60 s end the process at once |
 | U-18a | Shutdown steps | A new call after `SIGTERM`; a handover that cannot finish in 10 s; requests still running at 30 s; a kill between the log sync and the record of a clean end | The call refused; shutdown goes on after 10 s; a sent write ends `TIMEOUT` with `outcome_unknown`, others `UNAVAILABLE`; the next start recovers as after a crash |
 | U-19 | Warm-up | A node that starts; one whose warm-up takes longer than 10 s | 503 `warming up` until the warm-up is done, at most 10 s; then `recovering shards` until every replica's graph is open or the replica is reported offline; then 200 |
+| U-20 | Memory against Java's limit | `artemis.storage.memory-mib` at the machine's memory, and above it; `JAVA_OPTS` with `-XX:MaxDirectMemorySize=1g` below the setting; no option at all, as with `java -jar`; the default start on a machine of 128 GiB; with the limit raised, requests that would pass 1 GiB of reservations | "Invalid setting value" for the first four, the last read as the heap's maximum; the start script holds `-XX:MaxDirectMemorySize=64t`; the default start goes on; reservations stay within 1 GiB (ADR-004) |
 
 ## Functional
 

@@ -7,12 +7,12 @@ owner: smari
 created: 2026-12-17
 links:
   requirements: [REQ-004, REQ-005, REQ-006, REQ-008, REQ-009, REQ-011, REQ-012, REQ-013, REQ-015, REQ-021]
-  decisions: [ADR-009, ADR-011, ADR-014, ADR-017, ADR-021, ADR-022, ADR-023]
+  decisions: [ADR-009, ADR-011, ADR-014, ADR-017, ADR-021, ADR-022, ADR-023, ADR-004]
   designs: [ARCH-001, DES-002, DES-003, DES-005, DES-007, DES-010, DES-011, DES-013]
   standards: [STD-003]
   plans: [PLAN-001]
   test_specs: [TST-004]
-  changes: [CR-002, CR-004]
+  changes: [CR-002, CR-004, CR-005]
   code: [tools/index-trial/IndexTrial.java]
   tests: []
 ---
@@ -75,14 +75,14 @@ flowchart LR
 | Operation | Input | Result | Errors |
 |---|---|---|---|
 | `ShardIndex.applied` | Records that the shard applied at one position, in order | Rows added, older versions marked gone | — |
-| `ShardSearcher.search` | View, metric, query vector, k, filter, exact or effort, deadline | Up to k hits in order, each with score and key, and the mode | `Damaged`, `Overloaded`, `DeadlinePassed`, `IOException` |
+| `ShardSearcher.search` | View, metric, query vector, k, filter, exact or effort, deadline | Up to k hits in order, each with score and key, and the mode | `Damaged`, `Overloaded`, `DeadlinePassed`, `IOException`, `ViewTooOld` |
 | `ShardSearcher.read` | View, hit | The record of the hit, checked (DES-013) | `Damaged`, `IOException` |
 | `LinkFollower.apply` | A link batch from the leader | Nothing; the links are in the graph | `CorruptRecordException`, `NotReady`, `Gap` |
 | `ShardIndex.rowNames` | First row, count of at most 100,000 | The leader's applied position; for each of its rows, its name: key, start position with its mark, and the position that made it gone | `NotLeader`, `StaleEpoch`, `InvalidRange` |
 | `ShardIndex.batchesFrom` | Term, first sequence number | The kept batches from there | `NotLeader`, `StaleEpoch`, `NotKept` |
 | `ShardIndex.graphFile` | — | The leader's graph as a file, with the position it covers | `NotLeader`, `StaleEpoch`, `NoGraph` |
 | `ShardIndex.open` | Shard, view, checkpoint file | The index, ready for searches | `IOException` |
-| `ShardIndex.status` | Shard | Rows, tail, gone share, memory used, whether full vectors are in memory, whether an old graph is still held for older views | — |
+| `ShardIndex.status` | Shard | Rows, tail, gone share, memory used, whether full vectors are in memory, whether an old graph is still held for older views, arenas waiting to close and closes that failed | — |
 
 The errors are expected outcomes, so they are checked exceptions, as in DES-007. `storage` calls `applied` through the interface it declares (DES-005), on the thread that applies the shard's entries.
 
@@ -134,7 +134,7 @@ Each record visible in the view has exactly one row that counts, so none is miss
 
 ### Searching a shard
 
-1. The searcher reads the view's position P, then picks the newest graph whose start position R is at most P (see Rebuilding), with acquire ordering. From the graph it takes the entry row and the watermark W.
+1. The searcher reads the view's position P, then uses the graph its view holds (Arena lifetime): the newest whose start position R is at most P (see Rebuilding). From the graph it takes the entry row and the watermark W.
 2. With a filter, it finds the matching rows first (see Filters).
 3. It walks the graph on codes with `ef` candidates. Separately it scans the codes of the tail: every row from W up to the last row added at or before P.
 4. It removes rows found both ways, so each counts once. Then it scores the best `ef` on full vectors, and keeps every record whose score equals that of its last one.
@@ -246,7 +246,9 @@ The leader builds a new graph from the rows that count, in the background, when:
 
 A search uses the newest graph whose R is at most its view's P (Searching a shard). A view opened before R, even one held a long time, therefore keeps the old graph, in which every row that counts at its P is present.
 
-**Memory of the old graph.** Each search holds a count on the graph it uses. The old graph stays while any open view of the shard has a position below R; views are short (DES-002, DES-005). Its memory, with its key table and name table, returns when no such view remains and its count falls to zero. Until then `status` reports the old graph as held.
+**The new graph's count** is the rebuilder's from step 1, and it passes to the index at the swap. A rebuild that fails, or whose shard leaves the node, gives that count back, so the new arena closes by the same rule.
+
+**Memory of the old graph.** The old graph stays while it has users (Arena lifetime). A view holds a count on the graph it searches until it closes, so a view older than R keeps the old graph; views are short (DES-002, DES-005). Its memory, with its key table and name table, returns when its last user is done. Until then `status` reports the old graph as held.
 
 **Copy and changes.** Step 1 copies a snapshot of the rows that count at R. Rows applied meanwhile are queued, and numbered after the copied rows once the copy is done. The index keeps one fifth of its memory free for a second graph (proposed); a rebuild that does not fit waits, and is reported.
 
@@ -274,7 +276,32 @@ Each replica writes its graph to a checkpoint file every 10 minutes and every 1 
 
 ### Memory
 
-`artemis.storage.memory-mib` sets the memory of `storage` and `index` together (UX-002); DES-005 gives the shares. The index takes, for each shard on the node, the codes, links, row entries, keys, key table and filter lists first. Full vectors follow while they fit. For shards where they do not, the index keeps them on disk and reports it.
+`artemis.storage.memory-mib` sets the memory of `storage` and `index` together (UX-002); DES-005 gives the shares.
+
+**Arena lifetime.** Each graph has an arena of its own (ADR-004): the first graph of a shard, and each graph a rebuild makes. Its codes, full vectors, keys, row entries, key and name tables and filter lists live there. One rule decides when the arena closes: a count of its users.
+
+| User | Holds a count |
+|---|---|
+| The index itself | While the graph is the shard's current one |
+| A view that searches the shard | From when the view is opened until it closes, on one graph: the newest whose R is at most the view's P |
+| The checkpoint writer | While it writes the graph's file |
+| A `rowNames` or `graphFile` answer | While the leader reads the graph for it |
+| The inserter and the link follower | While they write links into the graph |
+| `applied` during a rebuild | For both graphs, from R until the swap |
+| The rebuilder | On the old graph while it copies from it. On the new graph from step 1 until the swap, when the count passes to the index; given back when the rebuild fails or the shard leaves |
+
+- **The list of live graphs.** The shard publishes its live graphs as one list, newest first, each with its R, with release ordering. A graph leaves the list when its count reaches 0. A shard that leaves the node publishes the list as gone. Only a graph whose count is above 0 is live: a reader skips one at 0 as if it were gone. The list changes only by compare-and-set of a new copy, so a swap and a removal cannot overwrite each other.
+- **Taking a count.** A user reads the list with acquire ordering and picks its graph. It then adds 1 by compare-and-set, only while the count is above 0. A failed compare-and-set reads the count with acquire ordering; at 0 the graph is closing, and the user reads the list again.
+  - A list marked gone refuses the request as for a replica the node does not hold (DES-005).
+  - A view whose P is below the R of every live graph cannot be searched here. The searcher answers `ViewTooOld` before it scores any hit, and before the view is kept for `fetch` (DES-002). The caller in `replication` then takes a new view at the shard's applied position, which is past every R, with every check of its search path: the epoch at that position and the lease or read index (DES-007). After a `Split` that fails with `StaleEpoch`, and `query` routes again (DES-002). A later position keeps every consistency a search asks for, since REQ-013 asks only for the writes before the search began.
+- **Giving it back** subtracts 1 by an atomic add with acquire and release ordering, so every earlier use of the graph comes before the close. The user that brings it to 0 hands the arena to the closing thread, and no one can take a count again.
+- **The index's own count** is dropped from the old graph after a swap publishes the new list. A shard that leaves the node first publishes its list as gone, then the index drops its counts. Removing the replica does not wait: its memory returns when its last user is done.
+- **Closing** runs on one background thread; a close of 64 MiB took about 4 ms (ADR-004). A close that throws is logged, counted by `status`, and tried again after 1 s (proposed). Its memory counts as used until it closes.
+- A read of a closed arena throws instead of returning bytes. Artemis treats that as a fault of its own: the request fails with an internal error, and the node logs it. The counts keep it from happening.
+
+**Memory inside an arena.** An arena is freed only as a whole. A key table that doubles, and filter lists that are replaced, leave their old copies in it until it closes. They count as used, and the next rebuild returns them.
+
+The index takes, for each shard on the node, the codes, links, row entries, keys, key table and filter lists first. Full vectors follow while they fit. For shards where they do not, the index keeps them on disk and reports it.
 
 When those parts of a new row would not fit, `applied` still adds the row, but the node reports the shard as full. If memory cannot be had at all, the shard's searches use exact search over its rows in `storage` until the index is rebuilt, and `status` reports it; no record is left out. The leader then refuses puts for it with `DiskFull`, as for a full disk (DES-005).
 

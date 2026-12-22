@@ -17,7 +17,7 @@ links:
   standards: []
   plans: [PLAN-001]
   pipelines: []
-  changes: [CR-002]
+  changes: [CR-002, CR-005]
   code: [node/src/main/java/io/artemis/node/Application.java, node/src/main/resources/application.yml, storage/src/main/java/io/artemis/storage/StorageConfiguration.java]
   tests: [node/src/test/java/io/artemis/node/NodeTest.java]
 acceptance:
