@@ -241,6 +241,9 @@ Resolved at pre-development: ARCH-001, TST-014, ADR-017, ADR-009 and DES-004 now
 | 6 | pre-development | all four, one reviewer: the round 5 fixes | PD6-1: "searches stay exact" during the wait was not shown; a follower row without links could fall below the watermark and be missed | REQ-013 AC2; DES-004 Searching a shard | advisory | Fixed, not reviewed: such rows go on a list of unlinked rows, scanned with the tail; U-44. Round 6 passed with no blocking findings |
 | 6 | pre-development | requirement-fit | PD6-2: a name gone at or before S waits for nothing | DES-004 Matching a row | advisory | Fixed: settled at once as no match |
 | 6 | pre-development | architecture-standards | PD6-3: `rowNames` comes in parts with their own positions; the new-term exception was wider than the waiting case | DES-004; STD-003 | advisory | Fixed: judged per part; the exception names its two kinds of row |
+| 1 | development | all four, one reviewer: commit a53665b | D1-1: the plan's step is done as written; nothing else depends on the `graalvmNative` options of `node` | CR-004 Implementation plan; ADR-001 | none | No finding |
+| 1 | development | architecture-standards | D1-2: the CR did not say that `node/build.gradle.kts` was added to REQ-021 `links.code` | STD-002; AGENTS.md Code rules | advisory | Fixed: listed under Outcome; REQ-021 stays `approved` |
+| 1 | development | reliability | D1-3: ADR-004 still says `node/build.gradle.kts` turns shared arenas on, and that the build sets the limit of direct memory; neither holds | ADR-004; ADR-001 | advisory | Noted under Outcome for smari, since ADR-004 is approved and outside this change. Round 1 passed with no blocking findings |
 
 ## Approvals
 
@@ -279,3 +282,26 @@ The earlier hand-offs below are kept as the record.
 The product-stage hand-off of 2026-12-21 closed the same day: smari allowed round 4, which passed, and approved the product stage.
 
 ## Outcome
+
+**Pre-development, approved by smari on 2026-12-22, merged as pull requests #2 (CR-003) and #3 (this CR's product and pre-development stages).**
+
+- New: ADR-021, ADR-022, ADR-023.
+- Changed and approved: ARCH-001; ADR-001, ADR-003, ADR-005, ADR-008, ADR-010, ADR-011, ADR-012, ADR-014, ADR-015, ADR-020; DES-001 to DES-008, DES-010, DES-011, DES-013; UX-002, GUIDE-002, PLAN-001; TST-001 to TST-008, TST-010, TST-011, TST-013, TST-014.
+- Superseded: ADR-009 by ADR-021, ADR-017 by ADR-022.
+- The hold on PLAN-001 step 1 is lifted.
+
+**Development,** on branch `cr-004-fastest-vector-search-development`, commit a53665b:
+
+| Path | What changed |
+|---|---|
+| `node/build.gradle.kts` | The `graalvmNative` block and `graalvmNative.toolchainDetection = false` removed; `-XX:+UseZGC` added to `applicationDefaultJvmArgs` (ADR-001, REQ-021 AC2) |
+| REQ-021 `links.code` | `node/build.gradle.kts` added, as AGENTS.md asks. A link only, so REQ-021 stays `approved` |
+
+**Checks, 2026-12-22.** `gradlew.bat build` passed: the tests of `storage` and `node` pass. `RecordCodecTest.roundTripsARecord` is skipped, as before this change, until PLAN-001 step 1. `:node:installDist`, then `node.bat` with `JAVA_OPTS=-Xlog:gc`: the first line reads "Using The Z Garbage Collector", then "Startup completed in 370ms".
+
+**For smari, outside this CR:**
+
+- ADR-004 says `node/build.gradle.kts` turns shared arenas on, and that the build sets the limit of direct memory. Neither holds now. It needs a small edit, which returns ADR-004 to draft for approval. The limit of direct memory is set when DES-005 is built.
+- AGENTS.md still names the GraalVM native image under Code rules; it should name the virtual machine with the Z collector.
+
+No CRs raised.
