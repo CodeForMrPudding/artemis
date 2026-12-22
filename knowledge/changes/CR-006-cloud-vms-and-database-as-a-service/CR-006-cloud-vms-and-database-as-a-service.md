@@ -56,7 +56,7 @@ REQ-021 measures every target on one reference cluster of three machines with lo
 | REQ-013 | Checked, unchanged: strong search stays the default; across zones it is what costs the hop to the leader (question 3) |
 | REQ-025 | Checked, unchanged: it covers copies in other regions, later. Zones of one region are failure domains of one cluster, under REQ-011 |
 | REQ-023 | Checked, unchanged now: encryption at rest is a later requirement that a database service would need (question 5) |
-| REQ-009 | Checked: durability holds on network disks, since a write is acknowledged only once synced; what changes is the speed. A local NVMe disk of a cloud machine is instance storage: its data is lost when the machine stops or its host fails (question 4) |
+| REQ-009 | AC10: on instance storage, AC1 and AC2 hold for a restart only, and durability rests on the replicas; stopping every machine at once loses the data. On network disks durability holds as now; what changes is the speed |
 | REQ-014, REQ-015, REQ-016, REQ-017, REQ-019 | Checked, likely unchanged now. They are what a database service builds on: automation through the administration API, metering, identities, rights and limits for each customer (question 5) |
 
 **Planned for pre-development,** once the targets are set:
@@ -70,7 +70,9 @@ REQ-021 measures every target on one reference cluster of three machines with lo
 | DES-011, ADR-019 | Metering and limits for each customer, for a database service later (question 5) |
 | TST-007, TST-009 | Their cases of clock jumps and pauses, run on the cloud reference cluster |
 | ADR-001 | The virtual machine of Java on shared hosts: processors, memory and pauses |
-| GUIDE-002, UX-002 | Machine types, disks and zones for operators |
+| GUIDE-002, UX-002 | Machine types, disks and zones for operators. GUIDE-002 says how to stop a cluster safely on instance storage (REQ-009 AC10). UX-002 checks how a machine whose instance storage was lost rejoins as a new member |
+| ARCH-001 | Names the four things of PRD-001's Later direction as a check for every design review |
+| REQ-021 | AC10 and AC11 measured; an edit is proposed if the numbers differ |
 | TST-014 | Runs on the cloud reference cluster |
 | PLAN-001 | Where cloud runs fit in the delivery order |
 
@@ -90,7 +92,7 @@ Made by smari on 2026-12-22, in conversation: "I accept all five recs, go ahead"
 | Disks | Targets on local NVMe. Network disks supported, with a loading target set once measured; GUIDE-002 warns about stopping every machine at once |
 | The database service | A later direction in PRD-001, with the four things designs keep open |
 
-**At the product stage:** REQ-021 gains AC8 to AC11 and the terms of the cloud reference cluster. PRD-001 gains the service builder as a later user, principle 6 and the section Later direction.
+**At the product stage:** REQ-021 gains AC8 to AC12 and the terms of the cloud reference cluster. REQ-009 gains AC10: on instance storage, durability rests on the replicas. PRD-001 gains the service builder as a later user, principle 6 and the section Later direction.
 
 ## Dependencies
 
@@ -128,6 +130,13 @@ Each has a recommendation, for smari to accept or change.
 | 1 | intake | requirement-fit | I1-6: no line on UX-002 | AGENTS.md Stages | advisory | Fixed: no new operator command, since zones are failure domains |
 | 1 | intake | requirement-fit | I1-7: the write target and the loss of a zone carried no number or "(proposed)" | AGENTS.md Ask, don't guess | advisory | Fixed |
 | 2 | intake | requirement-fit | I2-1 to I2-3: CR-005 conflicts in more files than REQ-021; the `i4i.4xlarge` has half the reference node's cores; the hop between zones had no source | AGENTS.md; REQ-021 | advisory | Fixed. Round 2 verified I1-1 to I1-7 and passed with no blocking findings, so the CR moves to product |
+| 1 | product | requirement-fit | P1-1: on instance storage REQ-009 AC1 and AC2 no longer hold for a lost host, and no requirement said so | REQ-009 AC1, AC2; PRD-001 principle 2 | blocking | Fixed, not reviewed: REQ-009 AC10 states the limit; durability rests on the replicas; stopping every machine loses the data |
+| 1 | product | requirement-fit | P1-2: losing a zone was promised only in a term, with no criterion | REQ-011 AC3; authoring.md | blocking | Fixed, not reviewed: REQ-021 AC12 |
+| 1 | product | requirement-fit | P1-3: AC10 and AC11 had no number or unit | authoring.md | advisory | Fixed: 4 ms at p99, and half the rate of AC9 for the whole cluster (proposed); pre-development measures and proposes an edit |
+| 1 | product | requirement-fit | P1-4: the GUIDE-002 warning and the rejoin flow were not carried to later work | AGENTS.md Stages | advisory | Fixed: in the planned table |
+| 1 | product | requirement-fit | P1-5: a paragraph of 4 sentences and a sentence of 26 words in REQ-021 | STD-001 | advisory | Fixed |
+| 1 | product | requirement-fit | P1-6: the machine figures had no source in REQ-021 | lenses.md | advisory | Fixed |
+| 1 | product | requirement-fit | P1-7: no lens applies PRD-001's review rule | lenses.md | advisory | Fixed: ARCH-001 names the check at pre-development, in the planned table |
 
 ## Approvals
 

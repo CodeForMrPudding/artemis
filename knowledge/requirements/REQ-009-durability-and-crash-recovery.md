@@ -2,7 +2,7 @@
 id: REQ-009
 type: requirement
 title: Durability and crash recovery
-status: approved
+status: draft
 owner: smari
 created: 2026-12-15
 priority: must
@@ -30,6 +30,7 @@ acceptance:
   - AC7: Under the interval policy, a single-node power loss loses at most the writes that node acknowledged during the last sync interval, and the operator guide states this
   - AC8: A client read that meets damaged data is answered from a healthy replica, or fails with a retryable unavailable error when there is none (proposed); it never returns the damaged data
   - AC9: 'A write counts as durable on a node once the node''s sync policy covers it: under per-write it survives a process kill and a power loss; under interval it survives a process kill at once, and a power loss from the next sync on'
+  - AC10: On a disk that loses its data when the machine is stopped or its host fails, such as the instance storage of a cloud machine, AC1 and AC2 hold for a kill of the process and a restart of the machine only. A write acknowledged by the cluster then survives the loss of one machine through its replicas (REQ-011 AC3), and the lost replica is copied again (REQ-011 AC9). Stopping every machine of a cluster at once loses its data; GUIDE-002 says how to stop a cluster safely
 ---
 
 ## Why
