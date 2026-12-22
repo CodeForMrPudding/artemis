@@ -18,7 +18,7 @@ links:
   plans: [PLAN-001]
   pipelines: []
   changes: [CR-002, CR-004]
-  code: []
+  code: [node/build.gradle.kts]
   tests: []
 acceptance:
   - AC1: On each reference data set, approximate top-10 search under cosine at the default recall-versus-latency setting reaches recall@10 of at least 0.95 against exact search
