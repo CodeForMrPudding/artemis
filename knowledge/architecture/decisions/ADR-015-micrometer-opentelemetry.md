@@ -2,7 +2,7 @@
 id: ADR-015
 type: decision
 title: Use Micrometer for metrics and OpenTelemetry for traces
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-16
 decided:

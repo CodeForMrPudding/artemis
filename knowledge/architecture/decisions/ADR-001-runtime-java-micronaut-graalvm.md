@@ -2,7 +2,7 @@
 id: ADR-001
 type: decision
 title: Run on Java 25 and Micronaut 5, on the virtual machine of Oracle GraalVM
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-16
 decided:

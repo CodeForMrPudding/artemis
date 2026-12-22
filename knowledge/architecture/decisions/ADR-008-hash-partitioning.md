@@ -2,7 +2,7 @@
 id: ADR-008
 type: decision
 title: Partition each collection by ranges of a keyed hash
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-16
 decided:

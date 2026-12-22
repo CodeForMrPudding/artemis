@@ -2,7 +2,7 @@
 id: GUIDE-002
 type: guide
 title: Operator guide and runbooks
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-18
 links:

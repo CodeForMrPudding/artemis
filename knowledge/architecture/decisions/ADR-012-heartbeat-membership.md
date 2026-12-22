@@ -2,7 +2,7 @@
 id: ADR-012
 type: decision
 title: Detect failures by heartbeats to the cluster records group
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-16
 decided:

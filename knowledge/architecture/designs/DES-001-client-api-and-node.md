@@ -2,7 +2,7 @@
 id: DES-001
 type: design
 title: Client API and the node
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-17
 links:

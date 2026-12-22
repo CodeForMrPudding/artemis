@@ -2,7 +2,7 @@
 id: ADR-023
 type: decision
 title: Serve strong reads and searches from the shard leader under a lease
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-21
 decided:

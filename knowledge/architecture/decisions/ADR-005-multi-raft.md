@@ -2,7 +2,7 @@
 id: ADR-005
 type: decision
 title: Replicate each shard with its own Raft group
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-16
 decided:

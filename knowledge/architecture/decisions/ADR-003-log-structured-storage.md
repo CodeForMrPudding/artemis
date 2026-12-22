@@ -2,7 +2,7 @@
 id: ADR-003
 type: decision
 title: Store each shard in a log-structured engine
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-16
 decided:

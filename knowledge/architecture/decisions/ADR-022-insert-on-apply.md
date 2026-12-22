@@ -2,7 +2,7 @@
 id: ADR-022
 type: decision
 title: Insert new records into the graph right after apply and scan the small rest
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-21
 decided:
