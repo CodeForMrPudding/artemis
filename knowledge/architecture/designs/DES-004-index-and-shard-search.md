@@ -208,15 +208,17 @@ A follower keeps a table from the leader's row numbers to its own.
 
 **Matching a row.** Each name is sent with a position S: a batch's last position, or the applied position of a `rowNames` answer. The follower matches a name only once it has applied S, and it judges both sides as of S.
 
-- **Stretch as of S.** A row's stretch runs from its start position to its gone position. A gone position after S, or none, means the row still counts at S, so the stretch ends at S. A name with no gone position therefore means "not gone as of S", never "never gone".
+- **Stretch as of S.** A row's stretch is the positions at which it counts, as in Which rows count: from its start position, up to but not including its gone position. Judged as of S, it stops at S, which it includes only if the row is not gone by then. A name with no gone position therefore means "not gone as of S", never "never gone".
+- **The boundary.** A row gone at S does not count at S. Its name therefore never matches the follower's row that starts at S, which is the record that replaced it.
 - **The rule.** A leader's row of key K matches the follower's row of K whose start position is at most S, when their stretches as of S share a position. Follower rows that start after S are not judged by this name, whether `open` made them or the follower applied them.
-- **Why it is exact.** At each position one version of K counts, the same on every replica, because apply is deterministic. Each known stretch lies inside its version's true stretch, so rows of different versions never share a position. For one version gone at or before S, both stretches end at that gone position and are not empty. For one version still counting at S, both contain S. Either way they share a position.
-- **A row that starts after S.** If the follower holds a row of K that starts after S and has no match, the name waits. The follower asks for `rowNames` again, with the wait of Calls to the leader, until an answer sent at or after that start settles it. Meanwhile links to the leader's row are left out, which costs recall only.
+- **Why it is exact.** At each position one version of K counts, the same on every replica, because apply is deterministic. Each known stretch lies inside its version's true stretch, so rows of different versions never share a position. For one version gone at or before S, both stretches end just before that gone position and are not empty, so both hold the position before it. For one version still counting at S, both contain S. Either way they share a position.
+- **A row that starts after S.** A follower row that the follower applied after S holds a later version, so it never matches. Only a row that `open` made, at an opening position after S, may hold the same version. A name waits only when it matched no candidate and such a row of K exists; a name that matched never waits.
+- **The wait ends.** The follower asks for `rowNames` again, with the wait of Calls to the leader. The first answer sent at or after its opening position settles every waiting name for good, because from then on each of its rows is a candidate or a later version. The leader reaches that position, since the follower applied it only once it was committed. Meanwhile links to the leader's row are left out; searches stay exact on the rows that count, and only recall can suffer.
 - **No match.** A leader's row with none is one the follower never had, for example a version gone before the follower opened. Links to it are left out, which costs recall only, until the next rebuild. Two matches cannot happen; if they do, the batch is refused as damaged (see Security).
 
 **A gap** keeps the follower's watermark where it was, so the rows after it stay in its tail and are scanned. The follower asks the leader for `batchesFrom` the missing sequence number. If the leader no longer keeps them, it asks for the graph file.
 
-**A new term** starts at sequence 1. The follower first rebuilds its table from the new leader's `rowNames`, then applies the batches. It asks for the graph file only when a row of its own graph has no match among the names.
+**A new term** starts at sequence 1. The follower first rebuilds its table from the new leader's `rowNames`, then applies the batches. It asks for the graph file only when a row of its own graph has no match among the names, apart from a row that starts after the answer's position (Matching a row).
 
 A follower's tail is its rows from its own watermark on. It is scanned like the leader's.
 
@@ -312,7 +314,7 @@ With the last setting:
   - each level is at most the row's top level, and each link names a row that this batch or an earlier one named;
   - a key is at most 1,024 bytes, and a batch at most 2 MiB;
   - a name's start position is at most the position S it was sent with; a gone position, if there is one, is above the start and at most S; a name without one counts at S;
-  - a name that matches two rows under the rule of Matching a row, judged as of S, refuses the batch;
+  - a name that matches two rows under the rule of Matching a row, among the follower's rows that start at or before S, refuses the batch;
   - a graph file's row count is at most the follower's own rows at its R, and its size at most that count times the largest row, and within the shard's memory. The receiver checks the header first.
 - **Requests from followers** are checked by the leader: a count of at most 100,000, a first row below its row count, and a sequence number it has seen.
 - **Checkpoints from the disk** are checked the same way, and by their checksums (DES-005).
