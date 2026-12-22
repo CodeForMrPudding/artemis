@@ -58,7 +58,7 @@ REQ-021, PRD-001 and REQ-013 were approved; editing them returned each to draft,
 |---|---|
 | ADR-001 | Amended: production runs on the virtual machine of Oracle GraalVM 25 with the Z collector; no native image |
 | ADR-014, DES-003, TST-003 | The fixed 32 lanes stay. Only lines about a native image changed |
-| ADR-009, ADR-017 | Replaced by ADR-021 and ADR-022 once smari approves; smari then sets them `superseded` |
+| ADR-009, ADR-017 | Superseded by ADR-021 and ADR-022, on smari's instruction of 2026-12-22 |
 | ADR-021, ADR-022, ADR-023 | New: one live graph per shard; inserts right after apply with a small tail; reads under a leader lease |
 | DES-004, TST-004 | Rewritten for the live graph, its tail, link batches, rebuilds and checkpoints |
 | ADR-020, DES-005, TST-005 | Search data stays in memory; segments hold no index files; `storage` calls `applied` |
@@ -174,7 +174,6 @@ Questions 1 to 6 of intake and the eight of the product stage were answered by s
 
 smari approved the pre-development stage on 2026-12-22 (Approvals), and with it the virtual machine instead of a native image (ADR-001). Still for smari:
 
-- (smari) **ADR-009 and ADR-017 become `superseded`** by ADR-021 and ADR-022 when smari approves them.
 - (smari) **AGENTS.md** still names the GraalVM native image under Code rules. Only smari changes that file; it should name the virtual machine once ADR-001 is approved.
 - (smari) **REQ-001 and UX-001** name ADR-009 for the index settings. ADR-021 keeps them, so the references hold once ADR-009 is superseded; no edit is proposed.
 - (smari) The numbers marked proposed in the new and changed items, each in its own Open questions. They cover the lease, the tail limit, link batches, checkpoints and hedging. They also cover first shards, warm-up, memory shares and the budgets.
@@ -249,6 +248,7 @@ Resolved at pre-development: ARCH-001, TST-014, ADR-017, ADR-009 and DES-004 now
 |---|---|---|---|---|
 | product | REQ-021, REQ-013, PRD-001 | smari | 2026-12-21 | in conversation: "Check with a reviewer and continue if there are no more issues", answering the request to approve these three; round 4 passed with no blocking findings |
 | pre-development | ARCH-001, ADR-001, ADR-003, ADR-005, ADR-008, ADR-010, ADR-011, ADR-012, ADR-014, ADR-015, ADR-020, ADR-021, ADR-022, ADR-023, DES-001, DES-002, DES-003, DES-004, DES-005, DES-006, DES-007, DES-008, DES-010, DES-011, DES-013, GUIDE-002, PLAN-001, UX-002, TST-001, TST-002, TST-003, TST-004, TST-005, TST-006, TST-007, TST-008, TST-010, TST-011, TST-013, TST-014 | smari | 2026-12-22 | in conversation: "I approve the pre-development stage", answering the request to approve these items; round 6 passed with no blocking findings |
+| pre-development | ADR-009 and ADR-017 set `superseded`, by ADR-021 and ADR-022 | smari | 2026-12-22 | in conversation: "Continue", answering the question that named both |
 
 ## Hand-off
 
