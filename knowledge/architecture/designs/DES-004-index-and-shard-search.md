@@ -134,7 +134,7 @@ Each record visible in the view has exactly one row that counts, so none is miss
 
 ### Searching a shard
 
-1. The searcher reads the view's position P, then picks the newest graph whose start position R is at most P (see Rebuilding), with acquire ordering. From the graph it takes the entry row and the watermark W.
+1. The searcher reads the view's position P, then uses the graph its view holds (Arena lifetime): the newest whose start position R is at most P (see Rebuilding). From the graph it takes the entry row and the watermark W.
 2. With a filter, it finds the matching rows first (see Filters).
 3. It walks the graph on codes with `ef` candidates. Separately it scans the codes of the tail: every row from W up to the last row added at or before P.
 4. It removes rows found both ways, so each counts once. Then it scores the best `ef` on full vectors, and keeps every record whose score equals that of its last one.
@@ -246,6 +246,8 @@ The leader builds a new graph from the rows that count, in the background, when:
 
 A search uses the newest graph whose R is at most its view's P (Searching a shard). A view opened before R, even one held a long time, therefore keeps the old graph, in which every row that counts at its P is present.
 
+**The new graph's count** is the rebuilder's from step 1, and it passes to the index at the swap. A rebuild that fails, or whose shard leaves the node, gives that count back, so the new arena closes by the same rule.
+
 **Memory of the old graph.** The old graph stays while it has users (Arena lifetime). A view holds a count on the graph it searches until it closes, so a view older than R keeps the old graph; views are short (DES-002, DES-005). Its memory, with its key table and name table, returns when its last user is done. Until then `status` reports the old graph as held.
 
 **Copy and changes.** Step 1 copies a snapshot of the rows that count at R. Rows applied meanwhile are queued, and numbered after the copied rows once the copy is done. The index keeps one fifth of its memory free for a second graph (proposed); a rebuild that does not fit waits, and is reported.
@@ -281,16 +283,19 @@ Each replica writes its graph to a checkpoint file every 10 minutes and every 1 
 | User | Holds a count |
 |---|---|
 | The index itself | While the graph is the shard's current one |
-| A view | From its first search of the shard until the view closes |
+| A view that searches the shard | From when the view is opened until it closes, on one graph: the newest whose R is at most the view's P |
 | The checkpoint writer | While it writes the graph's file |
 | A `rowNames` or `graphFile` answer | While the leader reads the graph for it |
 | The inserter and the link follower | While they write links into the graph |
 | `applied` during a rebuild | For both graphs, from R until the swap |
 | The rebuilder | While it copies from the old graph |
 
-- **Taking a count.** A user reads the graph pointer with acquire ordering, then adds 1 by compare-and-set, only while the count is above 0. At 0 the graph is closing: the user reads the pointer again, which then names a newer graph, or finds the shard gone.
-- **Giving it back** subtracts 1 with release ordering. The user that brings it to 0 hands the arena to the closing thread, and no one can take a count again.
-- **The index's own count** is dropped from the old graph after a swap publishes the new one. A shard that leaves the node is first marked gone, so new requests are refused as for a replica the node does not hold (DES-005); then the index drops its count. Removing the replica does not wait: its memory returns when its last user is done.
+- **The list of live graphs.** The shard publishes its live graphs as one list, newest first, each with its R, with release ordering. A graph leaves the list when its count reaches 0. A shard that leaves the node publishes the list as gone.
+- **Taking a count.** A user reads the list with acquire ordering and picks its graph. It then adds 1 by compare-and-set, only while the count is above 0. A failed compare-and-set reads the count with acquire ordering; at 0 the graph is closing, and the user reads the list again.
+  - A list marked gone refuses the request as for a replica the node does not hold (DES-005).
+  - A view whose P is below the R of every live graph opens again at the shard's applied position, which is past every R, and takes its count there. A newer position keeps every consistency a search asks for (REQ-013): the view's P only moves forward.
+- **Giving it back** subtracts 1 by an atomic add with acquire and release ordering, so every earlier use of the graph comes before the close. The user that brings it to 0 hands the arena to the closing thread, and no one can take a count again.
+- **The index's own count** is dropped from the old graph after a swap publishes the new list. A shard that leaves the node first publishes its list as gone, then the index drops its counts. Removing the replica does not wait: its memory returns when its last user is done.
 - **Closing** runs on one background thread; a close of 64 MiB took about 4 ms (ADR-004). A close that throws is logged, counted by `status`, and tried again after 1 s (proposed). Its memory counts as used until it closes.
 - A read of a closed arena throws instead of returning bytes. Artemis treats that as a fault of its own: the request fails with an internal error, and the node logs it. The counts keep it from happening.
 

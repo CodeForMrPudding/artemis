@@ -10,7 +10,7 @@ pipeline: PIPE-001
 entry_stage: pre-development
 entry_step: architecture
 stage: pre-development
-handoff:
+handoff: smari
 links:
   requirements: [REQ-009, REQ-021, REQ-014]
   decisions: [ADR-001, ADR-004, ADR-014, ADR-020, ADR-021]
@@ -131,10 +131,10 @@ smari answered the three questions of intake on 2026-12-22 (Decisions). Still fo
 | 1 | intake | requirement-fit | I1-4: the limit had no value marked proposed and no other ways; memtables were tied to the same answer | AGENTS.md Ask, don't guess | advisory | Fixed: 64 TiB (proposed), the other ways with reasons, the block cache and memtables a question of their own |
 | 1 | intake | requirement-fit | I1-5: name CR-004's development branch | AGENTS.md Commits and merges | advisory | Fixed |
 | 2 | intake | requirement-fit | I2-1, I2-2: the Context's claim that the build turns shared arenas on is wrong too; DES-003 has two lines on ADR-004 | ADR-004; DES-003 | advisory | Fixed. Round 2 verified I1-1 to I1-5 and passed with no blocking findings, so the CR moves to pre-development |
-| 1 | pre-development | all four, one reviewer | PD1-1: not every user of an arena held a count; Rebuilding and Arenas gave two rules | AGENTS.md reliability lens; DES-004 | blocking | Fixed, not reviewed: DES-004 Arena lifetime names every user, with one rule used by Rebuilding and ADR-004 |
-| 1 | pre-development | reliability | PD1-2: the count could be taken at 0, the current graph had no owner, the ordering was not given, and a failed close had no handling | AGENTS.md reliability lens; STD-003 | blocking | Fixed, not reviewed: the index holds a count; compare-and-set only above 0; release and acquire ordering; a failed close is logged, counted and retried |
-| 1 | pre-development | reliability | PD1-3: the owner check of a cache block did not close the race of look-up and hold; file ids could repeat; the memtable check was called a guard | AGENTS.md reliability lens | blocking | Fixed, not reviewed: claim before reuse, hold by compare-and-set, name read again with acquire; file ids are random and 128 bits; the memtable check detects faults |
-| 1 | pre-development | reliability | PD1-4: one scripted case each; no count race, no user during a swap or removal, no failed close, no stress of the cache | AGENTS.md reliability lens | blocking | Fixed, not reviewed: TST-004 U-51 to U-54; TST-005 U-27b under 32 threads on x86 and ARM, U-27c |
+| 1 | pre-development | all four, one reviewer | PD1-1: not every user of an arena held a count; Rebuilding and Arenas gave two rules | AGENTS.md reliability lens; DES-004 | blocking | Fixed, verified in round 2: DES-004 Arena lifetime names every user, with one rule used by Rebuilding and ADR-004 |
+| 1 | pre-development | reliability | PD1-2: the count could be taken at 0, the current graph had no owner, the ordering was not given, and a failed close had no handling | AGENTS.md reliability lens; STD-003 | blocking | Fixed, verified in round 2: the index holds a count; compare-and-set only above 0; release and acquire ordering; a failed close is logged, counted and retried |
+| 1 | pre-development | reliability | PD1-3: the owner check of a cache block did not close the race of look-up and hold; file ids could repeat; the memtable check was called a guard | AGENTS.md reliability lens | blocking | Fixed, verified in round 2: claim before reuse, hold by compare-and-set, name read again with acquire; file ids are random and 128 bits; the memtable check detects faults |
+| 1 | pre-development | reliability | PD1-4: one scripted case each; no count race, no user during a swap or removal, no failed close, no stress of the cache | AGENTS.md reliability lens | blocking | Fixed, verified in round 2: TST-004 U-51 to U-54; TST-005 U-27b under 32 threads on x86 and ARM, U-27c |
 | 1 | pre-development | reliability | PD1-5: the trial closed other arenas, of 64 MiB, on an unnamed system; the summary understated p99.9 | ADR-004; REQ-021 AC2 | advisory | Fixed: ADR-004, the CR and the trial's header say what was measured, on Windows 11; P-11 adds 8 GiB and the full thread count on Linux |
 | 1 | pre-development | reliability | PD1-6: how the node reads Java's limit; a node started without the script | DES-001; GUIDE-002; UX-002 | advisory | Fixed: the HotSpot diagnostic bean, 0 meaning the heap's maximum; GUIDE-002 and UX-002 say to pass the option by hand; U-20 |
 | 1 | pre-development | security | PD1-7: raising the limit also raises Netty's | Security lens | advisory | Fixed: ADR-004 names the limits that bound network input; U-20 checks the reservations |
@@ -142,6 +142,11 @@ smari answered the three questions of intake on 2026-12-22 (Decisions). Still fo
 | 1 | pre-development | architecture-standards | PD1-9: replaced key tables and filter lists stay in the arena | DES-004; DES-005 | advisory | Fixed: they count as used until the arena closes |
 | 1 | pre-development | requirement-fit | PD1-10: U-27b fits REQ-009 AC8 loosely | REQ-009 | advisory | Fixed: U-27b also under AC3, a record never returned wrong |
 | 1 | pre-development | architecture-standards | PD1-11: a stray space in DES-004; ADR-004's decision date | STD-001 | advisory | Fixed the space. The date is set when smari approves |
+| 2 | pre-development | all four, one reviewer | PD2-1: a view took its count at its first search, so a view opened before R could find the old graph closed and search the new one, missing rows gone before R | REQ-013; DES-004 Rebuilding | blocking | Fixed, not reviewed: a view takes its count when it opens, on the newest graph whose R is at most its P; the shard publishes a list of live graphs; a view below every R opens again at a newer position; U-51 |
+| 2 | pre-development | reliability | PD2-2: the new graph had no count before the swap, and nothing for a rebuild that fails or whose shard leaves | DES-004 | advisory | Fixed: the rebuilder's count passes to the index at the swap, or is given back; U-51 |
+| 2 | pre-development | reliability | PD2-3: the last giver needs acquire as well as release; a failed take must read with acquire; "gone" was not a value of the pointer | STD-003; AGENTS.md reliability lens | advisory | Fixed: an atomic add with acquire and release; the count read with acquire; the list is published as gone |
+| 2 | pre-development | reliability | PD2-4: a failed read after a claim left the block claimed and out of the table | ADR-020 | advisory | Fixed: the block is freed, the waiters get the checked error, the cache counts it; U-27b |
+| 2 | pre-development | reliability | PD2-5: the stress cases named no oracle, and ARM depends on CI | AGENTS.md reliability lens | advisory | Fixed: a mark in every piece or block, checked after each read; until CI has ARM the run is reported as not done |
 
 ## Approvals
 
@@ -149,5 +154,12 @@ smari answered the three questions of intake on 2026-12-22 (Decisions). Still fo
 |---|---|---|---|---|
 
 ## Hand-off
+
+**2026-12-22, to smari, after pre-development round 2.** Round 2 verified PD1-1 to PD1-4 and raised one blocking finding, PD2-1, so the stage stops here as AGENTS.md requires.
+
+- **What was tried:** two rounds with one reviewer each and all four lenses. Round 1 found 4 blocking findings; round 2 verified them and found 1.
+- **What is open:** the fix of PD2-1, not reviewed. It touches DES-004 (Searching a shard, Rebuilding, Arena lifetime) and TST-004 U-51 and U-52.
+- **Branch:** `cr-005-off-heap-memory-on-the-jvm`; nothing is pushed.
+- **Needed from smari:** a third round limited to the PD2 fixes, or approval of the stage as it stands.
 
 ## Outcome
