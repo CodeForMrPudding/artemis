@@ -111,6 +111,13 @@ Made by smari on 2026-12-18, in conversation, on the open questions of the produ
 | Order of principles (PRD-001) | Confirmed: speed gives way to durability and to correct answers |
 | AC7's split (REQ-021), 2026-12-21, after round 3 | Accepted: load the first 90% of each data set, then search while the last 10% is written. No minimum length for the run |
 
+Made by smari on 2026-12-21, in conversation, at the pre-development hand-off: "Keep CRC32C, run the third review round".
+
+| Question | Decision |
+|---|---|
+| The block checksum of CR-003 | Keep CRC32C; the move to XXH64 is dropped. On the virtual machine CRC32C runs at about 26 GB per second |
+| A third review round at pre-development | Allowed, limited to the three fixes no reviewer has seen: PD2-B1, PD2-B2 and PD2-D1 |
+
 ## PLAN-001 step 1 on hold
 
 smari put PLAN-001 step 1, the record format, on hold on 2026-12-18. The hold is a precaution. DES-013 changes only if this CR stores a compressed copy of the vector in each record; compressed vectors in the index and an index kept in memory change DES-004 and DES-005, not the codec.
@@ -161,12 +168,11 @@ The step runs at development, after smari approves ADR-001 and merges this stage
 
 ## Open questions
 
-Questions 1 to 6 of intake and the eight of the product stage were answered by smari on 2026-12-18 (Decisions). smari accepted AC7's split of 90% and 10% on 2026-12-21. PRD-001 keeps one older question, on delivery milestones, which this CR does not touch.
+Questions 1 to 6 of intake and the eight of the product stage were answered by smari on 2026-12-18 (Decisions). smari accepted AC7's split of 90% and 10% on 2026-12-21, and kept CRC32C the same day. PRD-001 keeps one older question, on delivery milestones, which this CR does not touch.
 
 For pre-development, smari decides:
 
 - (smari) **The virtual machine instead of a native image** (ADR-001). This reverses a decision smari approved on 2026-12-18. CR-003's results are the reason.
-- (smari) **The block checksum of CR-003.** On the virtual machine CRC32C runs at about 26 GB per second. The recommendation therefore changes: keep CRC32C, and drop the move to XXH64.
 - (smari) **Lifting the hold on PLAN-001 step 1.** DES-013 does not change in this CR.
 - (smari) **ADR-009 and ADR-017 become `superseded`** by ADR-021 and ADR-022 when smari approves them.
 - (smari) **AGENTS.md** still names the GraalVM native image under Code rules. Only smari changes that file; it should name the virtual machine once ADR-001 is approved.
