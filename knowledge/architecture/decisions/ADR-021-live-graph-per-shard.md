@@ -30,11 +30,11 @@ Without a decision, a search walks ten graphs where one would do, and loading sp
 Each shard replica keeps one HNSW graph over all its records in off-heap memory, changed in place. The shard's leader builds it, and followers copy the leader's changes.
 
 - **Rows.** Each put that a shard applies becomes a row of its graph. Each replica numbers its rows in its own order.
-- **Naming a row between replicas.** A row is named by its key and the log position that added it. A follower maps the leader's rows to its own by that pair (DES-004).
+- **Naming a row between replicas.** A row is named by its key and the stretch of log positions where it is known to count. A follower maps a leader's row to its own row of the same key whose stretch overlaps it (DES-004).
 - **Memory for each row of 768 dimensions:** the full vector, 3,072 bytes; its code, 776 bytes (ADR-009); links, 132 bytes with `m` = 16. Add a row entry of 24 bytes, 16 bytes in each of two tables that find rows by key, and the key. That is about 4 KiB.
 - **Walk on codes, score on full vectors.** The walk compares codes. Every score that leaves the shard comes from the full vectors, as before (REQ-005 AC5).
 - **Deletes and replacements** mark the old row gone, at the position of the change. A walk passes through gone rows but never returns them.
-- **Rebuild.** When gone rows pass 20% of the graph (proposed), the leader builds a new graph from the live rows in the background. Changes that arrive meanwhile go to both graphs, and the new one then takes over.
+- **Rebuild.** When gone rows pass 20% of the graph (proposed), the leader builds a new graph from the live rows in the background. Changes that arrive meanwhile go to both graphs, and the new one then takes over. The old graph stays while views older than the rebuild still search it.
 - **Readers take no lock.** A writer fills a link list, then publishes its count with release ordering; a reader reads the count with acquire ordering (ADR-004). A short lock on each row orders writers.
 - **Followers copy the links.** The leader sends its link changes to each follower in numbered batches, at least once a second (proposed). A follower applies them in order, once its own log has applied those rows; on a gap it asks again. After 3 failures in a row (proposed), a follower may insert its rows itself.
 - **Rebuilt graphs** travel to followers as a file (DES-007). ADR-022 says how rows not yet covered are searched.

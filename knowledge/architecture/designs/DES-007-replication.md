@@ -84,7 +84,7 @@ flowchart LR
 | `split` | Shard, epoch, hash position, new shard's id, two new epochs (DES-006) | — | as `changeReplicas` |
 | `returnAllowance` | Shard, epoch, bytes and records wanted | What was given back, with an id | `NotLeader`, `StaleEpoch`, `NoMajority` |
 | `continueFrom` | Shard, new epoch, chosen replica | — | `StaleEpoch` |
-| `rowNames` | Shard, epoch, first row, count | For each of the leader's rows, its key and the positions that added it and made it gone (DES-004) | `NotLeader`, `StaleEpoch`, `InvalidRange` |
+| `rowNames` | Shard, epoch, first row, count | The leader's applied position, and for each of its rows its name: key, start position and gone position (DES-004) | `NotLeader`, `StaleEpoch`, `InvalidRange` |
 | `batchesFrom` | Shard, epoch, term, first sequence number | The kept link batches from there | `NotLeader`, `StaleEpoch`, `NotKept` |
 | `graphFile` | Shard, epoch | The leader's graph as a file, with the position it covers, read in pieces like a snapshot | `NotLeader`, `StaleEpoch`, `NoGraph` |
 
