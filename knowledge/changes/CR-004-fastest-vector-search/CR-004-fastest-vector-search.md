@@ -22,7 +22,7 @@ links:
   plans: [PLAN-001]
   pipelines: []
   changes: [CR-002, CR-003]
-  code: []
+  code: [node/build.gradle.kts]
   tests: []
 ---
 
