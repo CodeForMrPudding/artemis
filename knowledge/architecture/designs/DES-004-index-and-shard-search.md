@@ -78,7 +78,7 @@ flowchart LR
 | `ShardSearcher.search` | View, metric, query vector, k, filter, exact or effort, deadline | Up to k hits in order, each with score and key, and the mode | `Damaged`, `Overloaded`, `DeadlinePassed`, `IOException` |
 | `ShardSearcher.read` | View, hit | The record of the hit, checked (DES-013) | `Damaged`, `IOException` |
 | `LinkFollower.apply` | A link batch from the leader | Nothing; the links are in the graph | `CorruptRecordException`, `NotReady`, `Gap` |
-| `ShardIndex.rowNames` | First row, count of at most 100,000 The leader's applied position; for each of its rows, its name: key, start position with its mark, and the position that made it gone | `NotLeader`, `StaleEpoch`, `InvalidRange` |
+| `ShardIndex.rowNames` | First row, count of at most 100,000 | The leader's applied position; for each of its rows, its name: key, start position with its mark, and the position that made it gone | `NotLeader`, `StaleEpoch`, `InvalidRange` |
 | `ShardIndex.batchesFrom` | Term, first sequence number | The kept batches from there | `NotLeader`, `StaleEpoch`, `NotKept` |
 | `ShardIndex.graphFile` | — | The leader's graph as a file, with the position it covers | `NotLeader`, `StaleEpoch`, `NoGraph` |
 | `ShardIndex.open` | Shard, view, checkpoint file | The index, ready for searches | `IOException` |
@@ -206,10 +206,12 @@ A follower keeps a table from the leader's row numbers to its own.
 4. For each row the batch names for the first time, the follower finds its own row by the name, in its name table (Matching a row), and adds the entry.
 5. It writes the link lists, translated to its own row numbers, with the same release ordering. Then it moves its own watermark past the rows the batch covered.
 
-**Matching a row.** A leader's row of key K matches the follower's row of K when the two are known to count at a common position. The stretch from start position to gone position is known on each side; the rows match when the stretches overlap. This holds whichever side made its row by `open`.
+**Matching a row.** Each name is sent with a position S: a batch's last position, or the applied position of a `rowNames` answer. The follower matches a name only once it has applied S, and it judges both sides as of S.
 
-- **Why it is exact.** At each position one version of K counts, the same on every replica, because apply is deterministic. A known stretch lies inside its version's true stretch, so rows of different versions never overlap. Both known stretches of one version end at its gone position and are not empty, so they always overlap.
-- **Applied far enough.** The follower matches a name only once it has applied the position the name was sent with: a batch's last position, or the applied position of a `rowNames` answer. Before that a gone position may be missing on its side.
+- **Stretch as of S.** A row's stretch runs from its start position to its gone position. A gone position after S, or none, means the row still counts at S, so the stretch ends at S. A name with no gone position therefore means "not gone as of S", never "never gone".
+- **The rule.** A leader's row of key K matches the follower's row of K whose start position is at most S, when their stretches as of S share a position. Follower rows that start after S are not judged by this name, whether `open` made them or the follower applied them.
+- **Why it is exact.** At each position one version of K counts, the same on every replica, because apply is deterministic. Each known stretch lies inside its version's true stretch, so rows of different versions never share a position. For one version gone at or before S, both stretches end at that gone position and are not empty. For one version still counting at S, both contain S. Either way they share a position.
+- **A row that starts after S.** If the follower holds a row of K that starts after S and has no match, the name waits. The follower asks for `rowNames` again, with the wait of Calls to the leader, until an answer sent at or after that start settles it. Meanwhile links to the leader's row are left out, which costs recall only.
 - **No match.** A leader's row with none is one the follower never had, for example a version gone before the follower opened. Links to it are left out, which costs recall only, until the next rebuild. Two matches cannot happen; if they do, the batch is refused as damaged (see Security).
 
 **A gap** keeps the follower's watermark where it was, so the rows after it stay in its tail and are scanned. The follower asks the leader for `batchesFrom` the missing sequence number. If the leader no longer keeps them, it asks for the graph file.
@@ -309,7 +311,8 @@ With the last setting:
   - a row number is below the leader's row count that the batch names, and each count is at most its slots;
   - each level is at most the row's top level, and each link names a row that this batch or an earlier one named;
   - a key is at most 1,024 bytes, and a batch at most 2 MiB;
-  - a name's start position is below its gone position, and neither is past the position the name was sent with; a name that matches two rows refuses the batch;
+  - a name's start position is at most the position S it was sent with; a gone position, if there is one, is above the start and at most S; a name without one counts at S;
+  - a name that matches two rows under the rule of Matching a row, judged as of S, refuses the batch;
   - a graph file's row count is at most the follower's own rows at its R, and its size at most that count times the largest row, and within the shard's memory. The receiver checks the header first.
 - **Requests from followers** are checked by the leader: a count of at most 100,000, a first row below its row count, and a sequence number it has seen.
 - **Checkpoints from the disk** are checked the same way, and by their checksums (DES-005).
