@@ -12,11 +12,11 @@ entry_step:
 stage: intake
 handoff:
 links:
-  requirements: [REQ-009, REQ-011, REQ-014, REQ-015, REQ-016, REQ-017, REQ-019, REQ-021, REQ-024]
-  decisions: [ADR-001, ADR-007, ADR-023]
-  designs: [ARCH-001, PRD-001, DES-008, DES-010]
+  requirements: [REQ-009, REQ-011, REQ-014, REQ-015, REQ-016, REQ-017, REQ-019, REQ-021, REQ-024, REQ-010, REQ-012, REQ-013, REQ-023, REQ-025]
+  decisions: [ADR-001, ADR-007, ADR-023, ADR-019, ADR-020]
+  designs: [ARCH-001, PRD-001, DES-008, DES-010, DES-005, DES-007, DES-009, DES-011]
   ux: [UX-002]
-  test_specs: [TST-014]
+  test_specs: [TST-014, TST-007, TST-009]
   guides: [GUIDE-002]
   standards: []
   plans: [PLAN-001]
@@ -51,8 +51,12 @@ REQ-021 measures every target on one reference cluster of three machines with lo
 | REQ-021 | New criteria for a cloud reference cluster: the same comparison with the compared systems, run by us on the same virtual machines. Terms for the provider, machine type, zones and disks (Open questions 1 to 4) |
 | PRD-001 | The database service as a later direction: who would build it, and what designs made now must keep open (question 5) |
 | REQ-024 | Checked: multi-tenancy is already a later requirement. A database service may need it, or a cluster for each customer instead (question 5) |
-| REQ-011 | Checked: failure domains (AC10) can be zones. Whether a cloud cluster must survive the loss of a zone (question 3) |
-| REQ-009 | Checked: durability holds on network disks, since a write is acknowledged only once synced; what changes is the speed |
+| REQ-011 | Checked: failure domains (AC10) can be zones, so zones need no new requirement. Whether a cloud cluster must survive the loss of a zone (question 3). A machine whose instance storage is lost comes back as a new member, and its replicas are copied again (AC9) |
+| REQ-010, REQ-012 | Checked, likely unchanged: capacity per node and rebalancing already work within failure domains (REQ-010 AC2, REQ-012 AC1) |
+| REQ-013 | Checked, unchanged: strong search stays the default; across zones it is what costs the hop to the leader (question 3) |
+| REQ-025 | Checked, unchanged: it covers copies in other regions, later. Zones of one region are failure domains of one cluster, under REQ-011 |
+| REQ-023 | Checked, unchanged now: encryption at rest is a later requirement that a database service would need (question 5) |
+| REQ-009 | Checked: durability holds on network disks, since a write is acknowledged only once synced; what changes is the speed. A local NVMe disk of a cloud machine is instance storage: its data is lost when the machine stops or its host fails (question 4) |
 | REQ-014, REQ-015, REQ-016, REQ-017, REQ-019 | Checked, likely unchanged now. They are what a database service builds on: automation through the administration API, metering, identities, rights and limits for each customer (question 5) |
 
 **Planned for pre-development,** once the targets are set:
@@ -61,7 +65,10 @@ REQ-021 measures every target on one reference cluster of three machines with lo
 |---|---|
 | ARCH-001, DES-010 | The budget of 0.4 ms for the network at p99 assumes one data centre. A hop between zones costs more, so leaders and searches may need to stay in the client's zone |
 | DES-008 | Placement across zones, and leaders near the clients |
-| ADR-023, ADR-007 | Leases on virtual machines, whose clocks can pause when the provider moves them |
+| ADR-023, ADR-007, DES-007, DES-009 | Leases on virtual machines, whose clocks can pause when the provider moves them: the leader lease on `System.nanoTime` with its check of 100 ms against the clock of the day (DES-007), and the node leases of 9 s and cluster time (DES-009) |
+| DES-005, ADR-020 | Syncs and reads on network disks: the budgets of DES-005 assume the reference cluster |
+| DES-011, ADR-019 | Metering and limits for each customer, for a database service later (question 5) |
+| TST-007, TST-009 | Their cases of clock jumps and pauses, run on the cloud reference cluster |
 | ADR-001 | The virtual machine of Java on shared hosts: processors, memory and pauses |
 | GUIDE-002, UX-002 | Machine types, disks and zones for operators |
 | TST-014 | Runs on the cloud reference cluster |
@@ -69,7 +76,7 @@ REQ-021 measures every target on one reference cluster of three machines with lo
 
 **Entry stage:** product, under PIPE-001, because the change adds acceptance criteria to REQ-021 and a direction to PRD-001.
 
-**What does not apply:** no code changes in this CR's product stage. The database service itself is out of scope: this CR records it so that designs keep it open.
+**What does not apply:** no code changes in this CR's product stage. UX-002 gets no new operator command at product: zones are labelled as failure domains, which UX-002 already has. Machine types, disks and zones go into GUIDE-002 at pre-development. The database service itself is out of scope: this CR records it so that designs keep it open.
 
 ## Dependencies
 
@@ -84,9 +91,11 @@ Filled in at pre-development.
 Each has a recommendation, for smari to accept or change.
 
 1. (smari) **Provider and machine type.** Recommended: one provider first, with a machine close to today's reference node: AWS `i4i.4xlarge` (proposed). It has 16 virtual processors, which are 8 cores with 2 threads each, 128 GiB and one local NVMe disk of 3,750 GB (AWS documentation, checked 2026-12-22). Other providers follow once it is met.
-2. (smari) **What "top tier for the hardware" means.** Recommended: the same promise as AC5 and AC6, more searches and faster loading per processor than each compared system, all run by us on the same virtual machines. "Per processor" there counts virtual processors, as the provider sells them. Plus AC2's p99 of 2 ms inside the server, when client and replicas share a zone.
-3. (smari) **Zones.** Recommended: the targets hold with all three machines in one zone. With the three spread over three zones, a cluster survives the loss of a zone, and searches meet a looser target at p99 (proposed), set at pre-development once measured.
-4. (smari) **Disks.** Recommended: the targets hold on local NVMe. Network disks, such as AWS EBS, are supported and durable, with a lower write target, named in the report.
+2. (smari) **What "top tier for the hardware" means.** Recommended: the same promise as AC5 and AC6, more searches and faster loading per processor than each compared system, all run by us on the same virtual machines. "Per processor" there counts virtual processors, as the provider sells them. Plus AC2's p99 of 2 ms, measured as now inside the node that receives the search, with all three machines in one zone. The count of virtual processors, and these criteria, apply to the cloud reference cluster only; the reference cluster keeps its terms.
+3. (smari) **Zones.** Recommended: the targets hold with all three machines in one zone. With the three spread over three zones, one replica in each, a cluster loses no acknowledged write when a zone is lost, and serves again after failover, as REQ-011 AC3 promises for one node. Searches then meet a looser target at p99, inside the receiving node as AC2 measures it, because its shard leaders may sit in other zones. The number is set at pre-development once measured (proposed).
+4. (smari) **Disks.** Recommended: the targets hold on local NVMe. Network disks, such as AWS EBS, are supported and durable, with a lower write target, set once measured (proposed) and named in the report.
+   - A local NVMe disk of a cloud machine is instance storage. Its data is lost when the machine is stopped or its host fails, though not on a restart. Three replicas on three machines, in distinct failure domains, keep every acknowledged write through the loss of one (REQ-011 AC3); the lost replica is copied again (AC9).
+   - Stopping every machine of a cluster at once would lose its data. GUIDE-002 must say so, and how to stop a cluster safely.
 5. (smari) **The database service, later.** Recommended: PRD-001 names it as a later direction, with no criteria yet. Designs made now keep four things open:
    - each customer's data could be told apart in every name, limit and metric;
    - everything an operator does could be done by a program, through the administration API;
@@ -97,6 +106,13 @@ Each has a recommendation, for smari to accept or change.
 
 | Round | Stage | Lens | Finding | Cites | Severity | Decision |
 |---|---|---|---|---|---|---|
+| 1 | intake | requirement-fit | I1-1: DES-007 and DES-009, with TST-007 and TST-009, hold the leases and clocks that pause on a virtual machine | change-requests.md step 4; ADR-023 | blocking | Fixed, not reviewed: added to the links and the planned table |
+| 1 | intake | requirement-fit | I1-2: REQ-010, REQ-012, REQ-013, REQ-023 and REQ-025 not assessed | change-requests.md step 4 | blocking | Fixed, not reviewed: each checked, with a line on why; zones stay under REQ-011 AC10, not REQ-025 |
+| 1 | intake | requirement-fit | I1-3: DES-005, ADR-020, DES-011 and ADR-019 missing | REQ-009; DES-005 | advisory | Fixed: in the planned table |
+| 1 | intake | requirement-fit | I1-4: local NVMe of a cloud machine is instance storage | REQ-009; REQ-011 | advisory | Fixed: question 4 and the REQ-009 and REQ-011 rows |
+| 1 | intake | requirement-fit | I1-5: question 2 tied AC2 to the client's zone; the count of virtual processors changed a term; question 3 did not say what its p99 measures | REQ-021 AC2, AC5 | advisory | Fixed: AC2 inside the receiving node; virtual processors for the cloud criteria only; question 3 measured as AC2 |
+| 1 | intake | requirement-fit | I1-6: no line on UX-002 | AGENTS.md Stages | advisory | Fixed: no new operator command, since zones are failure domains |
+| 1 | intake | requirement-fit | I1-7: the write target and the loss of a zone carried no number or "(proposed)" | AGENTS.md Ask, don't guess | advisory | Fixed |
 
 ## Approvals
 
