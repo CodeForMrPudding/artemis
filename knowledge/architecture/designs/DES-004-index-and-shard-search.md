@@ -2,12 +2,12 @@
 id: DES-004
 type: design
 title: Index and search inside a shard
-status: approved
+status: draft
 owner: smari
 created: 2026-12-17
 links:
   requirements: [REQ-004, REQ-005, REQ-006, REQ-008, REQ-009, REQ-011, REQ-012, REQ-013, REQ-015, REQ-021]
-  decisions: [ADR-009, ADR-011, ADR-014, ADR-017, ADR-021, ADR-022]
+  decisions: [ADR-009, ADR-011, ADR-014, ADR-017, ADR-021, ADR-022, ADR-023]
   designs: [ARCH-001, DES-002, DES-003, DES-005, DES-007, DES-010, DES-011, DES-013]
   standards: [STD-003]
   plans: [PLAN-001]
@@ -16,20 +16,19 @@ links:
   code: [tools/index-trial/IndexTrial.java]
   tests: []
 ---
-
 ## Purpose
 
-The `index` module finds the best k records of one shard for a query, and builds the files that make this fast. It works on a view of the shard (DES-005) and knows no other shard.
+The `index` module finds the best k records of one shard for a query. It keeps each shard's live graph in memory, inserts new records into it, and copies the leader's graph on followers (ADR-021, ADR-022). It knows no other shard.
 
 | Criteria | Part of this design |
 |---|---|
 | REQ-004 AC1, AC2, AC6, AC7, AC9, AC10, AC11 | Searching a shard, `read` |
-| REQ-005 AC4, AC6 | Which records are eligible, Exact search |
+| REQ-005 AC4, AC6 | Which rows count, Exact search |
 | REQ-006 AC1 to AC6 | Filters |
-| REQ-013 AC2 | Searching a shard: every visible record is in exactly one part |
-| REQ-021 AC1, AC2, AC4 | Effort, Performance |
-| REQ-021 AC3; REQ-015 AC1 | Building: rate and queue |
-| REQ-011 AC9; REQ-012 AC5 | Building: copied graphs are checked, not built again |
+| REQ-013 AC2 | Which rows count: positions of each row |
+| REQ-021 AC1, AC2, AC4, AC5 | Effort, Performance |
+| REQ-021 AC3, AC6, AC7; REQ-015 AC1 | Inserting, Following the leader, Performance |
+| REQ-011 AC9; REQ-012 AC5 | Starting a replica: a copied graph is checked, not built again |
 
 **Words used here:**
 
@@ -40,6 +39,8 @@ The `index` module finds the best k records of one shard for a query, and builds
 | Graph | An HNSW graph: each row has links to near rows, on one or more levels |
 | Walk | A search that starts at one row of a graph and follows links to closer ones |
 | `ef` | The number of best candidates a walk keeps. More candidates find more true neighbours and cost more time |
+| Row | One record version in a shard's index, numbered by this replica in the order it applied them |
+| Tail | Rows that count but are not yet in the graph (ADR-022) |
 
 ## Design
 
@@ -47,82 +48,95 @@ The `index` module finds the best k records of one shard for a query, and builds
 
 ```mermaid
 flowchart LR
-    R[replication] -- search --> S[ShardSearcher]
+    ST[storage] -- applied records --> SI[ShardIndex]
+    SI --> IN[Inserter, leader only]
+    IN --> G[Live graph]
+    IN -- link batches --> R[replication]
+    R -- link batches --> FO[Follower, other node]
+    Q[replication: search] --> S[ShardSearcher]
+    S --> G
+    S --> T[Tail scan]
     S --> F[Filter lists]
-    S --> W[Graph walk]
-    S --> E[Scan]
-    W --> M[math]
-    E --> M
-    ST[storage] -- build --> B[IndexBuilder]
-    B --> M
-    S -- views --> ST
+    G --> M[math]
+    T --> M
 ```
 
 | Part | Job |
 |---|---|
-| `ShardSearcher` | Splits a search into tasks, one or more for each segment and memtable, and merges their results |
-| `IndexBuilder` | Implements the interface that `storage` declares (DES-005). It writes codes, filter lists and graphs |
+| `ShardIndex` | One for each shard replica. Holds the rows, codes, full vectors, links, filter lists and the row entries in off-heap memory |
+| `Inserter` | On the leader: inserts rows into the graph, in the order of apply, and makes link batches |
+| `LinkFollower` | On a follower: checks link batches and applies them |
+| `ShardSearcher` | Splits a search into tasks, walks the graph, scans the tail, and merges |
+| `Rebuilder` | Builds a new graph from the live rows when too many are gone, or after a split |
+| `Checkpointer` | Writes and reads each replica's checkpoint file |
 
 ### Operations
 
 | Operation | Input | Result | Errors |
 |---|---|---|---|
+| `ShardIndex.applied` | Records that the shard applied at one position, in order | Rows added, older versions marked gone | — |
 | `ShardSearcher.search` | View, metric, query vector, k, filter, exact or effort, deadline | Up to k hits in order, each with score and key, and the mode | `Damaged`, `Overloaded`, `DeadlinePassed`, `IOException` |
 | `ShardSearcher.read` | View, hit | The record of the hit, checked (DES-013) | `Damaged`, `IOException` |
-| `IndexBuilder.build` | See DES-005 | Files for the segment | `Damaged`, `IOException` |
-| `IndexBuilder.check` | A file that came with a snapshot, number of rows | Nothing; the file is sound | `CorruptRecordException` |
-| `IndexBuilder.mayCompact` | Shard, segments of the job | Yes or no | — |
-| `IndexBuilder.waiting` | Shard | Number of visible rows without a graph, and jobs in the queue | — |
+| `LinkFollower.apply` | A link batch from the leader | Nothing; the links are in the graph | `CorruptRecordException`, `NotReady` |
+| `ShardIndex.rowNames` | From row, count | For each row of the leader, its key | `NotLeader` |
+| `ShardIndex.open` | Shard, view, checkpoint file | The index, ready for searches | `IOException` |
+| `ShardIndex.status` | Shard | Rows, tail, gone share, memory used, whether full vectors are in memory | — |
 
-The errors are expected outcomes, so they are checked exceptions, as in DES-007.
+The errors are expected outcomes, so they are checked exceptions, as in DES-007. `storage` calls `applied` through the interface it declares (DES-005), on the thread that applies the shard's entries.
 
 `query` has checked the request before: dimension, finite components, k, and a query that is not all zeros under cosine (DES-002).
 
-### Index files
+### Rows in memory
 
-`storage` keeps these files beside the segment, in blocks with checksums (DES-005). All numbers are little-endian.
+All memory is off-heap and little-endian (ADR-004). For each row of 768 dimensions:
 
-| File | Content | Size for each row, 768 dimensions |
+| Part | Content | Bytes |
 |---|---|---|
-| `codes` | For each row a scale and a magnitude as float32, then one signed byte for each component | 776 bytes |
-| `filters` | The filter lists | 4 bytes for each metadata field, and each different value once |
-| `graph` | Settings, the range of rows it covers, entry row, then links | 132 bytes with `m` = 16 |
+| Full vector | float32 components | 3,072 |
+| Code | Scale and magnitude as float32, then one signed byte for each component | 776 |
+| Links | Level 0: a count and up to 2 × `m` row numbers; higher levels in a separate area for the one row in `m` that has them | 132 with `m` = 16 |
+| Row entry | Where the key starts in the key area, the position that added the row, the position that made it gone | 24 |
+| Key | In the key area, with its length | The key's length + 2 |
 
-**Codes.** Each component is divided by the scale and rounded to −127 to 127.
+That is about 4 KiB for each row. The parts grow in pieces of 64 MiB (proposed), so a row never moves once written.
 
-- For cosine, dot and l2, the scale is the largest absolute component of that vector, divided by 127. The dot product of two codes, times both scales, is close to the dot product of the vectors. The distances follow from it and from the two magnitudes, which `codes` holds as float32.
-- Manhattan needs the same scale for all rows of a file. It is the value that 99.9% of the absolute components stay below (proposed), and larger ones are cut off. A merge therefore makes the codes again from the full vectors, and builds the graph from nothing.
-- A vector of zeros has scale 0 and codes of 0.
-- A magnitude is computed in float64. One that is too large for float32 is stored as the largest float32; the final scores use the exact one (DES-013).
+**Codes.** Each component is divided by the scale and rounded to −127 to 127, as before.
+
+- For cosine, dot and l2, the scale is the largest absolute component of that vector, divided by 127. The dot product of two codes, times both scales, is close to the dot product of the vectors. The distances follow from it and from the two magnitudes.
+- Manhattan needs the same scale for all rows of a graph. It is the value that 99.9% of the absolute components of the first 10,000 rows stay below (proposed); larger components are cut off. A rebuild computes it again.
+- A vector of zeros has scale 0 and codes of 0. A magnitude is computed in float64; one too large for float32 is stored as the largest float32, and final scores use the exact one (DES-013).
+
+Every replica computes the code of a row when it applies the put (ADR-022). Java's float arithmetic gives the same bits on every node, so codes are equal everywhere.
 
 A code only finds candidates. **Every score that leaves this module comes from the full vectors,** so scores and their order are exact for the records that were found (REQ-005 AC5).
 
-**Graph.** Level 0 holds all rows, with up to 2 × `m` links each. Each higher level holds about one in `m` rows of the level below, with up to `m` links. The links of a row never cross the end of a block.
+**Graph.** Level 0 holds all rows, with up to 2 × `m` links each. Each higher level holds about one in `m` rows of the level below, with up to `m` links. The entry row and the top level are one field, published with release ordering.
 
-A segment normally has one graph. When the memory for building is too small for all rows, it gets several, each for a range of rows (ADR-009). Each of them is walked with the full `ef`.
+**Dot product.** A graph needs a distance between stored rows, and the negative dot product is not one. The graph therefore uses vectors with one added component, `√(L² − magnitude²)`, where L is the largest magnitude in the graph, and the query gets 0 there. L is fixed when a graph starts; a row with a larger magnitude makes the rebuilder start a new graph.
 
-**Dot product.** A graph needs a distance between stored rows, and the negative dot product is not one. The graph therefore uses vectors with one added component, `√(L² − magnitude²)`, where L is the largest magnitude in the graph. L is fixed when the graph is built from nothing. The query gets 0 there. The order by l2 distance is then the same as by dot product. The added component follows from the magnitude, so nothing more is stored.
+### Which rows count
+
+A row counts for a view at position P when the position that added it is at most P, and the position that made it gone is after P. This holds whatever happened since: a key replaced after P still shows its old row, and never both versions or neither.
+
+- A put adds a row and marks the key's previous row gone at its own position. A delete only marks the previous row gone.
+- A row also needs its key inside the shard's range (DES-005), and under cosine a magnitude above 0 (REQ-005 AC4). Rows with magnitude 0 are not in a cosine graph.
+- A walk follows links through rows that do not count, but never returns them.
+
+Each record visible in the view has exactly one row that counts, so none is missed and none appears twice (REQ-013 AC2).
 
 ### Searching a shard
 
-1. The searcher takes the view and finds the memtables, and the segments with and without a graph.
-2. With a filter, it finds the matching rows of each segment first (see Filters).
-3. It makes tasks that each compare at most about 10,000 vectors (proposed), and runs them on the search threads.
-4. Each task keeps its best candidates by their distances from the full vectors. It also keeps every record whose score equals that of its last one, so no tie is cut off.
-5. The searcher merges all candidates and returns the best k. Equal scores are ordered by key (REQ-004 AC6). Keys are read only for records that tie at the k-th place. These reads also check the deadline, and a tie of more than 10,000 records (proposed) is cut by row number first, before keys are read.
+1. The searcher takes the view's position P, the graph's entry row, and the number of rows in the graph.
+2. With a filter, it finds the matching rows first (see Filters).
+3. It walks the graph on codes with `ef` candidates. Separately it scans the codes of the tail: the rows after those in the graph, up to the last row added at or before P.
+4. It scores the best `ef` of both on full vectors. It keeps every record whose score equals that of its last one, so no tie is cut off.
+5. It returns the best k. Equal scores are ordered by key (REQ-004 AC6). A tie of more than 10,000 records (proposed) is cut by row number first, before keys are compared.
 
-| Part of the shard | Approximate search | Exact search |
-|---|---|---|
-| Memtables | Compare the full vector of every visible record | The same |
-| Segment with a graph | Walk the graph, unless few rows match | Compare the full vector of every visible row |
-| Segment with codes but no graph | Compare every code, then the full vectors of the best `ef` | The same |
-| Segment without codes | Compare every full vector | The same |
+A shard of more than 2 million rows (proposed) may split its walk into tasks over parts of the graph's top level, on several search threads. A tail of more than 1,024 rows is scanned in tasks of 1,024.
 
-**Which records are eligible.** A row counts when it is visible in the view (DES-005) and matches the filter. Under cosine its magnitude must not be 0 (REQ-005 AC4). A walk follows links through rows that do not count, but never returns them. Rows with magnitude 0 are not in a cosine graph.
+**Exact search** is used when the request asks for it, and when the metric is not the collection's default (REQ-005 AC6). It compares the full vector of every row that counts, in tasks of about 10,000 rows (proposed), and uses no codes. The result states `exact`; every other search states `approximate`, also when all its rows were scanned.
 
-Each visible record is in exactly one memtable or segment, so none is missed and none appears twice.
-
-**Exact search** is used when the request asks for it, and when the metric is not the collection's default (REQ-005 AC6). It uses no codes. The result states `exact`; every other search states `approximate`, also when all its parts were scanned.
+**Full vectors outside memory.** When the node keeps a shard's full vectors only on disk (ADR-021), step 4 reads each of the best `ef` through the block cache by key. `status` reports such shards.
 
 ### Effort
 
@@ -132,19 +146,17 @@ The effort from 1 to 10 sets `ef` (REQ-021 AC4). The table is proposed, from the
 |---|---|---|---|---|---|---|---|---|---|---|
 | `ef` | 24 | 32 | 48 | 80 | 128 | 192 | 256 | 384 | 512 | 768 |
 
-When k is large, `ef` is at least `k × (1 + effort ÷ 5)`, so the default effort keeps twice as many candidates as results. Each graph of a shard is walked with the full `ef`.
+When k is large, `ef` is at least `k × (1 + effort ÷ 5)`, so the default effort keeps twice as many candidates as results. A larger `ef` always finds at least as many true neighbours on average (REQ-021 AC4).
 
 ### Filters
 
 A filter is a list of conditions `field = value` that must all hold (REQ-006 AC3).
 
-**Filter lists.** The file holds all pairs of field and value in the segment, sorted by their UTF-8 bytes. Each pair has the rows that have it, in ascending order. A pair is found by halving. Values are compared as bytes (REQ-006 AC5). A pair that is not there matches nothing, which is not an error (REQ-006 AC4).
+**Filter lists.** For each pair of field and value, the index keeps the rows that have it, in ascending order. The pairs are found through a hash table keyed by their UTF-8 bytes. Values are compared as bytes (REQ-006 AC5). A pair that is not there matches nothing, which is not an error (REQ-006 AC4). Every replica updates the lists when it applies a put.
 
 1. The searcher finds the list of each condition, and starts with the shortest.
 2. It removes the rows that are not in the other lists.
 3. What is left are the matching rows: a sorted list, or one bit for each row when there are more than 1 in 32.
-
-In memtables and in segments that have no filter lists yet, each record's metadata is compared directly.
 
 **Walk or scan.** A walk gets more expensive the fewer rows match, and a scan gets cheaper. In the trial a filtered walk made about `11 × ef ÷ share` comparisons, where the share is matching rows divided by all rows of the graph.
 
@@ -153,38 +165,65 @@ In memtables and in segments that have no filter lists yet, each record's metada
 | Matching rows ≤ that estimate | Compare the codes of all matching rows, then the full vectors of the best `ef` |
 | Otherwise | Walk. It stops after 4 times the estimate (proposed), or after as many comparisons as there are matching rows. Then the matching rows are scanned instead |
 
-The limit matters when the matching rows lie far from the query. Such a walk wanders through most of the graph. With the limit, the answer comes from the scan, and recall does not suffer (REQ-006 AC6).
+The limit matters when the matching rows lie far from the query. With it, the answer comes from the scan, and recall does not suffer (REQ-006 AC6). Rows that do not count also count as not matching, which covers many deleted rows and the rows of the other half after a split.
 
-Rows that are not visible count as not matching. The same rule therefore covers many deleted rows, and the rows of the other half after a split.
+### Inserting
 
-### Building
+Only the shard's leader inserts (ADR-021). `applied` adds each row to the tail; the `Inserter` takes rows from the tail in order.
 
-`storage` calls `build` for each new segment. It publishes in this order:
+**Inserting a row** follows the published HNSW method. The row gets a random top level, from a generator seeded with the shard id and the row's position. It walks to its place with `ef_construction` candidates on each level, and links to those that are not closer to a neighbour it already chose. All distances come from codes.
 
-1. **Codes and filter lists,** at once. They take one pass over the segment, or over the lists of the old segments after a compaction.
-2. **The graph.** It is published when it is finished. A segment from a flush waits for it, because the next merge would throw the graph away. It gets a graph of its own when no merge has started after 60 s (proposed).
+**Threads.** Several index threads insert at once (ADR-022). A short lock on each row orders writers. A writer fills a link list, then publishes its count with release ordering; a walk reads the count with acquire ordering and the links after it. A walk may therefore miss a link made a moment ago, which costs recall at most, never a wrong row.
 
-**After a compaction** the builder starts from the old graph that keeps the most rows, if at most 30% of its rows are gone (proposed):
+**The tail limit.** When the leader's tail reaches 4,096 rows (ADR-022), `replication` holds new writes before the log until it is below. The leader reports the wait as a metric.
 
-1. It takes out the rows that are gone. A row that lost a link chooses again among the links of the lost neighbour.
-2. It gives the other rows their new numbers, and inserts the rows of the other segments.
+**Link batches.** For each inserted row, the leader records its key once, then the row's links on each level, as the leader's row numbers. It also records each link list of an older row that the insert changed. It sends a batch to each follower at least once a second, and whenever it holds 1,000 rows (proposed). A batch names the leader's term and the position of the last row it covers.
 
-Otherwise it builds the graph from nothing. It always does so for manhattan, whose codes change with every merge. A dot product graph is also built from nothing when any row to be inserted has a larger magnitude than its L.
+### Following the leader
 
-**Inserting a row** follows the published HNSW method. The row gets a random top level, and walks to its place with `ef_construction` candidates on each level. It links to those candidates that are not closer to a neighbour it already chose. All distances come from codes. Rows are inserted by several threads, and a short lock on each row protects its links.
+A follower keeps a table from the leader's row numbers to its own. The first time a batch names a row, the follower finds its own row by key among the rows it applied; it then adds the entry.
 
-**Order of jobs.** Building uses half of the cores (ADR-017). One job uses all these threads, and jobs with fewer rows go first. A job that has waited 10 minutes goes before the others (proposed).
+1. `LinkFollower.apply` checks the batch (see Security).
+2. It waits until the follower has applied the batch's last position. A batch for rows it has not applied waits, up to 10 s (proposed); then it is dropped and the follower asks for names again.
+3. It writes the link lists, translated to its own row numbers, with the same release ordering.
 
-**Memory.** Links and codes of a job are kept in memory while it runs, 908 bytes for each row of 768 dimensions. DES-005 sets aside one eighth of the storage memory for this.
+A follower's tail is its rows after the last row of the last batch it applied. It is scanned like the leader's.
 
-| Storage memory | For building | Rows in one graph |
-|---|---|---|
-| 32 GiB, half of the reference machine | 4 GiB | 4.7 million |
-| 1 GiB, the least | 128 MiB | 148,000 |
+**A new leader,** or a follower that restarted, has no table. The follower asks the leader for `rowNames` in parts of 100,000 rows (proposed), and builds the table by key. Until it is built, it scans rows without links as its tail, and reports a long tail, so `query` sends it searches last (DES-002).
 
-On the reference machine every segment therefore has one graph. With little memory a large segment has several, and searches take longer.
+**When a follower becomes leader,** its graph is already the old leader's as of the last batch. It inserts its tail itself, and the other followers ask it for names.
 
-**Holding back.** With more than 200,000 visible rows without a graph in a shard, `mayCompact` refuses jobs whose segments all have graphs (ADR-017). Merges of segments without a graph go on, because they are the way to one. Above 400,000 the leader slows its writes.
+### Rebuilding
+
+The leader builds a new graph from the rows that count, in the background, when:
+
+- the rows that are gone pass 20% of the graph (proposed), or
+- the shard was just split, which makes half the rows gone (DES-006), or
+- a dot-product row has a magnitude above L.
+
+The rebuild uses the index threads when no insert is waiting. It numbers rows anew, in the order of their old numbers, and copies their vectors, codes and keys. Rows applied during the rebuild are inserted into the new graph before it takes over. The new graph replaces the old one between two searches; searches that hold the old one finish on it. Memory for the old one returns when the last of them is done.
+
+Followers rebuild nothing. The leader sends the new graph as a file, like a snapshot (DES-007). The follower checks it, loads it with its own vectors by key, and builds a new table.
+
+**Memory.** A rebuild needs room for a second graph. The index keeps one fifth of its memory free for this (proposed); a rebuild that does not fit waits and is reported.
+
+### Checkpoints and starting
+
+Each replica writes its graph to a checkpoint file every 10 minutes and every 1 million inserts (proposed), whichever comes first (ADR-021). The file holds, for each row, its key, then the links. It is written in blocks with checksums to a new file, synced, and renamed (DES-005).
+
+`open` builds the index of a replica that starts:
+
+1. It reads every visible record of the view from `storage` and makes a row for each, with its full vector and code. These rows count from the view's position.
+2. It reads the checkpoint, if there is one, and checks it. It gives each row the links that the checkpoint holds for its key. A key whose value changed since then keeps the old links, which costs recall until the next rebuild, never correctness.
+3. Rows that the checkpoint does not name are the tail. On the leader the inserter takes them; a follower asks the leader for names.
+
+A damaged or missing checkpoint gives a graph with no links. All rows are then the tail; a leader builds them, and searches prefer other replicas meanwhile (DES-002).
+
+### Memory
+
+`artemis.storage.memory-mib` sets the memory of `storage` and `index` together (UX-002); DES-005 gives the shares. The index takes, for each shard on the node, the codes, links, row entries and keys first. Full vectors follow while they fit; for shards where they do not, the index keeps them on disk and reports it.
+
+When the codes, links, row entries and keys of a new row would not fit, `applied` still adds the row, but the node reports the shard as full. The leader then stops taking puts for it, as for a full disk (DES-005), and placement moves shards (DES-008).
 
 ### What the trial measured
 
@@ -207,23 +246,20 @@ With the last setting:
 | 20% of the rows taken out and links repaired | Recall 0.993, at 79 µs for each row on one thread |
 | Comparing one code in a scan | 123 ns; a full vector 318 ns |
 
-**What it does not show:** real embeddings, more than 200,000 rows, and vectors that are not of length 1. Nor does it show other metrics than cosine, the block cache, and a native image. The trial stopped a walk after as many comparisons as rows match, not after 4 times the estimate. It measured `ef` from 16 to 512, so 80 and 768 in the effort table are not measured. The measurement ADR-017 demands covers these.
+**What it does not show:** real embeddings, more than 200,000 rows, and vectors that are not of length 1. Nor does it show other metrics than cosine, the block cache, and a native image. The trial stopped a walk after as many comparisons as rows match, not after 4 times the estimate. It measured `ef` from 16 to 512, so 80 and 768 in the effort table are not measured. PLAN-001 measures these before the index is built (CR-004).
 
 ## Constraints
 
-- ADR-009 and ADR-017 decide the structure, and ADR-014 how distances are computed. `math` provides them, also for codes (DES-003).
-- DES-005 for files, views and memory.
+- ADR-021 and ADR-022 decide the structure, and ADR-014 how distances are computed. `math` provides them, also for codes (DES-003).
+- ADR-023 for which replica answers. DES-005 for views, files and memory; DES-007 for carrying link batches and graph files.
 - STD-003 for code.
 
 ## Security
 
-- **Data:** filter lists contain metadata, and codes are nearly the vectors. They need the same protection as segments. Log messages name shard, segment and file, never a field, value or vector.
-- **Files from other nodes:** `check` verifies a file before it is used:
-  - `codes`: size is rows × (8 + dimension), every scale and magnitude is finite and not negative;
-  - `filters`: pairs sorted and unique, each list ascending and inside the file, every row below the number of rows;
-  - `graph`: range of rows, entry row and levels in bounds, each count at most its slots. Each link points to a row inside the graph's range that is present on that level.
-
-  `check` does not compare filter lists with the metadata. A leader sends only files that it searches with itself (ADR-011).
+- **Data:** filter lists contain metadata, keys are client data, and codes are nearly the vectors. They need the same protection as segments. Log messages name shard and file, never a key, field, value or vector.
+- **Link batches and graph files from other nodes** are checked before use. A row number must be below the leader's row count that the batch names; each count is at most its slots; each level is at most the row's top level; each link names a row that the batch or an earlier one named. A batch for an older term than the follower's is dropped. A key in a batch or in `rowNames` is at most 1,024 bytes.
+- **Checkpoints from the disk** are checked the same way, and by their checksums (DES-005).
+- A wrong link can only cost recall: a walk returns only rows that count, scored on full vectors. A bound that fails therefore drops the batch or file and builds again, instead of using it.
 - **Limits:** a walk has a limit on comparisons, and `ef` is at most 3,000, which the largest k at the highest effort needs. Memory for a search follows from `ef` and the number of rows, never from the request alone.
 - **Waiting tasks:** at most 10,000 tasks wait on a node (proposed). A search that would add more gets `Overloaded` at once.
 - Access checks and audit happen in `api`.
@@ -232,58 +268,62 @@ With the last setting:
 
 | Failure | What the module does | What the caller sees |
 |---|---|---|
-| Damaged index file | `storage` drops it, and the builder makes it again. The search scans that segment instead | Nothing |
-| Damaged vectors or records | Ends the search | `Damaged`; `query` asks another replica |
+| Damaged checkpoint | Ignores it and starts with no links; the leader inserts all rows | Nothing; searches prefer other replicas |
+| Damaged or wrong link batch or graph file | Drops it and asks the leader for names or the file again; after 3 failures it builds the graph itself (proposed) | Nothing |
+| Damaged vectors or records in `storage` | Ends the search | `Damaged`; `query` asks another replica |
 | Deadline passes | Every task checks the time after each 1,000 comparisons (proposed) and stops | `DeadlinePassed` |
-| A build fails | `storage` repeats it after 1 minute | Nothing; searches scan meanwhile |
-| The replica closes during a build | The build stops within 100 ms (proposed) and leaves nothing | Nothing |
-| Building falls behind | `waiting` rises, `query` prefers other replicas, and the leader slows writes at the limit | Writes wait |
+| The replica closes during a rebuild | The rebuild stops within 100 ms (proposed) and leaves nothing | Nothing |
+| Inserting falls behind | The tail reaches its limit, and the leader holds writes (ADR-022) | Writes wait |
+| A follower falls behind on batches | Its tail grows; it reports it, and `query` sends it searches last | Nothing |
+| Memory runs out | As in Memory above | Slower searches, then as for a full disk |
 
-A search changes nothing, so it can be repeated. Two replicas may have different graphs, and an approximate search may then differ slightly (ADR-009).
+A search changes nothing, so it can be repeated. Two replicas may differ by the batches in flight, so an approximate search may differ slightly between them (ADR-021).
 
 ## Performance
 
-Budgets on the reference cluster, with 1 million rows of 768 dimensions in one shard (all proposed):
+Budgets on the reference cluster, with 768 dimensions and one shard of 2 million rows (all proposed):
 
 | What | Budget |
 |---|---|
-| Approximate search, effort 5, all rows in graphs, memtables full | 12 ms at p95 (ARCH-001) |
-| The same with 200,000 rows without a graph | 25 ms at p95. REQ-021 AC2 applies only when the graphs are built (ADR-017) |
-| Exact search | 100 ms at p95, using all cores (estimate) |
+| Approximate search, effort 5, a full tail of 4,096 rows | 1.0 ms at p99 (ARCH-001) |
+| The same while the node loads at half the rate of REQ-021 AC6 | 3 ms at p99 (REQ-021 AC7) |
+| Exact search | 60 ms at p95, using all cores (estimate) |
 | Recall@10 at effort 5 | 0.95 (REQ-021 AC1) |
-| Building graphs, 8 threads | 12,500 rows per second on average under load |
+| Inserting on the leader | 1,500 rows per second for each index thread |
+| Applying link batches on a follower | 5 µs per row |
+| `open` with a sound checkpoint | 30 s at most (ADR-001 warm-up included) |
 
-**Searching.** A shard of 3 GiB has at most 3 segments of each size from 64 MiB to 1 GiB, and one larger (DES-005). That makes about 10 graphs, and 12 is the budget. In the trial one graph took 0.78 ms at p95. Twelve of them take about 10 ms one after the other, and less on several threads.
+**Searching.** The trial walked one graph of 200,000 rows with 1,244 comparisons at `ef` 128, in 0.50 ms at p50 on full vectors. On codes a comparison costs 123 ns instead of 318 ns. A graph ten times larger needs about a third more comparisons, so a walk costs about 0.2 ms. Scanning a full tail of 4,096 codes adds about 0.2 ms on one thread, or less in tasks.
 
-Two full memtables hold about 42,000 records. At 318 ns each, they take 13 ms on one thread, so they are split into tasks and searched in parallel.
+**Loading.** Each row is inserted once, on the leader. The trial inserted 1,945 rows per second on each thread at 200,000 rows. At 2 million rows a third fewer is expected, which gives the 1,500. A node with 16 cores and 14 index threads then builds about 21,000 rows per second for the shards it leads. Followers spend about 5 µs per row.
 
-An exact search compares 1 million full vectors, 318 s of thread time per 1,000 searches. Comparing vectors is limited by memory, so it may not get faster with every core (estimate).
-
-**Building.** Under a steady load each row is inserted into a graph about 2.5 times. The first merge inserts every row, and each of two later merges inserts three quarters of them. At 5,000 puts per second that is 12,500 rows per second.
-
-The trial reached 1,945 rows per second on each thread, or about 15,600 on 8 threads. Larger graphs are slower, so the margin is small. Full vectors with `ef_construction` 200 would reach about 4,200 and fall behind.
+**Memory on the reference cluster.** 11 million rows of 768 dimensions take about 44 GB on each node, since each node holds a replica of every shard.
 
 ## Testing
 
 | What | Criteria | How |
 |---|---|---|
-| Exact search | REQ-004 AC1, AC2, AC6, AC7, AC9, AC10; REQ-005 AC6 | Against a plain loop over all records, with many equal scores at the k-th place and at the end of a task, deleted records, and the same records in 1 to 8 segments |
-| Recall and effort | REQ-021 AC1, AC4; REQ-004 AC8 | The reference data set at each effort, for each metric |
+| Exact search | REQ-004 AC1, AC2, AC6, AC7, AC9, AC10; REQ-005 AC6 | Against a plain loop over all records, with many equal scores at the k-th place and at the end of a task, and deleted and replaced records |
+| Recall and effort | REQ-021 AC1, AC4; REQ-004 AC8 | The reference data sets at each effort, for each metric |
 | Filters | REQ-006 AC1 to AC6 | Against a plain loop: shares from 0.01% to 100%, one to five conditions, rows of one region, fields that do not exist, and values that differ only in case |
-| Replaced and deleted records | REQ-013 AC2 | Search while records are written, flushed, compacted and split. Each visible record is found by an exact search, and no other |
+| Which rows count | REQ-013 AC2 | Search while records are put, replaced, deleted and split, at many positions. Each visible record is found by an exact search, and no other; a replaced key shows exactly one version |
+| Tail and inserting | REQ-021 AC7; ADR-022 | Writes faster than inserts: the tail stays at its limit, writes wait, and every row in the tail is found |
+| Following the leader | REQ-011 AC9 | A follower's graph equals the leader's after the batches; lost, repeated and reordered batches; a new leader; a restart that asks for names |
+| Concurrent walks and inserts | ADR-021 | Many walks while many threads insert: no walk returns a row that does not count, and recall stays within 0.01 |
+| Rebuild | REQ-021 AC1 | 20% of rows gone, and after a split: recall within 0.01 of a graph built from nothing, searches during the swap |
 | Vectors of zeros | REQ-005 AC4 | Cosine never returns them; the other metrics do |
-| Graph after merges | REQ-021 AC1 | Ten merges in a row with up to 30% of the rows gone; recall stays within 0.01 of a graph built from nothing |
-| Dot product and manhattan | REQ-004 AC8 | Recall with vectors whose magnitudes differ by a factor of 100, and with single very large components |
-| Damaged or wrong files | REQ-009 AC3; ARCH-001 Security | Flip bytes; one refused file for each check, also a link to a row that is not on its level |
+| Dot product and manhattan | REQ-004 AC8 | Recall with magnitudes that differ by a factor of 100, and single very large components |
+| Damaged or wrong batches, files and checkpoints | REQ-009 AC3; Security | Flip bytes; one refused input for each check |
 | Many equal vectors | REQ-004 AC6; REQ-008 AC5 | A million identical vectors and a query equal to them: the deadline holds |
-| Steady load | REQ-021 AC3; ADR-017 | 5,000 puts per second for 30 minutes: rows without a graph stay below 200,000 |
-| Budgets | REQ-021 AC2 | 100 searches per second on the reference cluster, on the virtual machine and in a native image |
+| Steady load | REQ-021 AC3, AC6 | 5,000 puts per second for 30 minutes on one leader: the tail stays under its limit |
+| Budgets | REQ-021 AC2, AC5, AC7 | On the reference cluster (TST-014) |
 
 ## Open questions
 
-- (smari) Confirm building and walking on codes, which adds 25% to the disk space of vectors (proposed). Without them, building does not keep up with REQ-021 AC3 in the trial.
+- (smari) Confirm the numbers for memory and rows (proposed): pieces of 64 MiB, a fifth of the index memory kept free for rebuilds, splitting walks above 2 million rows.
+- (smari) Confirm the numbers for following the leader (proposed): batches each second or 1,000 rows, a wait of 10 s, names in parts of 100,000, three failures before a follower builds itself.
+- (smari) Confirm checkpoints every 10 minutes and every 1 million inserts (proposed).
 - (smari) Confirm the table of `ef` for each effort, and the rule for large k (proposed).
 - (smari) Confirm the numbers for filters (proposed): the estimate of 11 × `ef` ÷ share, and the limit of 4 times that.
-- (smari) Confirm the numbers for building (proposed): 60 s wait after a flush, 30% of rows gone, and 10 minutes until a job goes first.
-- (smari) Confirm the limits (proposed): 10,000 comparisons in a task, 10,000 waiting tasks, a check of the time each 1,000 comparisons, and 100 ms to stop a build.
+- (smari) Confirm the limits (proposed): 10,000 rows in an exact task, 10,000 waiting tasks, a check of the time each 1,000 comparisons, and 100 ms to stop a rebuild.
 - (smari) Confirm 99.9% for the scale under manhattan, 10,000 records of one tie, and the performance budgets (proposed).

@@ -28,13 +28,13 @@ Without a decision, a search walks ten graphs where one would do, and loading sp
 
 Each shard replica keeps one HNSW graph over all its records in off-heap memory, changed in place. The shard's leader builds it, and followers copy the leader's changes.
 
-- **Rows.** Each put that a shard applies gets the next row number of its graph. Apply is deterministic (ADR-005), so a row number means the same record on every replica.
-- **In memory, for each row of 768 dimensions:** the full vector, 3,072 bytes; its code of one byte for each component, 776 bytes (ADR-009); links, 132 bytes with `m` = 16; a row entry of 16 bytes. That is about 4 KiB.
+- **Rows.** Each put that a shard applies becomes a row of its graph. Each replica numbers its rows in its own order; a follower maps the leader's row numbers to its own by key (DES-004).
+- **In memory, for each row of 768 dimensions:** the full vector, 3,072 bytes; its code of one byte for each component, 776 bytes (ADR-009); links, 132 bytes with `m` = 16; a row entry of 24 bytes and the key. That is about 4 KiB.
 - **Walk on codes, score on full vectors.** The walk compares codes. Every score that leaves the shard comes from the full vectors, as before (REQ-005 AC5).
 - **Deletes and replacements** mark the old row gone in a bitmap. A walk passes through gone rows but never returns them. When gone rows pass 20% of the graph (proposed), the leader builds a new graph from the live rows in the background and swaps it in.
 - **Readers take no lock.** A writer fills a link list, then publishes its count with release ordering; a reader reads the count with acquire ordering (ADR-004). A short lock on each row orders writers.
-- **Followers copy the links.** The leader sends its link changes to each follower in batches, at least once a second (proposed). A follower checks a batch and applies it once its own log has applied those rows. ADR-022 says how rows newer than the last batch are searched.
-- **Checkpoints.** Each replica writes its graph to a checkpoint file every 10 minutes (proposed), in blocks with checksums (DES-005). After a restart it loads the checkpoint, then inserts the rows after it. A damaged or missing checkpoint means a build from the records; searches meanwhile go to other replicas.
+- **Followers copy the links.** The leader sends its link changes to each follower in batches, at least once a second (proposed). A follower checks a batch and applies it once its own log has applied those rows. A graph that a rebuild replaces travels as a file (DES-007). ADR-022 says how rows newer than the last batch are searched.
+- **Checkpoints.** Each replica writes its graph to a checkpoint file every 10 minutes (proposed), in blocks with checksums (DES-005). After a restart it makes its rows from the records in storage, and takes their links from the checkpoint by key. A damaged or missing checkpoint means a build from the records; searches meanwhile go to other replicas.
 - **Memory.** Codes, links and row entries must fit in the node's memory for the index. Full vectors stay in memory when they fit too; otherwise they are read through the block cache (ADR-020), and that shard's searches fall outside the targets of REQ-021. The node reports which shards do so.
 - **When even the codes do not fit,** puts to the shard stop as for a full disk (DES-005). The leader hands over to a replica with room, and placement moves shards (DES-008).
 
