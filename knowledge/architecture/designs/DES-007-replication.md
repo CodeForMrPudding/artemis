@@ -2,7 +2,7 @@
 id: DES-007
 type: design
 title: Replication
-status: approved
+status: draft
 owner: smari
 created: 2026-12-16
 links:
@@ -84,6 +84,8 @@ flowchart LR
 | `split` | Shard, epoch, hash position, new shard's id, two new epochs (DES-006) | — | as `changeReplicas` |
 | `returnAllowance` | Shard, epoch, bytes and records wanted | What was given back, with an id | `NotLeader`, `StaleEpoch`, `NoMajority` |
 | `continueFrom` | Shard, new epoch, chosen replica | — | `StaleEpoch` |
+| `rowNames` | Shard, epoch, first row, count | For each of the leader's rows, its key (DES-004) | `NotLeader`, `StaleEpoch` |
+| `graphFile` | Shard, epoch | The leader's graph as a file, read in pieces like a snapshot | `NotLeader`, `StaleEpoch` |
 
 These errors are expected outcomes, so they are checked exceptions. Failures of disk and network stay `IOException` (STD-003 rule 4). `query` turns them into the codes of UX-001. Every `UNAVAILABLE` in this table names the shard in `missing_shards`:
 
@@ -154,7 +156,7 @@ A replica that lost its whole log knows no set until the leader sends it entries
 
 ### Writing
 
-1. The leader checks `RightToServe` and the storage allowance, counting writes that are still under way, and appends the command to its log. Before that, `ShardStore.check` accepts the entry (DES-005), and its `order` lies in the range of the shard: the hash of the key, or for an audit event its time (DES-013).
+1. The leader checks `RightToServe` and the storage allowance, counting writes that are still under way. While the shard's tail of rows not yet in the graph is at its limit, it holds the write here, within its deadline (ADR-022). Then it appends the command to its log. Before that, `ShardStore.check` accepts the entry (DES-005), and its `order` lies in the range of the shard: the hash of the key, or for an audit event its time (DES-013).
 2. It sends the entries and syncs its own log at the same time. Writes that wait together share both, up to 1 MiB or 1 ms (proposed).
 3. A follower checks the new entries with `ShardStore.check` and that the entry before them matches, and appends. It confirms only after the entries are durable under its sync policy. When the leader contradicts an entry the follower already applied, recovery step 11 applies.
 4. An entry of the leader's own term is committed once a majority holds it durably. The leader counts itself only after its own sync.
@@ -162,7 +164,7 @@ A replica that lost its whole log knows no set until the leader sends it entries
 
 ### Elections
 
-A follower that hears no leader for 1 to 2 s (ADR-006) first asks the others whether they would vote for it. A replica says no when it has heard a leader within the shortest election timeout, 1 s (ADR-006). Only with a majority of yes does the follower raise its term, so a cut-off replica does not disturb a working leader.
+A follower that hears no leader for 1 to 2 s (ADR-006) first asks the others whether they would vote for it. A replica says no when it has heard a leader within the shortest election timeout, 1 s (ADR-006). It also refuses the vote itself in that time, except to the target of a handover, because the leader's lease relies on it (ADR-023). Only with a majority of yes does the follower raise its term, so a cut-off replica does not disturb a working leader.
 
 For a full election, defined below, the yes of every current replica is needed instead, and incomplete replicas answer too.
 
@@ -173,13 +175,13 @@ A candidate wins in one of two ways:
 - **Normal election:** it is whole, and the whole replicas that voted for it form a majority.
 - **Full election:** every current replica voted for it, and fewer than a majority of them are `damaged`. Here incomplete replicas count, and the candidate may be one.
 
-A new leader first appends an `Empty` entry of its own term. It serves reads only after that entry is committed.
+A new leader first appends an `Empty` entry of its own term. It serves reads only after that entry is committed and applied; from then on it may answer under its lease.
 
 ### Handing over leadership
 
 The leader hands over when its node loses the serving lease (ADR-005), when a change removes it, or when `cluster` asks. It also does so when its disk is low (DES-005) and another whole replica has space, which replicas report with their heartbeats. It stops taking writes and waits until the target holds every entry of its log. The target must be whole. From this moment the whole handover has one election timeout (ADR-005).
 
-The leader then tells the target to start an election at once. The target skips the question before an election, and the others vote although they just heard a leader. When the time runs out, the old leader stops leading if it has no lease. Otherwise it takes writes again and reports `TargetNotReady`. Waiting writes go to the new leader through `NotLeader`.
+The leader then stops answering under its lease (ADR-023), and tells the target to start an election at once. The target skips the question before an election, and the others vote although they just heard a leader. When the time runs out, the old leader stops leading if it has no lease. Otherwise it takes writes again and reports `TargetNotReady`. Waiting writes go to the new leader through `NotLeader`.
 
 ### Recovery steps
 
@@ -293,13 +295,32 @@ The simulator of ADR-006 and the crash simulator cover these during development,
 
 | Read | Steps |
 |---|---|
-| Key read | The leader notes its commit position. It confirms with a heartbeat that a majority still follows it in its term. It applies up to that position, and reads |
+| Key read or strong search on the leader, with a lease | The leader takes its view, then checks that its lease is still valid (Leader lease below). If it is, it reads or searches that view; otherwise it uses a read index |
+| Key read or strong search on the leader, with a read index | The leader notes its commit position. It confirms with a heartbeat that a majority still follows it in its term. It applies up to that position, and reads |
 | Strong search on a follower | The follower asks the leader for such a confirmed position, waits until it has applied it, and searches |
 | Bounded search | As a strong search, but the follower may use a position that it asked for less than 1 s ago |
 
 **The epoch is checked again at the position that is read.** A read or search may wait while a split or a change of replicas is applied. When the shard's epoch at that position differs from the one in the request, it fails with `StaleEpoch`, naming its own, and `query` repeats it. A newer epoch means the request is behind; an older one means this replica is. Without this, a search would return only half of a shard that was just split, or a key twice.
 
 Reads that arrive while a heartbeat is under way share the next one. An incomplete replica serves no reads, and its answer to a heartbeat does not count.
+
+### Leader lease
+
+The lease of ADR-023, with these rules:
+
+- **Start.** For each heartbeat, the leader notes when it sent it, by a clock that is never set (`System.nanoTime`). When a majority, counting itself, has answered that heartbeat in its term, the lease runs until that time plus 900 ms: 90% of the shortest election timeout (proposed).
+- **The clock of the day.** The leader also notes the clock of the day at the start. If the two clocks have moved apart by more than 100 ms since then (proposed), the lease has ended. This catches a machine that was suspended, as in ADR-007.
+- **Check.** A read or search takes its view first, then compares both clocks with the lease. The check costs well under 1 µs.
+- **End.** The lease ends at once when the leader starts a handover, steps down, sees a higher term, or loses its serving lease (ADR-005). A heartbeat every 200 ms renews it.
+- **Followers** count the shortest election timeout from when the heartbeat arrived, with the same clock. They refuse votes inside it, as Elections says.
+
+### Graph batches and files
+
+`index` on the leader makes link batches (DES-004). This module sends them to each follower as their own message over the node connection (DES-010), never through the log. Each batch names the leader's term and the shard's epoch; a follower drops one from an older term or another epoch.
+
+- At most 4 batches are in flight to each follower (proposed). When a follower does not keep up, the leader drops the batches it has not sent, and the follower later asks for `rowNames` and gets the links of the rows it lacks as the next batches.
+- `graphFile` sends the leader's graph after a rebuild, or to a replica that has none. It goes in pieces of 1 MiB, at the rate DES-008 gives to snapshots.
+- `rowNames` answers from the leader's memory, in parts of at most 100,000 rows (DES-004).
 
 ### Changing replicas
 
@@ -362,7 +383,7 @@ All other replicas of the old group drop their state. Their nodes join again as 
 
 ## Constraints
 
-- ADR-005, ADR-006, ADR-016 and ADR-019 decide the structure.
+- ADR-005, ADR-006, ADR-016, ADR-019 and ADR-023 decide the structure. ADR-021 and ADR-022 decide what this module carries for `index`.
 - STD-003 for code.
 - The log, how it tells an interrupted write from damage, and snapshots are specified in DES-005. Messages between nodes are specified in DES-010.
 
@@ -370,6 +391,7 @@ All other replicas of the old group drop their state. Their nodes join again as 
 
 - **Data:** the log and messages carry keys, vectors, metadata and payloads. Messages travel only over connections of current members (ADR-011).
 - **Sender:** the replica named in a message must belong to the node whose certificate opened the connection, and must be in the group at that epoch. In a heartbeat for many groups, this is checked for each group. A request to start an election must come from the leader of the replica's current term and name that replica as the target.
+- **Graph messages:** a link batch, `rowNames` answer or graph file is accepted only from the leader of the follower's current term, at the current epoch. `index` checks its content before use (DES-004).
 - **Limits:** a heartbeat message covers at most 10,000 groups (proposed). Terms, positions and loss numbers above 2^62 are refused. DES-010 sets the largest size of each message. Every count is compared with the bytes that are left before memory is allocated.
 - **Trust:** Raft assumes that members follow the rules. A member that lies about its mark or term can stop or corrupt the shards it holds. Artemis does not defend against that; the defence is the certificate and node removal.
 - **Protected area:** this module decides durability and consistency. Every change to it needs the review lenses of AGENTS.md.
@@ -388,6 +410,9 @@ A message that fails a check is dropped and counted in a metric.
 | Damage in log or segments | Mark, stop serving, rebuild | `Damaged` |
 | The mark itself cannot be written | The replica stops and reports it to the cluster records. The node logs that the disk must be replaced | `NotServing` |
 | Message from an unknown replica or old epoch | Refused, with the current epoch | `StaleEpoch` |
+| The leader's lease ends, or its clocks disagree | Reads and searches use a read index until a heartbeat renews the lease | Nothing; one round trip longer |
+| Writes outrun the building of the graph | The leader holds new writes at the tail limit (ADR-022) | Writes wait, within their deadline |
+| A follower misses link batches | It asks for `rowNames` and catches up; its tail is longer meanwhile | Nothing |
 
 Every message may be repeated, lost or reordered without harm. Writes are safe to repeat, because putting the same record twice gives the same state (REQ-002 AC9).
 
@@ -405,7 +430,9 @@ Every message may be repeated, lost or reordered without harm. Writes are safe t
 |---|---|
 | Puts on one shard leader | 5,000 per second of 768 dimensions (REQ-021 AC3), in batches of up to 1 MiB |
 | New leader after a failure | Within 5 s at p99, of the 10 s in REQ-011 AC4 |
-| Confirming a read index | 1 ms at p95 on the reference cluster, inside the 3 ms that ARCH-001 gives the network |
+| A read or search under a lease | No message; the check takes under 1 µs |
+| Confirming a read index, without a lease | 0.5 ms at p99 on the reference cluster |
+| Link batches to one follower | About 2 KiB for each inserted row (estimate) |
 | Idle cost | One heartbeat message per pair of nodes each 200 ms, whatever the number of shards |
 | `RaftCore` memory | Under 64 KiB for each idle replica |
 
@@ -426,10 +453,13 @@ Every message may be repeated, lost or reordered without harm. Writes are safe t
 | Success only after a majority; repeated writes | REQ-002 AC8, AC9 | Delay the followers and watch the answer; send the same put and delete twice and compare the replicas |
 | Storage allowance | REQ-019 AC2 | Grant, use up, call back and split an allowance, with a leader change after each step |
 | Checks on messages | REQ-018 AC6, AC7 | One refused message for each check under Security |
-| Write rate | REQ-021 AC3 | A load of 30 minutes on the reference cluster (ADR-017) |
+| Write rate | REQ-021 AC3 | A load of 30 minutes on the reference cluster |
+| Leader lease | REQ-013 AC1, AC2; ADR-023 | The simulator of ADR-006 with clocks that drift by up to 10%, stand still, and jump: no read misses an acknowledged write. A suspended leader, a handover during a read, and a vote asked inside a lease |
+| Graph batches and files | REQ-011 AC9 | Lost, repeated, reordered and old-term batches; a follower that falls behind; a leader change while a graph file travels |
 
 ## Open questions
 
 - (smari) Confirm these values (all proposed): batches of 1 MiB or 1 ms, 64 MiB of waiting writes, and 1 s for a follower to catch up for a read.
 - (smari) Confirm also (proposed): the 1 s lag before a learner may vote, and 1 s to 30 s between questions for terms.
 - (smari) Confirm also (proposed): 10,000 groups in a heartbeat, a comparison with the cluster records every second, and the performance budgets.
+- (smari) Confirm the lease (proposed): 900 ms from the heartbeat's sending, 100 ms of disagreement between the clocks, and 4 link batches in flight.
