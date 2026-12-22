@@ -2,7 +2,7 @@
 id: REQ-013
 type: requirement
 title: Read consistency
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-15
 priority: must

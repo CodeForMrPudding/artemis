@@ -2,7 +2,7 @@
 id: REQ-021
 type: requirement
 title: Search quality and performance targets
-status: draft
+status: approved
 owner: smari
 created: 2026-12-15
 priority: must
@@ -43,7 +43,7 @@ Artemis meets recall and latency targets, and is faster than the compared system
 | Reference data sets | The Cohere sets of VectorDBBench, the open-source benchmark behind Zilliz's public leaderboard: 1 million and 10 million vectors of dimension 768 |
 | Reference cluster | 3 nodes with 3 replicas per shard, each node with 16 processor cores, 128 GiB of memory and an NVMe disk. Every node then holds a full copy of both data sets, with their search graphs |
 | Compared systems | The systems on that leaderboard that can run on the reference cluster, so managed services are left out. Of those, the three with the most searches per second at recall@10 of 0.95 or more. Three bounds the cost. The set is fixed when the measuring of a release starts, and the report names the leaderboard's date and each system's version. No other system counts for AC5 and AC6 |
-| How it is measured | VectorDBBench, run by us against Artemis and each compared system on the same reference cluster, on a fully loaded data set. AC2 and AC5 run with no writes during the searches. AC7 runs them while the last part of the set is written, and measures only while writes run. Each system keeps 3 copies of the data where it can. One that cannot still runs on the same 3 nodes, and the report names its setting |
+| How it is measured | VectorDBBench, run by us against Artemis and each compared system on the same reference cluster, on a fully loaded data set. AC2 and AC5 run with no writes during the searches. AC7 runs them while the last part of the set is written. That run lasts as long as the writes, and every search made during them counts. Each system keeps 3 copies of the data where it can. One that cannot still runs on the same 3 nodes, and the report names its setting |
 | Per processor core | Divided by all the cores of the cluster that the system runs on |
 
 AC2 and AC7 measure latency as VectorDBBench does, with one search at a time. AC5 measures throughput with as many concurrent searches as give the most answers per second.
