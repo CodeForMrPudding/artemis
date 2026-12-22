@@ -21,7 +21,7 @@ links:
   standards: []
   plans: [PLAN-001]
   pipelines: []
-  changes: [CR-004]
+  changes: [CR-004, CR-006]
   code: [tools/arena-trial/ArenaCloseTrial.java, node/build.gradle.kts]
   tests: []
 ---

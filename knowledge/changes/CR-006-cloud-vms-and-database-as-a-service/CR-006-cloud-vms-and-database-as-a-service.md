@@ -21,7 +21,7 @@ links:
   standards: []
   plans: [PLAN-001]
   pipelines: []
-  changes: [CR-004]
+  changes: [CR-004, CR-005]
   code: []
   tests: []
 ---
@@ -96,7 +96,7 @@ Made by smari on 2026-12-22, in conversation: "I accept all five recs, go ahead"
 
 ## Dependencies
 
-None to branch: this CR branches from `master`. CR-005, not yet merged, changes several of the files this CR adds back-links to: REQ-009, REQ-014, REQ-021, UX-002, GUIDE-002, PLAN-001, DES-007 and CR-004. Their `changes:` lines will conflict, so whichever CR merges second is rebased on `master` and keeps both links.
+CR-005 merged on 2026-12-22 (pull request #5), and this branch was rebased on `master` after it, keeping both CRs' links. Nothing else waits.
 
 ## Implementation plan
 
