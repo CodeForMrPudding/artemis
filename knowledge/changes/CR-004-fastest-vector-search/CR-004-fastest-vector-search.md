@@ -13,11 +13,11 @@ stage: pre-development
 handoff:
 links:
   requirements: [REQ-004, REQ-005, REQ-006, REQ-009, REQ-013, REQ-015, REQ-021]
-  decisions: [ADR-001, ADR-003, ADR-004, ADR-005, ADR-008, ADR-009, ADR-014, ADR-017, ADR-020, ADR-021, ADR-022, ADR-023]
-  designs: [ARCH-001, PRD-001, DES-002, DES-003, DES-004, DES-005, DES-007, DES-009, DES-010, DES-011, DES-013]
-  ux: [UX-001]
-  test_specs: [TST-002, TST-003, TST-004, TST-005, TST-013, TST-014]
-  guides: [GUIDE-001]
+  decisions: [ADR-001, ADR-003, ADR-004, ADR-005, ADR-008, ADR-009, ADR-010, ADR-011, ADR-014, ADR-015, ADR-017, ADR-020, ADR-021, ADR-022, ADR-023]
+  designs: [ARCH-001, PRD-001, DES-001, DES-002, DES-003, DES-004, DES-005, DES-006, DES-007, DES-008, DES-009, DES-010, DES-011, DES-013]
+  ux: [UX-001, UX-002]
+  test_specs: [TST-001, TST-002, TST-003, TST-004, TST-005, TST-006, TST-007, TST-008, TST-010, TST-011, TST-013, TST-014]
+  guides: [GUIDE-001, GUIDE-002]
   standards: []
   plans: [PLAN-001]
   pipelines: []
@@ -52,32 +52,34 @@ REQ-021, PRD-001 and REQ-013 were approved; editing them returned each to draft,
 | REQ-015 | Checked, likely unchanged: AC1 asks for latency by operation, which a 2 ms target needs as much as a 20 ms one |
 | UX-001 | Checked, unchanged: search stays strong by default, and REQ-021 AC4 keeps its meaning |
 
-**Pre-development, planned.** Each is reopened only if the targets set here require it.
+**Pre-development, as done.** The plan at intake listed what each item might reopen. The Design direction below says what changed and why; this table gives the outcome for each item.
 
-| Item | Question it reopens |
+| Item | Outcome |
 |---|---|
-| ADR-001 | The virtual machine or a native image in production. CR-003 measured the image at 57 to 68% of the virtual machine for distances in cache |
-| ADR-014, DES-003, TST-003 | Whether the fixed 32-lane order, which gives the same bits on every node, is worth its cost in speed |
-| ADR-009, DES-004, TST-004 | Compressed vectors for the graph walk, with exact scores for the final list; fewer, larger graphs per shard |
-| ADR-020, DES-005 | Whether search graphs and vectors stay in memory instead of a block cache read from disk |
-| ADR-005, DES-007 | How a search gets a fresh enough view without a round trip to the leader |
-| ADR-017 | New records are searched exactly until their segment has a graph. Under heavy writes, that scan adds to every search |
-| ADR-008, ADR-003 | Checked, likely unchanged. Hash partitioning sends every search to every shard, which is why DES-002's fan-out matters. The log-structured engine stays |
-| ADR-004 | Checked, likely unchanged: an index kept in memory still lives off the heap in little-endian form |
-| DES-010 | A call between nodes takes 200 µs at p95. A 2 ms p99 leaves room for one such hop, not several |
-| DES-011 | Histogram buckets start at 0.5 ms, and its overhead sentence measures against the 20 ms budget. Both change with the target |
-| DES-009 | Checked, likely unchanged: 20 ms at p95 is for a change to the cluster records, not a search. The right-to-serve check takes 1 µs |
-| DES-013, TST-013 | The record format of PLAN-001 step 1. It changes only if a compressed copy of the vector is stored in each record. Segments already store vectors apart from the rest of the record (DES-013), so a compressed copy would more likely live in segment files (DES-005) |
-| TST-005 | Storage budgets: `get` 50 µs from the cache and 1 ms from the disk. They change with ADR-020 |
-| TST-002 | Checked, likely unchanged: parsing a statement of 1 KiB takes 20 µs |
-| DES-002 | Fan-out to every shard: the slowest shard sets p99. Hedged requests to a second replica |
-| ARCH-001 | The latency budget of a search, from 20 ms to the new target |
-| TST-014 | A benchmark case for the targets of REQ-021 |
-| PLAN-001 | Step 1 on hold (below); a benchmark step; the order of steps after the decisions |
+| ADR-001 | Amended: production runs on the virtual machine of Oracle GraalVM 25 with the Z collector; no native image |
+| ADR-014, DES-003, TST-003 | The fixed 32 lanes stay. Only lines about a native image changed |
+| ADR-009, ADR-017 | Replaced by ADR-021 and ADR-022 once smari approves; smari then sets them `superseded` |
+| ADR-021, ADR-022, ADR-023 | New: one live graph per shard; inserts right after apply with a small tail; reads under a leader lease |
+| DES-004, TST-004 | Rewritten for the live graph, its tail, link batches, rebuilds and checkpoints |
+| ADR-020, DES-005, TST-005 | Search data stays in memory; segments hold no index files; `storage` calls `applied` |
+| ADR-003 | Amended: graphs live apart from segments and snapshots |
+| ADR-005, DES-007, TST-007 | Strong reads and searches under a lease; graph messages; writes held at the tail limit |
+| DES-002, TST-002 | Strong searches go to leaders, one message per node, with hedging; small records come with the hits |
+| DES-010, TST-010 | Messages for graphs; budgets for one hop at p99 |
+| DES-011, TST-011 | Buckets from 25 µs; metrics for the tail, memory, held writes, reads without a lease and hedges |
+| DES-006, TST-006 | A collection starts with one shard for each node, at most 16 |
+| DES-008, TST-008 | Placement counts memory; leaders spread evenly |
+| DES-001, TST-001 | The node warms up before it reports ready |
+| UX-002, GUIDE-002 | Memory defaults to three quarters and holds the graphs; operators run the virtual machine |
+| ADR-010, ADR-011, ADR-015, DES-013, TST-013 | Lines that asked for a native image removed. The record format does not change |
+| ARCH-001 | Budgets of 2 ms at p99 and 4 ms while loading; the new search path, threads and failures |
+| TST-014 | P-7 to P-11 measure every target of REQ-021 |
+| PLAN-001 | Step 0 done by CR-003; step 1 on hold; a trial opens step 5; new risks |
+| ADR-004, ADR-008, DES-009, UX-001, GUIDE-001 | Checked, unchanged: off-heap little-endian holds for the graph; hash partitioning stays; the cluster records are not on the search path; clients see no change |
 
 **Entry stage:** product, under PIPE-001, because the change sets requirement targets and adds a product goal.
 
-**What does not apply:** no guide changes until a design changes what clients or operators do. GUIDE-001 stays as it is, because search stays strong by default (REQ-013). Code is untouched: the only product code is the stub module `storage` and the start-up of `node`.
+**What does not apply:** GUIDE-001 stays as it is, because search stays strong by default (REQ-013) and clients see no change. The only code this CR changes is the build of `node` (Implementation plan); the modules themselves are built by the steps of PLAN-001.
 
 ## Decisions
 
@@ -140,22 +142,33 @@ The v1 design spends its time in five places. Each move below removes one, and t
 
 ## Implementation plan
 
-Filled in at pre-development.
+This CR designs; the steps of PLAN-001 build the modules, each in its own CR. Its own code is one change, which ADR-001 asks for.
+
+| Step | What changes | Files | Test cases | How to verify locally |
+|---|---|---|---|---|
+| 1 | Drop the native image options from `node`, and run the node with the Z collector | `node/build.gradle.kts`: remove the `graalvmNative` block; add `-XX:+UseZGC` to `applicationDefaultJvmArgs` beside `--add-modules=jdk.incubator.vector` | None new: the existing tests of `storage` and `node` must pass | `gradlew.bat build` passes. `gradlew.bat :node:run` logs "Startup completed", and the log of `-Xlog:gc` names ZGC |
+
+**Traces to:** REQ-021 AC2, through ADR-001.
+
+**Risk and rollback.** The change is small and only affects the build. Rolling back restores the file from `master`; CR-003's native trial in `tools/native-trial` keeps its own options and is not touched.
+
+**Out of plan:** every module of PLAN-001 steps 1 to 14, built later in their own CRs; the trial that opens step 5.
 
 ## Open questions
 
 Questions 1 to 6 of intake and the eight of the product stage were answered by smari on 2026-12-18 (Decisions). smari accepted AC7's split of 90% and 10% on 2026-12-21. PRD-001 keeps one older question, on delivery milestones, which this CR does not touch.
 
+For pre-development, smari decides:
+
+- (smari) **The virtual machine instead of a native image** (ADR-001). This reverses a decision smari approved on 2026-12-18. CR-003's results are the reason.
+- (smari) **The block checksum of CR-003.** On the virtual machine CRC32C runs at about 26 GB per second, so the recommendation changes: keep CRC32C, and drop the move to XXH64.
+- (smari) **Lifting the hold on PLAN-001 step 1.** DES-013 does not change in this CR.
+- (smari) **ADR-009 and ADR-017 become `superseded`** by ADR-021 and ADR-022 when smari approves them.
+- (smari) The numbers marked proposed in the new and changed items, each listed in its own Open questions: the lease, the tail limit, link batches, checkpoints, hedging, first shards, warm-up, memory shares and the budgets.
+
 ## Known to be out of date until pre-development
 
-These linked items still state the old targets. They are changed at pre-development, once REQ-021 is approved:
-
-- ARCH-001: the search budget divides a p95 of 20 ms at 100 searches per second, and the write rate cites REQ-021 AC3.
-- TST-014: P-1 uses 1 million vectors only; P-2 tests a p95 of 20 ms; no case covers AC5, AC6 or AC7. AC7's run on the 1 million set is short, so TST-014 sets a minimum number of searches.
-- ADR-017: "Search speed under heavy writes has no target yet"; AC7 now sets one.
-- ADR-009 and DES-004: both still cite a p95 of 20 ms. DES-004 gives 25 ms at p95 with 200,000 rows without a graph, far above AC7's 4 ms at p99. Shrinking or speeding up the part without a graph is a risk pre-development must resolve.
-
-UX-001 and GUIDE-001 cite only REQ-021 AC4, whose meaning is unchanged, so they stay as they are.
+Resolved at pre-development: ARCH-001, TST-014, ADR-017, ADR-009 and DES-004 now state the targets of REQ-021, or are replaced (Impact assessment). UX-001 and GUIDE-001 stay as they are.
 
 ## Reviews
 
