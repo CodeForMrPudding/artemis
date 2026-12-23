@@ -14,8 +14,8 @@ links:
   plans: [PLAN-001]
   test_specs: [TST-001]
   changes: [CR-002, CR-004, CR-005, CR-006, CR-010]
-  code: []
-  tests: []
+  code: [node/src/main/java/io/artemis/node/Application.java, node/src/main/java/io/artemis/node/NodeReadiness.java]
+  tests: [node/src/test/java/io/artemis/node/ApplicationTest.java]
 ---
 
 ## Purpose

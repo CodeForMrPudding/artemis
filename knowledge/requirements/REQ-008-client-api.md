@@ -18,8 +18,8 @@ links:
   plans: []
   pipelines: []
   changes: [CR-002, CR-010]
-  code: []
-  tests: []
+  code: [observability/src/main/java/io/artemis/observability/LogLine.java, observability/src/main/java/io/artemis/observability/RequestContext.java, observability/src/main/java/io/artemis/observability/Spans.java]
+  tests: [observability/src/test/java/io/artemis/observability/LogLineTest.java, observability/src/test/java/io/artemis/observability/RequestContextTest.java]
 acceptance:
   - AC1: A client can perform every data operation (put, read, delete, search) and every collection operation (REQ-001) over the network, through any instance that serves the client API
   - AC2: Every response carries a request id, and the node's logs for that request carry the same id (REQ-015)

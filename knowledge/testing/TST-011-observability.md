@@ -11,7 +11,7 @@ links:
   designs: [DES-011]
   ux: [UX-002]
   changes: [CR-002, CR-004, CR-010]
-  tests: []
+  tests: [observability/src/test/java/io/artemis/observability/Bench.java, observability/src/test/java/io/artemis/observability/CapturedLogs.java, observability/src/test/java/io/artemis/observability/LogLineTest.java, observability/src/test/java/io/artemis/observability/LogQueueTest.java, observability/src/test/java/io/artemis/observability/MetersTest.java, observability/src/test/java/io/artemis/observability/MonitoringPortTest.java, observability/src/test/java/io/artemis/observability/PortBenchmark.java, observability/src/test/java/io/artemis/observability/PortClient.java, observability/src/test/java/io/artemis/observability/RareLogTest.java, observability/src/test/java/io/artemis/observability/RecordedSpans.java, observability/src/test/java/io/artemis/observability/RequestBenchmark.java, observability/src/test/java/io/artemis/observability/RequestContextTest.java, observability/src/test/java/io/artemis/observability/Scrape.java, observability/src/test/java/io/artemis/observability/SettingsTest.java, observability/src/test/java/io/artemis/observability/SpanQueueTest.java, observability/src/test/java/io/artemis/observability/SpansTest.java, observability/src/test/java/io/artemis/observability/TestLog.java, node/src/test/java/io/artemis/node/ApplicationTest.java, node/src/test/java/io/artemis/node/NodeForTest.java, node/src/test/java/io/artemis/node/NodeReadinessTest.java, node/src/test/java/io/artemis/node/NodeTest.java]
 ---
 
 ## Scope

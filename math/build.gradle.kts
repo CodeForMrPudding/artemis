@@ -22,6 +22,7 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 // `observability` brings Logback, but the cases of TST-003 read the log through RecordingLogs (CR-010).
+// Gradle's own SLF4J in the worker sees the property too and prints that it cannot load the class; the tests can.
 tasks.withType<Test>().configureEach {
     systemProperty("slf4j.provider", "io.artemis.math.RecordingLogs")
 }

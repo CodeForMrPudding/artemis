@@ -18,8 +18,8 @@ links:
   plans: []
   pipelines: []
   changes: [CR-002, CR-006, CR-010]
-  code: []
-  tests: []
+  code: [observability/src/main/java/io/artemis/observability/LogLine.java, observability/src/main/java/io/artemis/observability/TraceEndpoint.java]
+  tests: [observability/src/test/java/io/artemis/observability/LogLineTest.java, observability/src/test/java/io/artemis/observability/MonitoringPortTest.java]
 acceptance:
   - AC1: Every client request, data and administration, is made under a valid credential, sent with the request or bound to its connection; a request without one is rejected with an authentication error and executes nothing
   - AC2: The operator can create and revoke credentials; a revoked credential is rejected within 10 s by every node, except as REQ-012 AC12 allows

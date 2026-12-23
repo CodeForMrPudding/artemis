@@ -107,6 +107,14 @@ Files are under `observability/src/main/java/io/artemis/observability/` unless n
 - `math` depends on `observability` and binds its two numbers to `Meters`. Its tests keep their recording log provider, chosen by the property `slf4j.provider` on `test`, `testWithoutVectorApi` and `performanceTest`, because Logback is now on their class path.
 - The real states of readiness come at step 13. Until then `node` answers `warming up`, the first reason of UX-002, so nothing sends requests to a node that cannot serve them.
 - Timers of the design's periods (once a minute, an hour, a day) take a clock, so tests set the time instead of waiting.
+- **Label values that no design lists.** The `reason` of `artemis_peer_messages_refused_total` names the checks of DES-010 and DES-007: `wrong_cluster`, `not_member`, `old_start`, `bad_start`, `old_records`, `too_large`, `queue_full`, `wrong_sender`, `wrong_epoch`, `bad_message`. Its `kind` is the kind of connection. Steps 7 and 8 may change the list.
+- **Log lines wait for the node id,** since every line must carry it. A start that fails writes them out without it.
+- **A failing output:** the lines stay in the queue and are tried again each second, so drops keep the design's three reasons. Lines not written after the 2 s at the end count as `lines`.
+- **Spans have fixed names and attributes** (`SpanKind`, `SpanAttribute`), so no key, vector or statement can become one.
+- **The trace endpoint** without a path gets OTLP's standard path `/v1/traces`. A failed batch is not sent again; it is dropped and counted.
+- **A request id** may use base32 letters of either case. DES-001 does not say which; step 13 decides.
+- **Errors of the monitoring port** have no body. Micronaut's own page repeats the path that the client sent. A body gets 413, headers above the limit 431, and what is not HTTP 400.
+- `Meters.render` is public, so the tests of other modules can read their metrics.
 
 **Not run at this step:**
 
@@ -139,6 +147,16 @@ Files are under `observability/src/main/java/io/artemis/observability/` unless n
 - (smari) **TST-011 P-2 is out of date.** It asks for 27,000 series in 80 ms; DES-011 says 37,000 in 110 ms, since CR-004 added per-shard families. Its U-18 also names vectors on disk but leaves `artemis_index_vectors_on_disk` out of what it expects. Both documents are approved. Recommended: bring TST-011 in line with DES-011. smari agreed on 2026-12-23; TST-011 is changed and waits for approval.
 - (smari) **PLAN-001's table of moved cases** lacks the rows of Carried to later steps, and TST-003 S-2's deadline at step 5 (CR-008). smari agreed on 2026-12-23; the rows are added and PLAN-001 waits for approval.
 
+- (smari) **A scrape shows values that are one scrape old.** DES-011 answers `/metrics` with the last text and only then renders a new one. With a scrape every 15 s, monitoring sees values 15 s old. Rendering when a scrape finds the text older than 1 s, and answering when that is done, would give fresh values and still cost one render a second. It is built as designed. Recommended: change DES-011 in a small CR.
+- (smari) **The span queue holds about 410 spans a second:** 2,048 every 5 s. At the default rate of 1% and about 6 spans for each request, a node drops spans above roughly 7,000 requests a second. The drops are counted and logged. Recommended: also send when the queue is half full, in the same CR.
+
+- (smari) **A defect in `math`, from CR-008: a kernel can stay about 75 times slower for as long as the node runs.** Found on 2026-12-23, when TST-003 U-17 failed in one full build of three.
+  - **What happens.** `l2` takes about 4,000 ns and makes 37 KB of garbage for each comparison, against 54 ns and none. `manhattan` is alike, and `dot` was slow in one run. It had not recovered after 100,000 calls of 64 rows.
+  - **Why.** The first-stage compiler of Java gives up on `Kernel256`'s methods: "out of virtual registers". They then seem to miss the profile that the optimizing compiler needs. Timing at start decides who is hit.
+  - **Evidence.** A probe in U-17's order was slow in 8 of 8 runs, and the 4 that recorded compiler failures all had them. With `-XX:-TieredCompilation`, 3 of 3 runs were fast, at 52 to 69 ns.
+  - **Until it is fixed,** `gradlew.bat build` can fail in U-17. The test is right and stays as it is. This CR's change to `math` does not touch the kernels.
+  - **Recommended:** a bug-fix CR next, before step 4. It would split each kernel into smaller methods, so that the first stage can compile them.
+
 DES-011 keeps its own questions: its proposed numbers and budgets, the client's `traceparent`, and a setting for the port's address.
 
 ## Reviews
@@ -163,3 +181,38 @@ To smari, 2026-12-23: round 2 of the intake review raised a blocking finding (I2
 smari, 2026-12-23: "yes to both, start building the observability module". Development starts with the plan as it stands, without a third intake round. TST-011 and PLAN-001 are brought in line in this CR.
 
 ## Outcome
+
+**Development,** on branch `cr-010-observability`. PLAN-001 step 3 is built.
+
+| Path | What changed |
+|---|---|
+| `observability` (new) | Metrics: `Meters`, `Counter`, `Histogram`, `Registration`, `MetricCatalogue`, `MetricsText`, `RareLog`. Logs: `LogAppender`, `LogLine`, `LogQueue`, `Logs`, `Utf8Cut`. Traces: `RequestContext`, `Spans`, `Span`, `SpanKind`, `SpanAttribute`, `SpanQueue`, `TraceEndpoint`. The port: `MonitoringServer`, `MonitoringController`, `PortLimits`, `MetricsPage`, `EmptyErrorBody`, `Readiness`. Settings and wiring: `MonitoringConfiguration`, `ObservabilityConfiguration`, `InvalidSettingException`, `NodeIdentity`, `ObservabilityFactory` |
+| `math` | `Kernels.publish(Meters)`; its test tasks choose `RecordingLogs` by the property `slf4j.provider` |
+| `node` | `Application` starts and stops in the order of DES-011; `NodeReadiness`, `NodeFactory`; `logback.xml` names `LogAppender`; `replaceLogbackXml` is off |
+| Links | Code and test paths on REQ-008, REQ-014, REQ-015, REQ-016, REQ-020, REQ-021, DES-001, DES-003, DES-011 and TST-003; they stay approved (AGENTS.md) |
+| TST-011, PLAN-001 | Brought in line with DES-011, as smari agreed on 2026-12-23; both are `draft` until smari approves them |
+
+**Faults that the tests found while building,** each fixed:
+
+- Closing an old gauge removed a newer one of the same name, because Micrometer holds the two for equal. A replica that closes and opens again would have lost its metrics.
+- The first request rendered the metrics on a server thread, so a stuck gauge could block the health probes. The first render now happens before the port opens.
+- A client that reset its connection made Micronaut log an error with a stack. Any host that reaches the port could have flooded the log.
+
+**Checks, 2026-12-23,** on an Intel i5-13600K under Windows 11.
+
+- `gradlew.bat build --rerun-tasks` ran three times; the last passed: 160 tests, 64 in `observability`, none failing or skipped. The first failed in a new test here, which took a garbage collection's metric family for growth; it is fixed. The second failed in TST-003 U-17, the defect under Open questions.
+- `gradlew.bat :observability:performanceTest`, each class in a fresh JVM:
+
+| Case | Budget | Measured at p95 |
+|---|---|---|
+| P-1 counter update | 50 ns | 9 ns |
+| P-1 gauge update | 50 ns | 6 ns |
+| P-1 histogram update | 200 ns | 28 ns |
+| P-1 log line on the caller | 2 µs | 280 ns |
+| P-1 request, not sampled | 5 µs | 398 ns |
+| P-1 request, sampled | 100 µs | 8.9 µs |
+| P-2 `/metrics`, 36,566 series | 110 ms | 54 ms |
+| P-2 `/health/ready` | 1 ms | 202 µs |
+
+- `gradlew.bat :math:performanceTest` still meets every budget of TST-003.
+

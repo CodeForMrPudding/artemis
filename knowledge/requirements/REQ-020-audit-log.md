@@ -18,8 +18,8 @@ links:
   plans: []
   pipelines: []
   changes: [CR-002, CR-010]
-  code: []
-  tests: []
+  code: [observability/src/main/java/io/artemis/observability/LogLine.java, observability/src/main/java/io/artemis/observability/SpanAttribute.java]
+  tests: [observability/src/test/java/io/artemis/observability/LogLineTest.java]
 acceptance:
   - AC1: Every administration operation that changes something (create or drop collection; node join, decommission, cancelled decommission, removal or forced removal; credential, recovery, permission, limit or quota change), every failed authentication and every permission denial is written to the audit log with time, identity, operation, target and outcome; AC4, AC6, AC8 and AC10 state the only exceptions
   - AC2: Audit events never contain secrets, vectors or metadata values

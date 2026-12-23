@@ -18,8 +18,8 @@ links:
   plans: [PLAN-001]
   pipelines: []
   changes: [CR-002, CR-004, CR-005, CR-006, CR-008, CR-009, CR-010]
-  code: [node/build.gradle.kts, math/src/main/java/io/artemis/math/Kernels.java, math/src/main/java/io/artemis/math/Kernel256.java, math/src/main/java/io/artemis/math/Codes.java, math/src/main/java/io/artemis/math/CodesVector.java]
-  tests: [math/src/test/java/io/artemis/math/KernelsBenchmark.java, math/src/test/java/io/artemis/math/CodesBenchmark.java, math/src/test/java/io/artemis/math/KnownAnswersBenchmark.java]
+  code: [node/build.gradle.kts, math/src/main/java/io/artemis/math/Kernels.java, math/src/main/java/io/artemis/math/Kernel256.java, math/src/main/java/io/artemis/math/Codes.java, math/src/main/java/io/artemis/math/CodesVector.java, observability/src/main/java/io/artemis/observability/Meters.java, observability/src/main/java/io/artemis/observability/LogQueue.java, observability/src/main/java/io/artemis/observability/Spans.java]
+  tests: [math/src/test/java/io/artemis/math/KernelsBenchmark.java, math/src/test/java/io/artemis/math/CodesBenchmark.java, math/src/test/java/io/artemis/math/KnownAnswersBenchmark.java, observability/src/test/java/io/artemis/observability/RequestBenchmark.java, observability/src/test/java/io/artemis/observability/PortBenchmark.java]
 acceptance:
   - AC1: On each reference data set, approximate top-10 search under cosine at the default recall-versus-latency setting reaches recall@10 of at least 0.95 against exact search
   - AC2: On the reference cluster, the searches of AC1 sent one at a time, at strong consistency, the default of REQ-013, answer at p99 within 2 ms, measured inside the receiving node from the request received to the answer sent

@@ -18,8 +18,8 @@ links:
   plans: [PLAN-001]
   pipelines: []
   changes: [CR-002, CR-005, CR-006, CR-010]
-  code: [node/src/main/java/io/artemis/node/Application.java, node/src/main/resources/application.yml, storage/src/main/java/io/artemis/storage/StorageConfiguration.java, node/build.gradle.kts]
-  tests: [node/src/test/java/io/artemis/node/NodeTest.java]
+  code: [node/src/main/java/io/artemis/node/Application.java, node/src/main/resources/application.yml, storage/src/main/java/io/artemis/storage/StorageConfiguration.java, node/build.gradle.kts, observability/src/main/java/io/artemis/observability/MonitoringConfiguration.java, observability/src/main/java/io/artemis/observability/ObservabilityConfiguration.java, observability/src/main/java/io/artemis/observability/InvalidSettingException.java]
+  tests: [node/src/test/java/io/artemis/node/NodeTest.java, observability/src/test/java/io/artemis/observability/SettingsTest.java, node/src/test/java/io/artemis/node/ApplicationTest.java]
 acceptance:
   - AC1: A single node started with no peers forms a one-node cluster that serves every operation, with one replica per shard (REQ-011 AC8)
   - AC2: A new cluster forms from 2 or more nodes (proposed) each started with the addresses of the others

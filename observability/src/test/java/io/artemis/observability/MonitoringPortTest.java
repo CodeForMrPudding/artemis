@@ -363,11 +363,12 @@ class MonitoringPortTest {
     @Test
     void doesNotGrowWithUnknownPaths() throws Exception {
         Meters meters = context.getBean(Meters.class);
-        Set<String> before = Scrape.of(meters).types().keySet();
+        Set<String> before = ownSeries(Scrape.of(meters));
         try (ExecutorService pool = Executors.newFixedThreadPool(8)) {
+            List<Future<?>> clients = new ArrayList<>();
             for (int t = 0; t < 8; t++) {
                 int thread = t;
-                pool.submit(() -> {
+                clients.add(pool.submit(() -> {
                     try (PortClient client = new PortClient(port, "127.0.3." + (thread + 1))) {
                         for (int i = 0; i < 1_250; i++) {
                             client.write(PortClient.request("GET", "/client-text-" + thread + "-" + i));
@@ -375,12 +376,22 @@ class MonitoringPortTest {
                         }
                     }
                     return null;
-                });
+                }));
+            }
+            for (Future<?> client : clients) {
+                client.get();
             }
         }
         Scrape after = Scrape.of(meters);
-        assertEquals(before, after.types().keySet());
+        assertEquals(before, ownSeries(after));
         assertFalse(after.text().contains("client-text"));
+    }
+
+    /** Without the meters of the process: a collection during the test may add the family of its pauses. */
+    private static Set<String> ownSeries(Scrape scrape) {
+        Set<String> own = new java.util.TreeSet<>(scrape.series().keySet());
+        own.removeIf(series -> !series.startsWith("artemis_"));
+        return own;
     }
 
     // TST-011 U-17: a port in use.
