@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: pre-development
 entry_step: architecture
-stage: development
+stage: testing
 handoff:
 links:
   requirements: [REQ-009, REQ-021, REQ-014]
@@ -22,7 +22,7 @@ links:
   plans: [PLAN-001]
   pipelines: []
   changes: [CR-004]
-  code: [tools/arena-trial/ArenaCloseTrial.java]
+  code: [tools/arena-trial/ArenaCloseTrial.java, node/build.gradle.kts]
   tests: []
 ---
 
@@ -156,6 +156,8 @@ smari answered the three questions of intake on 2026-12-22 (Decisions), and appr
 | 3 | pre-development | reliability | PD3-6: whether waiters of a failed read get the error at once | DES-005 | advisory | Fixed: after the one retry |
 | 4 | pre-development | all four, one reviewer: the round 3 fixes | PD4-1: verified PD3-1 to PD3-6; no interleaving with a split, a leader change or a lease end serves a wrong or partial answer | REQ-013 AC2; DES-007 | none | No finding |
 | 4 | pre-development | architecture-standards | PD4-2: the repeated checks belong to `replication`, and the text did not say the reopen goes back to it | DES-007 | advisory | Fixed, not reviewed: `index` answers `ViewTooOld`, and `replication` takes a new view with every check of its search path (DES-004, DES-007). Round 4 passed with no blocking findings |
+| 1 | development | all four, one reviewer: commit 10f444d | D1-1: the plan's step is done as written; `JAVA_OPTS` can still lower the limit, since it comes after the script's options and Java takes the last | CR-005 Implementation plan; GUIDE-002 | none | No finding |
+| 1 | development | architecture-standards | D1-2: STD-002 keeps an approved item approved for an added back-link, and does not name a code path in `links.code` | STD-002; AGENTS.md Code rules | advisory | REQ-014 stays approved; the addition is listed under Outcome and in the merge request. The wording of STD-002 is for smari. Round 1 passed with no blocking findings |
 
 ## Approvals
 
@@ -182,3 +184,18 @@ The earlier hand-offs below are kept as the record.
 - **Needed from smari:** a third round limited to the PD2 fixes, or approval of the stage as it stands.
 
 ## Outcome
+
+**Pre-development, approved by smari on 2026-12-22, merged as pull request #5.** ADR-004 amended; DES-001, DES-003, DES-004, DES-005, DES-007, DES-013, UX-002, GUIDE-002, TST-001, TST-004 and TST-005 changed and approved. `tools/arena-trial/ArenaCloseTrial.java` added.
+
+**Development,** on branch `cr-005-off-heap-memory-on-the-jvm-development`, commit 10f444d, pull request #7:
+
+| Path | What changed |
+|---|---|
+| `node/build.gradle.kts` | `-XX:MaxDirectMemorySize=64t` added to `applicationDefaultJvmArgs` (ADR-004) |
+| REQ-014 `links.code` | `node/build.gradle.kts` added, as AGENTS.md asks. A link only, so REQ-014 stays `approved` |
+
+**Checks, 2026-12-22.** `gradlew.bat build` passed. `:node:installDist`; `node.bat` holds the option. Started with `JAVA_OPTS="-XX:+PrintFlagsFinal -Xmx1g"`, the node reported `MaxDirectMemorySize = 70368744177664` from the command line, with the Z collector, and "Startup completed". The rest of TST-001 U-20 waits for the check of DES-001, built in PLAN-001.
+
+**For smari, outside this CR:** STD-002 names back-links, not code paths, as edits that keep an item approved. AGENTS.md asks for code paths in `links.code`. A line in STD-002 would join the two.
+
+No CRs raised.
