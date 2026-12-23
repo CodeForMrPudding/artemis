@@ -1,0 +1,41 @@
+package io.artemis.math;
+
+/**
+ * Arrays for the plain kernels, one set for each thread: a copy of the stored vector, so they
+ * read arrays instead of checking every load from memory, and the 32 lanes in float32 and in
+ * float64. Callers run `math` on fixed pools of platform threads (ARCH-001), so each thread makes
+ * its arrays once, and a comparison allocates nothing. A kernel uses them only during one call.
+ */
+final class Scratch {
+
+    private static final int MAX_DIMENSION = 4096;
+
+    private static final ThreadLocal<Scratch> SCRATCH = ThreadLocal.withInitial(Scratch::new);
+
+    private float[] vector = new float[MAX_DIMENSION];
+    private final float[] lanes = new float[32];
+    private final double[] doubleLanes = new double[32];
+
+    private Scratch() {
+    }
+
+    static Scratch get() {
+        return SCRATCH.get();
+    }
+
+    /** An array at least {@code n} long for the stored vector. */
+    float[] vector(int n) {
+        if (vector.length < n) {
+            vector = new float[n];
+        }
+        return vector;
+    }
+
+    float[] lanes() {
+        return lanes;
+    }
+
+    double[] doubleLanes() {
+        return doubleLanes;
+    }
+}
