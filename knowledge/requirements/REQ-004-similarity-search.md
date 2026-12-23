@@ -17,7 +17,7 @@ links:
   standards: []
   plans: []
   pipelines: []
-  changes: [CR-002, CR-004]
+  changes: [CR-002, CR-004, CR-008]
   code: []
   tests: []
 acceptance:

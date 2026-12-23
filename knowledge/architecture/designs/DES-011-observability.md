@@ -13,7 +13,7 @@ links:
   standards: [STD-003]
   plans: [PLAN-001]
   test_specs: [TST-011]
-  changes: [CR-002, CR-004, CR-006]
+  changes: [CR-002, CR-004, CR-006, CR-008]
   code: [node/src/main/resources/logback.xml]
   tests: []
 ---
