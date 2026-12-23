@@ -7,6 +7,7 @@ dependencyResolutionManagement {
 }
 
 include("storage")
+include("observability")
 include("math")
 include("node")
 
