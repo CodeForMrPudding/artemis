@@ -89,7 +89,7 @@ Artemis has no graphical UI. Its interface specifications (`UX-`) cover the quer
 
 - Build and test: `./gradlew build` (Windows: `gradlew.bat build`) must pass. Java 25, Micronaut 5, on GraalVM VM mode.
 - Follow ARCH-001, the ADRs and the standards (STD-003 for Java). Needing something they do not allow is a design change.
-- Every product code change traces to a requirement: list the REQ ids in the merge request and add the paths to the requirement's `links.code`. Tooling for the knowledge loop under `tools/` traces to its CR instead.
+- Every product code change traces to a requirement: list the REQ ids in the merge request and add the paths to the requirement's `links.code`. Adding a path to `links.code` or `links.tests` keeps an approved item approved, as a back-link does (STD-002); the CR lists it. Tooling for the knowledge loop under `tools/` traces to its CR instead.
 - Implement the tests the test specification defines; each cites its case and criterion, for example `// TST-001 U-3, REQ-002 AC4`.
 - No secrets, credentials or real user data in the repository.
 

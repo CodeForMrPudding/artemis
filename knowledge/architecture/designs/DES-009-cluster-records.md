@@ -2,7 +2,7 @@
 id: DES-009
 type: design
 title: Cluster records
-status: approved
+status: draft
 owner: smari
 created: 2026-12-17
 links:
@@ -218,7 +218,7 @@ stateDiagram-v2
 - **A node without seeds** forms a cluster of one at once (REQ-014 AC1).
 - **Joining:** the leader adds the member with a new number, and with the event `node.join`. The node writes its identity, receives the records as a learner, and is `up` once its shards are ready.
 
-**A member that lost its data directory** has no identity, but the cluster knows its node id as a current member. It gets its old member number back, and the answer says that it had data. The node then treats every replica that the records list for it as `damaged` (DES-007 step 1), also its copy of the records. If it was a voter, it does not vote before it counts again.
+**A member that lost its data directory** has no identity, but the cluster knows its node id as a current member. It gets its old member number back, and the answer says that it had data. The node then treats every replica that the records list for it as `damaged` (DES-007 step 1), also its copy of the records. If it was a voter, it does not vote before it counts again. smari decided on 2026-12-23 that it rejoins on its own, with no operator action (CR-006).
 
 - If the cluster still hears from a node with this id, the join is refused with the reason `node id in use`.
 - A node id that was removed joins as a new member with a new number.
@@ -389,7 +389,6 @@ Every command can be repeated: versions, ids and names make the second one chang
 
 ## Open questions
 
-- (smari) A member that lost its data directory gets its member number back and is filled again, with no operator action (proposed). Or should the operator remove it first?
 - (smari) Confirm the numbers for the records (proposed): a limit of 48 MiB, and texts cut to 256 bytes.
 - (smari) Confirm the times for leases and removals (proposed): a lease of 9 s on the node, and 60 s until a promise runs out.
 - (smari) Confirm the numbers for cluster time and old events (proposed): answers younger than 5 s, and 1 hour more than the steady clock.
