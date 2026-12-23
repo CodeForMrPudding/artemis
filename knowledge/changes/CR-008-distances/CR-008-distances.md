@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-002
 entry_stage: development
 entry_step:
-stage: testing
+stage: done
 handoff:
 links:
   requirements: [REQ-001, REQ-004, REQ-005, REQ-021]
@@ -21,7 +21,7 @@ links:
   standards: [STD-003]
   plans: [PLAN-001]
   pipelines: []
-  changes: [CR-007]
+  changes: [CR-007, CR-009]
   code: [math/src/main/java/io/artemis/math/Codes.java, math/src/main/java/io/artemis/math/CodesVector.java, math/src/main/java/io/artemis/math/DistanceCheckFailedException.java, math/src/main/java/io/artemis/math/DoubleKernel.java, math/src/main/java/io/artemis/math/Kernel.java, math/src/main/java/io/artemis/math/Kernel128.java, math/src/main/java/io/artemis/math/Kernel256.java, math/src/main/java/io/artemis/math/Kernel512.java, math/src/main/java/io/artemis/math/Kernels.java, math/src/main/java/io/artemis/math/KnownAnswers.java, math/src/main/java/io/artemis/math/Layouts.java, math/src/main/java/io/artemis/math/Magnitude.java, math/src/main/java/io/artemis/math/Metric.java, math/src/main/java/io/artemis/math/PlainKernel.java, math/src/main/java/io/artemis/math/PreparedQuery.java, math/src/main/java/io/artemis/math/Scratch.java, math/src/main/java/io/artemis/math/TopK.java, math/src/main/java/io/artemis/math/VectorSupport.java, math/src/main/resources/io/artemis/math/known-answers.txt, math/build.gradle.kts, settings.gradle.kts, tools/math-kernels/generate.py]
   tests: [math/src/test/java/io/artemis/math/Bench.java, math/src/test/java/io/artemis/math/CodesBenchmark.java, math/src/test/java/io/artemis/math/CodesTest.java, math/src/test/java/io/artemis/math/KernelsBenchmark.java, math/src/test/java/io/artemis/math/KernelsTest.java, math/src/test/java/io/artemis/math/KernelsWithoutVectorApiTest.java, math/src/test/java/io/artemis/math/KnownAnswersBenchmark.java, math/src/test/java/io/artemis/math/KnownAnswersTest.java, math/src/test/java/io/artemis/math/MagnitudeTest.java, math/src/test/java/io/artemis/math/MetricTest.java, math/src/test/java/io/artemis/math/RecordingLogs.java, math/src/test/java/io/artemis/math/TestData.java, math/src/test/java/io/artemis/math/TopKTest.java, math/src/test/resources/META-INF/services/org.slf4j.spi.SLF4JServiceProvider]
 ---
@@ -165,4 +165,6 @@ DES-003 keeps its own questions: scores as float64, the limit of 2⁻¹⁰⁰, t
 | P-3 the check while serving | 1 ms | 39 µs |
 | P-3 the choice and check at start, cold | 1 ms | 32 ms: not met (Open questions) |
 
-**CRs to raise:** the budget of P-3 at start, after this CR merges (smari, 2026-12-22).
+**CRs raised:** CR-009, the budget of P-3 at start (smari, 2026-12-22).
+
+**Merged and tested, 2026-12-23.** smari merged the branch as pull request #11. On `main` after the merge, `gradlew.bat build` passes: 89 tests, none failing or skipped. P-3 at start stays not met until CR-009 changes its budget. The CR is done; its `status` stays `draft` until smari approves it.
