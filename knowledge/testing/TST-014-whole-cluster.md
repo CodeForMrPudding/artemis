@@ -2,7 +2,7 @@
 id: TST-014
 type: test-spec
 title: The whole cluster — test specification
-status: approved
+status: draft
 owner: smari
 created: 2026-12-18
 links:
@@ -68,6 +68,12 @@ Each flow lists its criteria in UX-001 and UX-002; the use case of a flow covers
 | REQ-021 AC5 | P-9 |
 | REQ-021 AC6 | P-10 |
 | REQ-021 AC7 | P-11 |
+| REQ-021 AC8 | P-12 |
+| REQ-021 AC9 | P-13 |
+| REQ-021 AC10 | P-14 |
+| REQ-021 AC11 | P-15 |
+| REQ-021 AC12 | P-16 |
+| REQ-009 AC10 | P-16 |
 
 ## Unit
 
@@ -142,6 +148,13 @@ Targets of REQ-021 and budgets of ARCH-001, on the reference cluster of REQ-021:
 | P-9 | More searches per second per processor core than each compared system, at recall@10 of 0.95 or more | Each reference data set; for each system, the concurrency that gives it the most searches per second; 3 copies where the system can keep them | Met (REQ-021 AC5). The report names the leaderboard's date, each system's version and settings |
 | P-10 | More vectors loaded per second per processor core than each compared system | Each reference data set, from empty until the system reports it ready to search; Artemis at its default sync policy; each other system acknowledging only after a sync to disk, by its documented setting or else its most durable one | Met (REQ-021 AC6). The report names each system's setting |
 | P-11 | p99 within 4 ms and recall@10 of 0.95 or more while loading | The first 90% of each data set loaded; the rest written at half the whole cluster's rate of P-10, while VectorDBBench sends one strong search at a time. Recall against exact search over the records acknowledged before each search. Runs are repeated from a fresh load until together they hold at least 10,000 searches (proposed), and the p99 is taken over all of them | Met (REQ-021 AC7) |
+| P-12 | p99 within 2 ms inside the receiving node, in one zone (REQ-021 AC8) | The cloud reference cluster in one zone, each reference data set fully loaded, `lease-reads` at `auto` | Met |
+| P-13 | More searches and more vectors loaded per second per virtual processor than each compared system (AC9) | As P-9 and P-10, on the cloud reference cluster in one zone | Met |
+| P-14 | p99 within 4 ms over three zones (AC10, proposed) | The cloud reference cluster with one machine in each of three zones | Met; the report gives the round trip between each pair of zones |
+| P-15 | Loading on network disks at no less than half the rate of P-13 (AC11, proposed) | As P-13, with the provider's network disks | Met; the report names the disk type |
+| P-16 | A zone lost (AC12), and a machine whose local disk comes back empty (REQ-009 AC10) | Load as P-14, then every machine of one zone stopped; separately one machine stopped and started | No acknowledged write lost; every shard serves again after failover; the empty machine rejoins and is copied again |
+
+P-12 to P-16 run on AWS (CR-006). They need an account and a budget from smari, and run when TST-014 runs for v1. Until then, the cloud budgets of ARCH-001 stay proposed.
 
 ## Use cases
 

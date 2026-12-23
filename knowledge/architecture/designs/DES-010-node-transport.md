@@ -2,7 +2,7 @@
 id: DES-010
 type: design
 title: Messages between nodes
-status: approved
+status: draft
 owner: smari
 created: 2026-12-17
 links:
@@ -230,6 +230,7 @@ All budgets are proposed, on the reference cluster of REQ-021.
 |---|---|
 | A call that does nothing, round trip | 200 µs at p95, 300 µs at p99 |
 | A search message to one node and its answer of k = 10 hits, the search itself not counted | 0.4 ms at p99 (ARCH-001) |
+| The same between two zones of the cloud reference cluster | 2.0 ms at p99 (ARCH-001, proposed) |
 | Link batches for 5,000 inserts per second | About 10 MiB per second to each follower (estimate) |
 | Log entries for 5,000 puts per second of 3 KiB | 16 MiB per second to each follower, under 5% of a core |
 | Heartbeats of 10,000 groups to one node | One message of about 400 KiB every 200 ms |

@@ -2,7 +2,7 @@
 id: ADR-023
 type: decision
 title: Serve strong reads and searches from the shard leader under a lease
-status: approved
+status: draft
 owner: smari
 created: 2026-12-21
 decided: 2026-12-22
@@ -33,17 +33,25 @@ A shard's leader holds a read lease, and answers key reads and strong searches u
 - **Clocks.** The lease uses a clock that is never set. The leader also compares the clock of the day, as ADR-007 does. When the two have moved apart by more than 100 ms (proposed), for example after the machine was suspended, the lease has ended.
 - **View first.** The view is the leader's applied state. A leader applies an entry before it acknowledges it (DES-007), so the view holds every acknowledged write. The leader takes its view, then checks its lease; a pause between the two cannot serve old data.
 - **A new leader** answers under its lease only after it has applied the first entry of its own term. Until then, and whenever the lease has ended, it uses the read index of ADR-005.
+- **Only where the clocks can be trusted (CR-006).** A lease is safe only if the leader's clocks count the time the machine was paused. On a virtual machine the provider may pause it, and both clocks may stand still meanwhile; whether they do is unsettled for current hypervisors. smari chose on 2026-12-22 that safety comes first:
+  - the setting `artemis.replication.lease-reads` is `auto` by default, `on` or `off`;
+  - `auto` uses leases on a physical machine and the read index on a virtual one. A node that cannot tell counts as virtual;
+  - `on` is for an operator who knows the machines' clocks keep counting across a pause (GUIDE-002).
+- **A read index that hides behind the search.** Without a lease, the leader notes its commit position and takes its view, then searches while it confirms with a majority. It answers only once the confirmation succeeds (DES-007). The round trip then costs only the part longer than the search.
 - **Followers** still answer strong searches with a read index. `query` sends a search there when a leader is slow (DES-002). The follower's read index also asks the leader, so this helps when the leader's search is slow, not when the leader is cut off. A leader that is cut off gives `UNAVAILABLE` until a new leader is elected (REQ-011 AC4).
 
 ## Options considered
 
 - **Leader lease** — chosen. A strong read costs nothing beyond the hop to the leader. Raft's author describes it (Ongaro, 2014, section 6.4.1), and other Raft databases use it.
-- **A read index for every batch (ADR-005 as it was)** — needs no assumption about clocks. Rejected as the default: a round trip to a majority for each batch, which REQ-021 AC2 cannot afford at p99.
+- **A read index for every batch (ADR-005 as it was)** — needs no assumption about clocks. Rejected as the default on trusted clocks: a round trip to a majority for each batch, which REQ-021 AC2 cannot afford at p99. On virtual machines it is the default since CR-006, run alongside the search.
+- **Leases everywhere, with a warning for providers that pause machines** — fastest. Rejected in CR-006: an operator who misses the warning gets a stale answer after a pause, which PRD-001 principle 3 rules out.
+- **A signal from the hypervisor that the machine was paused** — newer Linux kernels can expose one (`vmclock`). Kept for later: it is not on every machine yet.
 - **Searches on any replica, which follows the leader's commit position** — spreads load. Rejected: a follower cannot know it is current without asking the leader, so it is no faster than a read index.
 
 ## Consequences
 
-- Strong reads and searches now depend on clocks running at nearly the same rate. The 10% margin covers drift; a clock that stands still is caught by comparing the clock of the day.
+- Strong reads and searches under a lease depend on clocks running at nearly the same rate. The 10% margin covers drift; one clock that stands still is caught by comparing the clock of the day. Both standing still is not caught, which is why virtual machines use the read index by default.
+- On a virtual machine a strong search costs the longer of the search and one round trip to a majority. Within one zone that round trip is shorter than the search; across zones it is longer (ARCH-001).
 - Leaders answer most searches, so placement spreads leaders evenly over the nodes (DES-008).
 - An election waits for any lease to run out, as it already waits for the shortest election timeout.
 - The deterministic tests of ADR-006 gain cases for clocks: drift up to the margin, a suspended machine, and a handover during a read (TST-007).
@@ -51,3 +59,4 @@ A shard's leader holds a read lease, and answers key reads and strong searches u
 ## Open questions
 
 - (smari) Confirm the lease at 90% of the shortest election timeout, and 100 ms between the clocks (proposed).
+- How a node tells a virtual machine from a physical one is in DES-007.

@@ -2,7 +2,7 @@
 id: TST-010
 type: test-spec
 title: Messages between nodes — test specification
-status: approved
+status: draft
 owner: smari
 created: 2026-12-18
 links:
@@ -10,7 +10,7 @@ links:
   requirements: [REQ-008, REQ-011, REQ-012, REQ-014, REQ-018, REQ-021]
   designs: [DES-010]
   ux: [UX-002]
-  changes: [CR-002, CR-004]
+  changes: [CR-002, CR-004, CR-006]
   tests: []
 ---
 
@@ -43,6 +43,7 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | REQ-018 AC7 | U-3, U-4, U-4b, F-1 |
 | REQ-021 AC3 | P-3 |
 | REQ-021 AC2 | U-16 |
+| REQ-021 AC10 | P-5 |
 
 ## Unit
 
@@ -105,6 +106,7 @@ Budgets of DES-010 (proposed), on the reference cluster.
 | P-2 | Heartbeat delay 50 ms at p99, also with a follower that stopped reading; heartbeats of 10,000 groups in one message of about 400 KiB each 200 ms | 10,000 groups to one node | Within the budgets |
 | P-3 | Entries for 5,000 puts per second: 16 MiB per second to each follower, under 5% of a core | REQ-021 AC3 load | Within the budget |
 | P-4 | A snapshot at 50 MiB per second: under 10% of a core on each side | One move | Within the budget |
+| P-5 | A search message between two zones and its answer of k = 10: 2.0 ms at p99 (proposed) | The cloud reference cluster over three zones (TST-014 P-14) | Within the budget |
 
 ## Use cases
 

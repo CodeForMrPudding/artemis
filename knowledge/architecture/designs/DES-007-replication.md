@@ -2,7 +2,7 @@
 id: DES-007
 type: design
 title: Replication
-status: approved
+status: draft
 owner: smari
 created: 2026-12-16
 links:
@@ -299,7 +299,7 @@ The simulator of ADR-006 and the crash simulator cover these during development,
 | Key read or strong search on the leader, with a lease | The leader takes its view, then checks that its lease is still valid (Leader lease below). If it is, it reads or searches that view; otherwise it uses a read index |
 | Key read or strong search on the leader, with a read index | The leader notes its commit position. It confirms with a heartbeat that a majority still follows it in its term. It applies up to that position, and reads |
 | Strong search on a follower | The follower asks the leader for such a confirmed position, waits until it has applied it, and searches |
-| Bounded search | As a strong search, but the follower may use a position that it asked for less than 1 s ago |
+| Bounded search | As a strong search, but the follower may use a position that it asked for less than 1 s ago. Without leases on the node (Leader lease), its clock cannot judge that age, so it asks each time, alongside its search |
 
 **The epoch is checked again at the position that is read.** A read or search may wait while a split or a change of replicas is applied. When the shard's epoch at that position differs from the one in the request, it fails with `StaleEpoch`, naming its own, and `query` repeats it. A newer epoch means the request is behind; an older one means this replica is. Without this, a search would return only half of a shard that was just split, or a key twice.
 
@@ -308,6 +308,19 @@ The simulator of ADR-006 and the crash simulator cover these during development,
 Reads that arrive while a heartbeat is under way share the next one. An incomplete replica serves no reads, and its answer to a heartbeat does not count.
 
 ### Leader lease
+
+**When a leader uses its lease** (ADR-023, CR-006). The setting `artemis.replication.lease-reads` decides it on each node:
+
+| Value | Leases are used |
+|---|---|
+| `auto` (default) | On a physical machine only. A node is virtual when Linux lists the `hypervisor` flag in `/proc/cpuinfo`, or `/sys/hypervisor/type` names one, or `/sys/class/dmi/id/sys_vendor` names a known provider. A node that cannot read these counts as virtual |
+| `on` | Always: for machines whose clocks keep counting across a pause (GUIDE-002) |
+| `off` | Never |
+
+The node logs its choice at start, and `GetClusterStatus` shows it for each node. Without a lease, every key read and strong search on the leader uses the read index below, and a bounded search on a follower asks the leader each time (Reads).
+
+**The read index alongside the search.** The leader notes its commit position C, and takes its view at its applied position, which is at least C once it has applied C. It then searches, and meanwhile confirms with a heartbeat that a majority still follows it in its term. It answers only when both are done; a failed confirmation discards the result and answers `NotLeader`. Reads that arrive while a heartbeat is under way share the next one, as now. A follower that asks the leader for a position does the same: it searches its view meanwhile, and searches again when its view is older than the position the leader gives.
+
 
 The read lease of ADR-023, with these rules. It is not the serving lease of ADR-007.
 

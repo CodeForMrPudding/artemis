@@ -2,7 +2,7 @@
 id: GUIDE-002
 type: guide
 title: Operator guide and runbooks
-status: approved
+status: draft
 owner: smari
 created: 2026-12-18
 links:
@@ -36,6 +36,19 @@ UX-002 is the full contract: every setting, operation, state and message. This g
    | Monitoring, `artemis.monitoring.port` | 9090 | Your monitoring hosts and load balancers only. It has no credential and no TLS, and shows node ids, shard ids and counts; keep it on a private network |
 
 6. **Floods:** a node limits connections and handshakes from each address, but many addresses together can still fill it. Put the client port behind a firewall or load balancer that limits them, and keep a path for operators that bypasses it.
+
+### Run on cloud virtual machines
+
+The targets of REQ-021 are measured on three AWS `i4i.4xlarge` machines (AC8 to AC12, proposed). Each has 16 virtual processors, 128 GiB and a local NVMe disk.
+
+1. **Local disks are instance storage.** Their data survives a reboot, but not a stop, nor the failure of the host (REQ-009 AC10). Durability then rests on the replicas:
+   - never stop more than one machine at a time; reboot instead of stopping when you only need a restart;
+   - when a machine's disk comes back empty, treat it as a replaced disk (Replace a failing disk), and wait until `under_replicated_shards` is 0 before you touch the next machine;
+   - keep the machines on distinct hosts, for example with a placement group of the `spread` kind.
+2. **Zones.** Set `artemis.cluster.failure-domain` to each machine's zone. With one machine in each of three zones, the loss of a zone loses no acknowledged write (REQ-021 AC12). Searches are faster with all three in one zone (AC8) than spread (AC10), since leaders sit in other zones.
+3. **Clients** reach a node in their own zone first, for example through a load balancer that prefers the zone.
+4. **Clocks and leases.** Keep `artemis.replication.lease-reads` at `auto`: on a virtual machine each strong read is confirmed with a majority, alongside the search. Set `on` only if your provider documents that a machine's clocks keep counting while it is paused for maintenance or moved. Run the provider's time service, such as Amazon Time Sync, through `chrony`.
+5. **Network disks,** such as AWS EBS, are supported and durable, and load more slowly (AC11). Use the type with the lowest sync latency your budget allows.
 
 ### Make certificates
 

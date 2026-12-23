@@ -2,7 +2,7 @@
 id: ARCH-001
 type: design
 title: Artemis architecture
-status: approved
+status: draft
 owner: smari
 created: 2026-12-16
 links:
@@ -174,6 +174,7 @@ Any node serves any client, so a load balancer may spread connections over all n
 - STD-003 for code.
 - Every file and message format has a version number. A node refuses a version it does not know and names it.
 - Rolling upgrades are out of scope (REQ-014), so all nodes run the same version.
+- **Open to a database service (PRD-001 principle 6).** Every design review checks that the design keeps the four things of PRD-001's Later direction possible. A design that closes one off is a finding.
 
 ## Security
 
@@ -226,6 +227,18 @@ The budgets below divide REQ-021 AC2, a search p99 of 2 ms inside the receiving 
 
 While data loads at half the rate of AC6, the shard search may take 3 ms, which keeps the whole within the 4 ms of AC7.
 
+**On the cloud reference cluster** (REQ-021 AC8 to AC12, CR-006). Its nodes are virtual, so leaders use the read index by default, alongside the search (ADR-023, DES-007). A shard's part then costs the longer of its search and one round trip to a majority.
+
+| Part | One zone (AC8), p99 | Three zones (AC10), p99 |
+|---|---|---|
+| `api` and `query` | 0.3 ms | 0.3 ms |
+| Network to the other nodes' leaders and back | 0.4 ms | 2.0 ms |
+| Shard search, or the read index if longer | 1.0 ms | 1.5 ms |
+| Reserve | 0.3 ms | 0.2 ms |
+| Whole | 2.0 ms | 4.0 ms |
+
+All are proposed. Published tests put a round trip between AWS zones at about 0.5 to 1.6 ms, depending on the pair of zones; within a zone it is shorter than the search. TST-014 measures both on the cloud reference cluster.
+
 A put at the default sync policy has no latency requirement. Each shard leader takes at least 5,000 puts per second (REQ-021 AC3), and loading is compared per core with other systems (AC6). Loading is as fast as the leaders build graphs (ADR-022).
 
 ## Testing
@@ -244,4 +257,5 @@ The test specifications planned in CR-002 cover each criterion by number.
 ## Open questions
 
 - (smari) Confirm the division of the 2 ms search budget (proposed).
+- (smari) Confirm the budgets of the cloud reference cluster (proposed), once TST-014 has measured them.
 - (smari) A reference cluster of 3 nodes, each with 16 cores and 128 GiB, is needed to check REQ-021. Where will those tests run?

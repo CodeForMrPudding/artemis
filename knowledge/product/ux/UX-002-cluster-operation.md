@@ -2,7 +2,7 @@
 id: UX-002
 type: ux
 title: Cluster operation — interface specification
-status: approved
+status: draft
 owner: smari
 created: 2026-12-15
 links:
@@ -106,7 +106,8 @@ Settings come from the node's `application.yml` and environment variables, where
 | `artemis.cluster.address` | `0.0.0.0:7701` | Address and port for other nodes (ADR-011) |
 | `artemis.cluster.advertised-address` | the host name with the port of `artemis.cluster.address` | Address that other nodes use to reach this node |
 | `artemis.cluster.seeds` | empty | Addresses of existing nodes; a node with no seeds and no earlier membership forms its own one-node cluster |
-| `artemis.cluster.failure-domain` | empty | Label such as a zone; replicas are spread as evenly as possible over the labels (REQ-011 AC10) |
+| `artemis.cluster.failure-domain` | empty | Label such as a zone; replicas are spread as evenly as possible over the labels (REQ-011 AC10). Searches prefer replicas with the node's own label (DES-002) |
+| `artemis.replication.lease-reads` | `auto` | `auto`, `on` or `off`. `auto` lets leaders answer under a lease on a physical machine only; a virtual machine confirms each read with a majority instead (ADR-023). Set `on` only where the machine's clocks keep counting while the provider pauses it |
 | `artemis.cluster.replication-factor` | `3` | Configured replicas per shard, an odd number from 1 to 7. Read once, when the cluster forms, and fixed from then on (proposed); afterwards a node with a different value logs a warning and uses the cluster's. With fewer members than this, shards have one replica per member (REQ-011 AC8) |
 | `artemis.rebalance.max-rate-mib-per-s` | `50` | Data movement limit per node (REQ-012 AC4) |
 | `artemis.rebalance.settle-minutes` | `5` | How long an imbalance must last before moves start (REQ-012 AC6) |
@@ -127,7 +128,7 @@ All need cluster admin, except that `admin` on a collection also allows `GrantPe
 
 | Operation | Request fields | Success response fields |
 |---|---|---|
-| `GetClusterStatus` | — | `nodes[]`: `id`, `address`, `state` (`joining`, `up`, `down`, `leaving`), `failure_domain`, `replica_count`, `data_bytes`; `shard_count`, `configured_replicas`, `effective_replicas`, `under_replicated_shards` (fewer replicas than configured), `unavailable_shards` (no majority of replicas up and undamaged, so no writes), `damaged_shards` (a replica offline because it is damaged), `shards_sharing_domain`, `problem_shards[]` (each under-replicated, unavailable or damaged shard: `shard`, `collection`, `nodes[]`, `problems[]`; at most 1000), `problem_shards_truncated` (true when there are more), `cluster_records` (`ok`, or `no_majority`), `rebalance`: `moves_in_progress`, `bytes_remaining` |
+| `GetClusterStatus` | — | `nodes[]`: `id`, `address`, `state` (`joining`, `up`, `down`, `leaving`), `failure_domain`, `lease_reads` (`on` or `off`, as the node chose at start), `replica_count`, `data_bytes`; `shard_count`, `configured_replicas`, `effective_replicas`, `under_replicated_shards` (fewer replicas than configured), `unavailable_shards` (no majority of replicas up and undamaged, so no writes), `damaged_shards` (a replica offline because it is damaged), `shards_sharing_domain`, `problem_shards[]` (each under-replicated, unavailable or damaged shard: `shard`, `collection`, `nodes[]`, `problems[]`; at most 1000), `problem_shards_truncated` (true when there are more), `cluster_records` (`ok`, or `no_majority`), `rebalance`: `moves_in_progress`, `bytes_remaining` |
 | `DecommissionNode` | `node_id` | `node_id`, `replicas_remaining`, `safe_to_remove`, `waiting_reason` (empty while it makes progress) |
 | `CancelDecommission` | `node_id` of a `leaving` node | — |
 | `RemoveNode` | `node_id` of a `down` node, `confirmation` (optional, from a refused call) | `shards_at_risk[]` and `cluster_records_at_risk` as confirmed; empty and false when nothing could be lost |

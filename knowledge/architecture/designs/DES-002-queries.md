@@ -2,7 +2,7 @@
 id: DES-002
 type: design
 title: Queries
-status: approved
+status: draft
 owner: smari
 created: 2026-12-17
 links:
@@ -13,7 +13,7 @@ links:
   standards: [STD-003]
   plans: [PLAN-001]
   test_specs: [TST-002]
-  changes: [CR-002, CR-004]
+  changes: [CR-002, CR-004, CR-006]
   code: []
   tests: []
 ---
@@ -173,9 +173,9 @@ Without the flag, and for reads and searches, the answer follows the last thing 
 | `strong` (default) | The shard's leader, which answers under its lease (ADR-023). A whole follower only as a hedge, or when the leader fails; it confirms a read position with the leader (DES-007) |
 | `bounded` | Any whole replica. It decides itself whether its read position is younger than 1 s, and asks the leader otherwise (REQ-013 AC3; DES-007) |
 
-For a bounded search, and among followers, the node prefers the replica on its own node. Next it prefers the one with the shortest tail of rows not yet in its graph, from the readiness table (ADR-022). Last, it takes the one with the fewest of its searches still open.
+For a bounded search, and among followers, the node prefers the replica on its own node. Next it prefers one in its own failure domain, such as its zone (`artemis.cluster.failure-domain`), since a hop between zones costs more (ARCH-001). Then it prefers the one with the shortest tail of rows not yet in its graph, from the readiness table (ADR-022). Last, it takes the one with the fewest of its searches still open.
 
-**Hedging.** When a leader has not answered a strong search after the hedge delay, the node sends the same shard's part to a whole follower on another node. The first answer counts, and the other is cancelled. The delay is the p95 of that leader's answers over the last 10 s, and at least 0.5 ms (proposed). At most 10% of a node's searches are hedged in any second (proposed), so a slow cluster is not loaded twice.
+**Hedging.** When a leader has not answered a strong search after the hedge delay, the node sends the same shard's part to a whole follower on another node, preferring one in its own failure domain. The first answer counts, and the other is cancelled. The delay is the p95 of that leader's answers over the last 10 s, and at least 0.5 ms (proposed). At most 10% of a node's searches are hedged in any second (proposed), so a slow cluster is not loaded twice.
 
 **When a shard fails:**
 

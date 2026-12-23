@@ -14,9 +14,9 @@ handoff:
 links:
   requirements: [REQ-009, REQ-011, REQ-014, REQ-015, REQ-016, REQ-017, REQ-019, REQ-021, REQ-024, REQ-010, REQ-012, REQ-013, REQ-023, REQ-025]
   decisions: [ADR-001, ADR-007, ADR-023, ADR-019, ADR-020]
-  designs: [ARCH-001, PRD-001, DES-008, DES-010, DES-005, DES-007, DES-009, DES-011]
+  designs: [ARCH-001, PRD-001, DES-008, DES-010, DES-005, DES-007, DES-009, DES-011, DES-002]
   ux: [UX-002]
-  test_specs: [TST-014, TST-007, TST-009]
+  test_specs: [TST-014, TST-007, TST-009, TST-002, TST-010]
   guides: [GUIDE-002]
   standards: []
   plans: [PLAN-001]
@@ -94,29 +94,54 @@ Made by smari on 2026-12-22, in conversation: "I accept all five recs, go ahead"
 
 **At the product stage:** REQ-021 gains AC8 to AC12 and the terms of the cloud reference cluster. REQ-009 gains AC10: on instance storage, durability rests on the replicas. PRD-001 gains the service builder as a later user, principle 6 and the section Later direction.
 
+Made by smari on 2026-12-22, in conversation, at the start of pre-development: "I accept".
+
+| Question | Decision |
+|---|---|
+| Leases on virtual machines | Safe by default: `artemis.replication.lease-reads` at `auto` uses the read index on a virtual machine. An operator who knows the clocks keep counting across a pause sets `on`. A signal from the hypervisor (`vmclock`) is kept for later |
+| The network across zones | 2.0 ms at p99 in ARCH-001's budget for AC10 (proposed) |
+| Measuring on AWS | Pre-development designs from published figures, and keeps the numbers proposed. TST-014 measures them once smari gives access |
+
+## Design (pre-development)
+
+Research at the start of the stage changed one assumption. A lease is safe only if the leader's clocks count the time its machine was paused. Whether a virtual machine's clocks do is unsettled: kernel and QEMU developers still debate it, and nothing definite was found for AWS Nitro. Third-party tests put a round trip between AWS zones at about 0.5 to 1.6 ms.
+
+The read index then needs to be cheap. The leader now searches while it confirms with a majority, and answers once both are done (DES-007). Within one zone the round trip is shorter than the search, so AC8's 2 ms holds without a lease.
+
+| Item | Outcome |
+|---|---|
+| ADR-023 | Amended: leases only where clocks can be trusted; the read index alongside the search; the options weighed |
+| DES-007 | The setting and how a node tells a virtual machine; the read index alongside the search; bounded searches ask the leader when the node has no lease |
+| ARCH-001 | Budgets of the cloud reference cluster, one zone and three; PRD-001's four things as a check for every design review |
+| DES-010 | A search message between zones: 2.0 ms at p99 (proposed) |
+| DES-002 | Bounded searches and hedges prefer the node's own failure domain |
+| DES-005 | Syncs on network disks, measured by TST-014 |
+| UX-002 | The setting `artemis.replication.lease-reads`; `lease_reads` for each node in `GetClusterStatus`. A machine whose local disk comes back empty rejoins as a replaced disk, with no new command |
+| GUIDE-002 | A new task, Run on cloud virtual machines: instance storage, zones, clients, clocks and leases, network disks |
+| TST-007 | U-28, U-29, P-6 |
+| TST-002 | U-31 |
+| TST-010 | P-5 |
+| TST-014 | P-12 to P-16, run on AWS once smari gives access |
+| ADR-007, DES-009 | Checked, unchanged: the serving lease guards membership, and without a read lease every read is confirmed by a majority, which a paused node cannot reach |
+| DES-008 | Checked, unchanged: failure domains already hold one replica in each zone, and leaders spread evenly over the nodes |
+| ADR-001, ADR-020, DES-011, ADR-019 | Checked, unchanged: the virtual machine of Java runs the same on cloud machines; the cache does not change; metering for each customer is a later design, which PRD-001's check keeps open |
+| PLAN-001 | Checked, unchanged: milestone E already asks for every case of TST-014, which now holds the cloud runs |
+| REQ-021 | Unchanged: AC10 and AC11 stay proposed until TST-014 measures them |
+
 ## Dependencies
 
 CR-005 merged on 2026-12-22 (pull request #5), and this branch was rebased on `master` after it, keeping both CRs' links. Nothing else waits.
 
 ## Implementation plan
 
-Filled in at pre-development.
+Not needed. This CR changes requirements and designs only; the modules are built by the steps of PLAN-001, each in its own CR, against these designs. After the stage merges, the CR is checked by the validator and moves to done.
 
 ## Open questions
 
-Each has a recommendation, for smari to accept or change.
+smari answered the five questions of intake (Decisions), and the three of pre-development the same day. Still for smari:
 
-1. (smari) **Provider and machine type.** Recommended: one provider first, with a machine that has the memory of today's reference node and half its cores: AWS `i4i.4xlarge` (proposed). It has 16 virtual processors, which are 8 cores with 2 threads each, 128 GiB and one local NVMe disk of 3,750 GB (AWS documentation, checked 2026-12-22). Other providers follow once it is met.
-2. (smari) **What "top tier for the hardware" means.** Recommended: the same promise as AC5 and AC6, more searches and faster loading per processor than each compared system, all run by us on the same virtual machines. "Per processor" there counts virtual processors, as the provider sells them. Plus AC2's p99 of 2 ms, measured as now inside the node that receives the search, with all three machines in one zone. The count of virtual processors, and these criteria, apply to the cloud reference cluster only; the reference cluster keeps its terms.
-3. (smari) **Zones.** Recommended: the targets hold with all three machines in one zone. With the three spread over three zones, one replica in each, a cluster loses no acknowledged write when a zone is lost, and serves again after failover, as REQ-011 AC3 promises for one node. Searches then meet a looser target at p99, inside the receiving node as AC2 measures it, because its shard leaders may sit in other zones. The number is set at pre-development once measured (proposed).
-4. (smari) **Disks.** Recommended: the targets hold on local NVMe. Network disks, such as AWS EBS, are supported and durable, with a lower write target, set once measured (proposed) and named in the report.
-   - A local NVMe disk of a cloud machine is instance storage. Its data is lost when the machine is stopped or its host fails, though not on a restart. Three replicas on three machines, in distinct failure domains, keep every acknowledged write through the loss of one (REQ-011 AC3); the lost replica is copied again (AC9).
-   - Stopping every machine of a cluster at once would lose its data. GUIDE-002 must say so, and how to stop a cluster safely.
-5. (smari) **The database service, later.** Recommended: PRD-001 names it as a later direction, with no criteria yet. Designs made now keep four things open:
-   - each customer's data could be told apart in every name, limit and metric;
-   - everything an operator does could be done by a program, through the administration API;
-   - use could be measured for each customer, for billing;
-   - a cluster for each customer, or one shared by many (REQ-024), would both still be possible.
+- (smari) An AWS account and a budget for TST-014 P-12 to P-16, when v1 is measured.
+- (smari) The numbers marked proposed: the machine type, AC10's 4 ms, AC11's half rate, and the cloud budgets of ARCH-001 and DES-010. TST-014 measures them.
 
 ## Reviews
 
