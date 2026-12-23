@@ -10,7 +10,7 @@ pipeline: PIPE-002
 entry_stage: development
 entry_step:
 stage: intake
-handoff:
+handoff: smari
 links:
   requirements: [REQ-001, REQ-004, REQ-005, REQ-021]
   decisions: [ADR-014]
@@ -69,6 +69,8 @@ None: this CR branches from `main`. CR-010 is not merged, and it also edits the 
 
 ## Implementation plan
 
+**Not to be built as it stands.** Review round 2 showed that this plan is not enough; see Hand-off.
+
 | Step | What changes | Files | Test cases | How to verify locally |
 |---|---|---|---|---|
 | 1 | The regression case, before the fix. It starts a JVM with `--add-modules=jdk.incubator.vector -XX:TieredStopAtLevel=3 -Xbatch -XX:+PrintCompilation`. That JVM calls each method of every kernel, the codes and the fallback 1,000 times, and the test reads what it prints. `-Xbatch` makes each call wait for the compiler, so nothing is still open at the end. Only methods of `io.artemis.math` count: each must be listed as compiled, and none as skipped. U-17 also gets 799 dimensions, and 128 bits | `math/src/test/java/io/artemis/math/KernelCompilationTest.java`, and its main class beside it | TST-003 U-17, U-19 | U-19 fails on today's kernels and names the 6 methods |
@@ -100,6 +102,9 @@ None: this CR branches from `main`. CR-010 is not merged, and it also edits the 
 | 1 | intake | requirement-fit | I1-2: U-19 could pass or fail by chance: the JVM compiled in the background, and it also skips methods of its own | AGENTS.md Code rules; TST-003 U-19 | blocking | Fixed, not reviewed: `-Xbatch`, only methods of `io.artemis.math`, and the number of calls |
 | 1 | intake | requirement-fit | I1-3: REQ-001 and REQ-005 were not linked | STD-002 | blocking | Fixed, not reviewed |
 | 1 | intake | requirement-fit | I1-4 to I1-7: the back-links not listed; the wrong budget compared; the failed builds and the probe not described; CR-008 missing under Dependencies | STD-001; STD-002; DES-003 | advisory | Fixed, not reviewed |
+| 2 | intake | requirement-fit | I2-1: after a start with dimensions 1 to 96, the planned shape stays slow at 768 | DES-003 Threads and memory, Performance; REQ-021 AC2 | blocking | Reproduced by the author: 3 of 3 runs. Open, with smari (Hand-off) |
+| 2 | intake | requirement-fit | I2-2: U-17 as changed depends on which widths ran before in the same JVM | AGENTS.md Code rules; TST-003 U-17 | blocking | Open: each width gets a JVM of its own, in the new plan |
+| 2 | intake | requirement-fit | I2-3, I2-4: the compiler giving up is not the only way to the slow state; the plan's files and U-19's methods were not all named | STD-001; PIPE-002 | advisory | Open: goes into the new plan. I1-2 to I1-7 are verified as fixed |
 
 ## Approvals
 
@@ -107,5 +112,32 @@ None: this CR branches from `main`. CR-010 is not merged, and it also edits the 
 |---|---|---|---|---|
 
 ## Hand-off
+
+To smari, 2026-12-23: intake round 2 raised two blocking findings, which is the limit for a stage.
+
+**What was tried.** Smaller kernel methods, so that the first compiler no longer gives up. That works for a start with one dimension. It does not when a node first sees many small dimensions.
+
+**Why it failed.** There is a second way into the slow state. The optimizing compiler can compile a kernel while it has seen only short vectors. It then seems to leave the vector operations as calls that allocate, and nothing makes it compile again. This is inferred from the runs.
+
+**Measured afterwards,** 256 bits, in ns for each comparison. "Small first" means six comparisons at each dimension from 1 to 96 before the measured ones; "all widths first" does so for 512, 256 and 128 bits.
+
+| Kernels | Start | Result |
+|---|---|---|
+| Today's | Small first, then 768 | `l2` slow in 2 of 2 runs, about 4,100; `manhattan` in 1. The reviewer's 3 runs were fast |
+| Smaller methods | Small first, then 768 | All four metrics slow in 3 of 3 runs, about 2,000 to 3,100 |
+| Smaller methods | Small first, then 799 | Fast in 1 of 1 |
+| Today's, warmed up for 300 ms at 799 dimensions | Small first, then 768 | Slow in 2 of 2 runs, for two of the metrics |
+| **Smaller methods, warmed up for 300 ms at 799 dimensions** | Small first, then 768 or 799; all widths first, then 768 | **Fast in 5 of 5 runs, 69 to 80, without garbage** |
+| Either, with the JDK's own compiler (`-XX:-UseJVMCICompiler`) | As above | About 1,000 in 9 of 9 runs, so it is no way out |
+
+**Recommended:** both together. `Kernels.start` warms up the chosen kernel before the node opens its ports.
+
+- This changes DES-003: a new step at start, and more than its 100 ms for `Kernels.start`. How short the warm-up can be is not measured yet.
+- So the CR moves to PIPE-001 at design, keeps its owner, and needs approval of DES-003 and TST-003 before code (AGENTS.md, Entry stage).
+- A warmed-up kernel took 69 to 80 ns in cache, against 45 to 65 for a good start today. The budget is 80 ns at the 95th percentile, so P-1 must be measured before the design settles.
+
+**Needed from smari:** agreement to that move, and to a longer start.
+
+**Branch:** `cr-011-kernel-compilation`, not pushed. No product code has changed.
 
 ## Outcome
