@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-002
 entry_stage: development
 entry_step:
-stage: intake
+stage: development
 handoff:
 links:
   requirements: [REQ-001, REQ-004, REQ-005, REQ-021]
@@ -109,12 +109,13 @@ DES-003 keeps its own questions: scores as float64, the limit of 2⁻¹⁰⁰, t
 
 | Round | Stage | Lens | Finding | Cites | Severity | Decision |
 |---|---|---|---|---|---|---|
-| 1 | intake | requirement-fit | I1-1: Logback in `math`'s tests breaks DES-011, where only `observability` uses Logback | DES-011; ADR-015; ARCH-001 | blocking | Fixed, not reviewed: tests capture logs with a recording provider on `slf4j-api` alone; `math` has one library |
+| 1 | intake | requirement-fit | I1-1: Logback in `math`'s tests breaks DES-011, where only `observability` uses Logback | DES-011; ADR-015; ARCH-001 | blocking | Fixed, verified in round 2: tests capture logs with a recording provider on `slf4j-api` alone; `math` has one library |
 | 1 | intake | requirement-fit | I1-2: `PreparedQuery`'s codes need `Codes`, planned after it | DES-003 Operations; TST-003 U-17 | advisory | Fixed: `Codes` is step 3, scores step 4 |
 | 1 | intake | requirement-fit | I1-3: PLAN-001 has no row for S-2's deadline at step 5 | PLAN-001 | advisory | Fixed: an open question for smari |
 | 1 | intake | requirement-fit | I1-4, I1-5: nothing carries `checkIfDue` to step 13, or the metrics to step 3 | DES-003; DES-011 | advisory | Fixed: Carried to later steps |
 | 1 | intake | requirement-fit | I1-6: DES-003's rules were named only by case | DES-003; TST-003 | advisory | Fixed: the rules are listed in the plan |
 | 1 | intake | requirement-fit | I1-7: how U-16 gets its widths | TST-003 U-16 | advisory | Fixed: a factory takes width, kernels and clock |
+| 2 | intake | requirement-fit | I2-1, I2-2: `testWithoutVectorApi` in `check` fails while it finds no test; the I1-1 row read "not reviewed" | AGENTS.md Code rules | advisory | Fixed: U-16 is written with the task, before the build first runs it. Round 2 verified I1-1 to I1-7 and passed with no blocking findings, so the CR moves to development |
 
 ## Approvals
 
