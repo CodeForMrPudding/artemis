@@ -13,7 +13,7 @@ links:
   standards: [STD-003]
   plans: [PLAN-001]
   test_specs: [TST-007]
-  changes: [CR-002, CR-004, CR-005]
+  changes: [CR-002, CR-004, CR-005, CR-006]
   code: [tools/recovery-model/RecoveryModel.java]
   tests: []
 ---
