@@ -32,6 +32,12 @@ final class Bench {
         return samples[(int) (samples.length * 0.95)] / (double) BATCH;
     }
 
+    /** Reports one measurement, such as a cold start, against its budget. */
+    static void reportOnce(String what, double nanos, double budget) {
+        System.out.printf("%s: %.0f ns, budget %.0f ns%n", what, nanos, budget);
+        assertTrue(nanos <= budget, what + " took " + nanos + " ns, budget " + budget);
+    }
+
     static void report(String what, double nanos, double budget) {
         System.out.printf("%s: %.0f ns at p95, budget %.0f ns%n", what, nanos, budget);
         assertTrue(nanos <= budget, what + " took " + nanos + " ns at p95, budget " + budget);

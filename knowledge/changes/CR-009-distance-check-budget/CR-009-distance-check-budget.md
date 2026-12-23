@@ -23,7 +23,7 @@ links:
   pipelines: []
   changes: [CR-008]
   code: []
-  tests: []
+  tests: [math/src/test/java/io/artemis/math/KnownAnswersBenchmark.java, math/src/test/java/io/artemis/math/Bench.java]
 ---
 
 ## Request
@@ -78,3 +78,16 @@ The step runs at development, after smari approves this stage.
 ## Hand-off
 
 ## Outcome
+
+**Pre-development,** approved by smari on 2026-12-23 and merged as pull request #12: DES-003 and TST-003.
+
+**Development,** on branch `cr-009-distance-check-budget-development`.
+
+| Path | What changed |
+|---|---|
+| `math/src/test/java/io/artemis/math/KnownAnswersBenchmark.java` | P-3 times one whole `Kernels.start(System.nanoTime())` in a fresh JVM against 100 ms, the width read and the pairs included; the later checks stay at 1 ms |
+| `math/src/test/java/io/artemis/math/Bench.java` | `reportOnce` for a single measurement, which is not a p95 |
+
+**Checks, 2026-12-23.** `gradlew.bat build` passes. `gradlew.bat :math:performanceTest --tests *KnownAnswersBenchmark*`, four cold runs: `Kernels.start` took 39, 45, 46 and 55 ms against 100 ms; a later check 15 to 23 µs at p95 against 1 ms. P-3 is met.
+
+No CRs raised.
