@@ -6,6 +6,8 @@ dependencies {
     // DES-011: modules log through SLF4J, and only `observability` uses Logback. Tests capture logs
     // with a recording provider of their own (TST-003 S-3).
     implementation("org.slf4j:slf4j-api")
+    // DES-011: the kernel in use and the fallbacks are metrics; `Kernels.publish` takes `Meters`.
+    api(project(":observability"))
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -17,6 +19,11 @@ java {
 // ADR-014: the kernels use the incubating Vector API. Only `math` uses it.
 tasks.withType<JavaCompile>().configureEach {
     options.compilerArgs.addAll(listOf("--add-modules", "jdk.incubator.vector"))
+}
+
+// `observability` brings Logback, but the cases of TST-003 read the log through RecordingLogs (CR-010).
+tasks.withType<Test>().configureEach {
+    systemProperty("slf4j.provider", "io.artemis.math.RecordingLogs")
 }
 
 tasks.test {

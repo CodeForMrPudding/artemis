@@ -190,7 +190,7 @@ public final class Meters implements AutoCloseable {
     }
 
     /** The text of {@code /metrics}: Prometheus text format 0.0.4 in UTF-8 (DES-011). */
-    byte[] render() {
+    public byte[] render() {
         int replicas = shards.size();
         boolean withShards = replicas <= MAX_REPLICAS;
         if (!withShards) {
