@@ -1,0 +1,2 @@
+# Files of expected bytes fix on-disk formats (DES-013): never convert line endings.
+*.bin binary

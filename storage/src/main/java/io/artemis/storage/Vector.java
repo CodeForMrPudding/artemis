@@ -1,5 +1,8 @@
 package io.artemis.storage;
 
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 
 /**
@@ -36,6 +39,35 @@ public final class Vector {
 
     public float[] toArray() {
         return values.clone();
+    }
+
+    /** Takes {@code values} without a copy; for callers in this package that made the array. */
+    static Vector wrap(float[] values) {
+        return new Vector(values);
+    }
+
+    private static final ValueLayout.OfFloat LITTLE_ENDIAN_FLOAT =
+            ValueLayout.JAVA_FLOAT_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN);
+
+    /**
+     * Copies the components to {@code target} at {@code offset} as little-endian float32
+     * (ADR-004), with no object on the heap.
+     */
+    void copyTo(MemorySegment target, long offset) {
+        MemorySegment.copy(values, 0, target, LITTLE_ENDIAN_FLOAT, offset, values.length);
+    }
+
+    /**
+     * The square root of the sum of the squared components, added in float64 one after the
+     * other from component 0, so every node gets the same bits (DES-013).
+     */
+    double magnitude() {
+        double sum = 0.0;
+        for (float value : values) {
+            double d = value;
+            sum += d * d;
+        }
+        return Math.sqrt(sum);
     }
 
     @Override

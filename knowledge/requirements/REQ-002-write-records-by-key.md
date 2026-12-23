@@ -17,9 +17,9 @@ links:
   standards: []
   plans: []
   pipelines: []
-  changes: [CR-002]
-  code: [storage/src/main/java/io/artemis/storage/Key.java, storage/src/main/java/io/artemis/storage/Vector.java, storage/src/main/java/io/artemis/storage/VectorRecord.java, storage/src/main/java/io/artemis/storage/StorageEngine.java]
-  tests: [storage/src/test/java/io/artemis/storage/KeyTest.java, storage/src/test/java/io/artemis/storage/VectorTest.java, storage/src/test/java/io/artemis/storage/VectorRecordTest.java]
+  changes: [CR-002, CR-007]
+  code: [storage/src/main/java/io/artemis/storage/Key.java, storage/src/main/java/io/artemis/storage/Vector.java, storage/src/main/java/io/artemis/storage/VectorRecord.java, storage/src/main/java/io/artemis/storage/StorageEngine.java, storage/src/main/java/io/artemis/storage/Payload.java, storage/src/main/java/io/artemis/storage/RecordCodec.java, storage/src/main/java/io/artemis/storage/RecordView.java, storage/src/main/java/io/artemis/storage/Utf8.java]
+  tests: [storage/src/test/java/io/artemis/storage/KeyTest.java, storage/src/test/java/io/artemis/storage/VectorTest.java, storage/src/test/java/io/artemis/storage/VectorRecordTest.java, storage/src/test/java/io/artemis/storage/RecordCodecTest.java]
 acceptance:
   - AC1: A put with a key, a vector and metadata stores the record; a later read by that key returns the same key, the same vector bit for bit, and the same metadata
   - AC2: A put to a key that already holds a record replaces the whole record, vector and metadata together

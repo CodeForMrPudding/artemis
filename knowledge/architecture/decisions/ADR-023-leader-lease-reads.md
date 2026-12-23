@@ -5,7 +5,7 @@ title: Serve strong reads and searches from the shard leader under a lease
 status: approved
 owner: smari
 created: 2026-12-21
-decided: 2026-12-23
+decided: 2026-12-22
 links:
   requirements: [REQ-011, REQ-013, REQ-021]
   decisions: [ADR-005, ADR-006, ADR-007, ADR-021, ADR-022]

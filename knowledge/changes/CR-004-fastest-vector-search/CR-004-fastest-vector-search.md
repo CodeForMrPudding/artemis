@@ -21,7 +21,7 @@ links:
   standards: []
   plans: [PLAN-001]
   pipelines: []
-  changes: [CR-002, CR-003, CR-005, CR-006]
+  changes: [CR-002, CR-003, CR-005, CR-006, CR-007]
   code: [node/build.gradle.kts]
   tests: []
 ---
@@ -252,7 +252,7 @@ Resolved at pre-development: ARCH-001, TST-014, ADR-017, ADR-009 and DES-004 now
 | product | REQ-021, REQ-013, PRD-001 | smari | 2026-12-21 | in conversation: "Check with a reviewer and continue if there are no more issues", answering the request to approve these three; round 4 passed with no blocking findings |
 | pre-development | ARCH-001, ADR-001, ADR-003, ADR-005, ADR-008, ADR-010, ADR-011, ADR-012, ADR-014, ADR-015, ADR-020, ADR-021, ADR-022, ADR-023, DES-001, DES-002, DES-003, DES-004, DES-005, DES-006, DES-007, DES-008, DES-010, DES-011, DES-013, GUIDE-002, PLAN-001, UX-002, TST-001, TST-002, TST-003, TST-004, TST-005, TST-006, TST-007, TST-008, TST-010, TST-011, TST-013, TST-014 | smari | 2026-12-22 | in conversation: "I approve the pre-development stage", answering the request to approve these items; round 6 passed with no blocking findings |
 | pre-development | ADR-009 and ADR-017 set `superseded`, by ADR-021 and ADR-022 | smari | 2026-12-22 | in conversation: "Continue", answering the question that named both |
-| done | the CR itself | smari | 2026-12-23 | in conversation: "004 and 005 are approved" |
+| done | the CR itself | smari | 2026-12-22 | in conversation: "004 and 005 are approved" |
 
 ## Hand-off
 

@@ -218,7 +218,7 @@ stateDiagram-v2
 - **A node without seeds** forms a cluster of one at once (REQ-014 AC1).
 - **Joining:** the leader adds the member with a new number, and with the event `node.join`. The node writes its identity, receives the records as a learner, and is `up` once its shards are ready.
 
-**A member that lost its data directory** has no identity, but the cluster knows its node id as a current member. It gets its old member number back, and the answer says that it had data. The node then treats every replica that the records list for it as `damaged` (DES-007 step 1), also its copy of the records. If it was a voter, it does not vote before it counts again. smari decided on 2026-12-23 that it rejoins on its own, with no operator action (CR-006).
+**A member that lost its data directory** has no identity, but the cluster knows its node id as a current member. It gets its old member number back, and the answer says that it had data. The node then treats every replica that the records list for it as `damaged` (DES-007 step 1), also its copy of the records. If it was a voter, it does not vote before it counts again. smari decided on 2026-12-22 that it rejoins on its own, with no operator action (CR-006).
 
 - If the cluster still hears from a node with this id, the join is refused with the reason `node id in use`.
 - A node id that was removed joins as a new member with a new number.

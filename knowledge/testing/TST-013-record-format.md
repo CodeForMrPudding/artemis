@@ -10,8 +10,8 @@ links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-005, REQ-009, REQ-019, REQ-022]
   designs: [DES-013]
   ux: []
-  changes: [CR-002, CR-004]
-  tests: []
+  changes: [CR-002, CR-004, CR-007]
+  tests: [storage/src/test/java/io/artemis/storage/RecordCodecTest.java, storage/src/test/java/io/artemis/storage/RecordViewTest.java, storage/src/test/java/io/artemis/storage/PayloadTest.java, storage/src/test/java/io/artemis/storage/VectorRecordTest.java, storage/src/test/java/io/artemis/storage/RecordCodecBenchmark.java, storage/src/test/resources/io/artemis/storage/records/]
 ---
 
 ## Scope

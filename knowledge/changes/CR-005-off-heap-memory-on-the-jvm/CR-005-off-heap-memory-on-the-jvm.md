@@ -164,7 +164,7 @@ smari answered the three questions of intake on 2026-12-22 (Decisions), and appr
 | Stage | Items | Approved by | Date | How |
 |---|---|---|---|---|
 | pre-development | ADR-004, DES-001, DES-003, DES-004, DES-005, DES-007, DES-013, UX-002, GUIDE-002, TST-001, TST-004, TST-005, with the numbers marked proposed under Open questions | smari | 2026-12-22 | in conversation: "I approve the pre-development stage", answering the request that named these items and numbers; round 4 passed with no blocking findings |
-| done | the CR itself | smari | 2026-12-23 | in conversation: "004 and 005 are approved" |
+| done | the CR itself | smari | 2026-12-22 | in conversation: "004 and 005 are approved" |
 
 ## Hand-off
 
