@@ -1,16 +1,16 @@
 ---
 id: CR-011
 type: change
-title: Keep the distance kernels fast however the node starts
+title: Keep the distance kernels fast under every load
 status: draft
 owner: smari
 created: 2026-12-23
 requested_by: smari
-pipeline: PIPE-002
-entry_stage: development
-entry_step:
-stage: intake
-handoff: smari
+pipeline: PIPE-001
+entry_stage: pre-development
+entry_step: design
+stage: pre-development
+handoff:
 links:
   requirements: [REQ-001, REQ-004, REQ-005, REQ-021]
   decisions: [ADR-014]
@@ -32,36 +32,40 @@ smari, 2026-12-23: "yes, fix the kernel defect in its own CR next". The defect w
 
 ## Impact assessment
 
-**What goes wrong.** After some starts, a distance kernel stays about 60 to 75 times slower. `l2` then takes about 4,000 ns for 768 dimensions instead of about 55 ns, and makes 37 KB of garbage for each comparison. The budget for a vector in cache is 80 ns, and a comparison may allocate nothing (DES-003). It had not recovered after 6.4 million comparisons.
+**What goes wrong.** A distance kernel can become about 60 to 100 times slower, and stay so. `l2` at 768 dimensions then takes 4,000 to 5,300 ns in cache instead of about 50, and makes 37 KB of garbage for each comparison. The budget is 80 ns, and a comparison may allocate nothing (DES-003).
 
-**Why.** Java compiles a busy method twice: first quickly, to learn how it is used, then with the optimizing compiler. The Vector API makes a kernel very large inside the first compiler, which gives up: "out of virtual registers in LIR generator". The method then seems to miss what the second compiler needs, and stays slow. This last step is inferred from the runs, not read from the JVM's source.
+**When.** Under a mixed load, today's kernels were slow in 5 of 5 runs. A busy node would meet it, not only an unlucky start. A plain start can bring it too, so `gradlew.bat build` sometimes fails in TST-003 U-17: 2 of 5 full builds in CR-010 (its Outcome, on its own branch).
 
-**Evidence,** on an Intel i5-13600K with Oracle GraalVM 25.0.4, with the kernels of CR-008:
+**Why.** The kernels load the components after the last group of 32 with masks. Kernels without masked loads were never slow, with the rest of the code alike. Two mechanisms were seen:
 
-| Run | Compiler gave up | Kernels that stayed slow |
-|---|---|---|
-| Probe in the order of TST-003 U-17, 256 bits, 768 dimensions | In each run where it was recorded | `l2` and `manhattan`, in 9 of 9 runs; `dot` in 1 |
-| The same, 799 dimensions | 3 of 3 | `dot`, `l2` and `manhattan`, in 3 of 3 |
-| 128 bits, 768 dimensions | 1 of 1 | `l2`, in 1 of 1 |
-| `-XX:-TieredCompilation`, without the first compiler | 0 of 3 | None |
-| `-XX:TieredStopAtLevel=3`, the first compiler alone | The same 6 methods in 3 of 3: the three kernels of 256 and of 128 bits | Does not apply |
+- Java's first compiler gives up on the kernels of 256 and 128 bits, which are too large with the masked loads inlined ("out of virtual registers in LIR generator"). It did so on the same 6 methods in 3 of 3 runs with that compiler alone.
+- Smaller methods stop that, but not the slowness: the optimizing compiler still leaves vector operations as calls that allocate. That this comes from the masked loads is inferred from the runs, not read from the compiler's source.
 
-The 512-bit kernels compile. TST-003 U-17 can fail for this reason, and then `gradlew.bat build` fails: 2 of 5 full builds in CR-010 did (its Outcome, on its own branch).
+**Evidence,** on an Intel i5-13600K with Oracle GraalVM 25.0.4. **The mixed load:** one JVM scores six rows at each dimension from 1 to 96. Then 5 threads score for 2 s, each time with a random metric and one of 12 dimensions from 1 to 4,096. Then one thread scores 64 rows in cache with each metric in turn. The times are the 95th percentile of 200 samples of 640 comparisons, in ns.
 
-**The probe.** One JVM with 6 processors and 512 MB. It scores 64 rows with `Kernels.scoreRows` once under each metric, and then row by row with `score`. After that it takes `cosine`, `dot`, `l2` and `manhattan` in turn, each with a normal query and with one of tiny components, 5,000 calls or more for a normal query. It counts the bytes and the time of each 500 calls. "Slow" means that the last 500 calls still allocate.
+| Kernels | 768 dimensions, 256 bits | 799 dimensions, 256 bits | 128 bits |
+|---|---|---|---|
+| Today's | 3 of 3 runs slow: three metrics at 3,600 to 5,300 | 1 of 1 slow | 1 of 1 slow, all metrics |
+| Masked step in a small method | 1 of 1 slow, all metrics | not run | not run |
+| The same, after a warm-up at start | 3 of 3 slow, all metrics | 1 of 1 slow, one metric | 1 of 1 slow, all metrics |
+| No masks, the rest in the same method | 0 of 6 slow: 48 to 88 | 0 of 3 slow: 67 to 92 | 0 of 3 slow: 127 to 222 |
+| **No masks, the rest in a method of its own** | **0 of 6 slow: 45 to 83** | **0 of 3 slow: 78 to 92** | **0 of 3 slow: 113 to 214** |
+
+The rows without masks count the runs of the shapes proposed here. An early draft of both, before the copy of the rest was made faster, took 94 to 126 at 799 dimensions and was not slow either. With 2 processors the two shapes without masks were not slow, in 1 run each. Codes were not slow in 4 of 4 runs of a simpler probe; they use no masks.
 
 | Item | What changes |
 |---|---|
-| `tools/math-kernels/generate.py`; `Kernel128`, `Kernel256`, `Kernel512` | The step for the components after the last group of 32 moves into a small method of its own, one for each metric. The operations and their order stay |
-| TST-003 | A new case U-19: the first compiler compiles every kernel. U-17 also counts allocated bytes with a remainder, for each width the processor has |
-| DES-003, ADR-014 | Checked, unchanged: the fixed shape, the bits, the budgets and "a comparison allocates nothing" stay. The fix makes the code keep them |
+| DES-003 | The fixed shape: how the components after the last group of 32 are added, without masked loads. Threads and memory: what keeps a kernel fast. Performance: a budget for a vector with a rest, and for the time after a mixed load, both (proposed) |
+| TST-003 | U-19, the first compiler, and U-20, a mixed load, both in a JVM of their own. The count of allocated bytes moves from U-17 to U-20, where it is stricter. P-4, the time after a mixed load |
+| `tools/math-kernels/generate.py`; `Kernel128`, `Kernel256`, `Kernel512`; tests of `math` | At development, by the plan below |
+| ADR-014 | Checked, unchanged: 32 lanes, the fixed order, no fused multiply-add. The bits stay the same: 0 of 32,400 comparisons differed |
 | REQ-001, REQ-004, REQ-005, REQ-021 | Checked, unchanged: every dimension up to 4,096, the same results within the same error, and the latency they ask for |
-| CR-008, ADR-014, DES-003 and the four requirements | A back-link to this CR; the approved ones stay approved (STD-002) |
-| `CodesVector`, `PlainKernel`, `DoubleKernel` | Checked: U-19 covers them too; no change is expected |
+| DES-001, DES-004, TST-001 | Checked, unchanged: nothing is added to the start. DES-004 estimates with vectors read from memory, where the rest costs little beside the read |
+| CR-008, ADR-014 and the four requirements | A back-link to this CR; the approved ones stay approved (STD-002) |
 
-**Entry stage:** development, under PIPE-002, because only the implementation is wrong. `math` is not a protected area.
+**Entry stage:** pre-development, at design, under PIPE-001. The CR began under PIPE-002; smari moved it on 2026-12-23, when a warm-up at start seemed needed. That warm-up is not proposed any more. The change of DES-003 still is, so that no later kernel brings masked loads back.
 
-**What does not apply:** no requirement, UX, design or guide changes. No format, setting or message changes.
+**What does not apply:** no requirement, UX or guide changes. No format, setting or message changes. `math` is not a protected area.
 
 ## Dependencies
 
@@ -69,30 +73,25 @@ None: this CR branches from `main`. CR-010 is not merged, and it also edits the 
 
 ## Implementation plan
 
-**Not to be built as it stands.** Review round 2 showed that this plan is not enough; see Hand-off.
+For development, after smari approves DES-003 and TST-003.
 
 | Step | What changes | Files | Test cases | How to verify locally |
 |---|---|---|---|---|
-| 1 | The regression case, before the fix. It starts a JVM with `--add-modules=jdk.incubator.vector -XX:TieredStopAtLevel=3 -Xbatch -XX:+PrintCompilation`. That JVM calls each method of every kernel, the codes and the fallback 1,000 times, and the test reads what it prints. `-Xbatch` makes each call wait for the compiler, so nothing is still open at the end. Only methods of `io.artemis.math` count: each must be listed as compiled, and none as skipped. U-17 also gets 799 dimensions, and 128 bits | `math/src/test/java/io/artemis/math/KernelCompilationTest.java`, and its main class beside it | TST-003 U-17, U-19 | U-19 fails on today's kernels and names the 6 methods |
-| 2 | The generator gives each metric a method for one masked step; the three classes are generated again | `tools/math-kernels/generate.py`, `Kernel512.java`, `Kernel256.java`, `Kernel128.java` | U-1, U-2, U-4, U-17, U-19 | `gradlew.bat build` |
-| 3 | The budgets, and the probe above again, on the new kernels | None | P-1 to P-3 | `gradlew.bat :math:performanceTest`, alone |
+| 1 | The regression cases, before the fix. Each starts a JVM of its own from the test and reads what it prints. The count of allocated bytes leaves U-17's test | `KernelCompilationTest.java` with its main classes `FirstCompiler.java` and `MixedLoad.java`, `KernelsTest.java`, all in `math/src/test/java/io/artemis/math/` | U-17, U-19, U-20 | U-19 names the 6 methods and U-20 fails, both on today's kernels |
+| 2 | The generator writes three small methods for each metric: whole groups to the result, whole groups to an array of 32 lanes, and the rest. The three classes are generated again. The array comes from `Scratch` | `tools/math-kernels/generate.py`; `Kernel512.java`, `Kernel256.java`, `Kernel128.java`, `Scratch.java` in `math/src/main/java/io/artemis/math/` | U-1, U-2, U-4, U-15 to U-17, U-19, U-20 | `gradlew.bat build`, three times, since the defect came and went |
+| 3 | The benchmark of P-4, and all budgets | `KernelsBenchmark.java` | P-1 to P-4 | `gradlew.bat :math:performanceTest`, alone |
 
-**Two shapes were tried in a scratch folder.** Moving only the masked step was enough: 8 of 8 runs were fast, and the compiler never gave up. Moving each step of the main loop too gave the same speed with more methods. The first is chosen, because it changes less.
+**What was tried and dropped:** smaller methods alone, each step of the loop in a method, and a warm-up at start until a comparison allocates nothing. Each was slow under the mixed load or before it.
 
-**What must hold after the fix:**
+**Traces to:** REQ-021 AC2, REQ-001 AC4, REQ-004 AC6 and AC10, and REQ-005 AC5, through DES-003.
 
-- The same bits as the plain version, for every width and every remainder (U-1).
-- No allocation for a comparison, also with a remainder, where the moved step runs (U-17 with 799 dimensions).
-- The budgets of P-1 to P-3. With 256 bits a comparison took 52 to 78 ns in the scratch runs, as the good runs of today's kernels do.
-
-**Traces to:** REQ-021 AC2, REQ-001 AC4, REQ-004 AC6 and AC10, and REQ-005 AC5, through DES-003 (Performance; Threads and memory).
-
-**Risk and rollback.** The bits could change by mistake; U-1 compares every width with the plain version. Rolling back restores the generator and the three classes.
+**Risk and rollback.** The bits could change by mistake; U-1 compares every width with the plain version. A dimension that is not a multiple of 32 costs about 30 ns more in cache than a good run of today's kernels. Rolling back restores the generator and the classes it writes.
 
 ## Open questions
 
-- (smari) TST-003 is approved, and the changes to U-17 and U-19 return it to draft. It waits for approval by name.
-- A later Java version may give up on other methods. U-19 then fails in the build, which is its purpose.
+- (smari) Confirm the two budgets of DES-003 (proposed): 120 ns in cache with a rest after the last group of 32, and the same 120 ns for 768 and 799 dimensions after a mixed load.
+- The 512-bit kernel runs emulated on this machine, so its speed and its allocations are not measured. It joins the hardware runs that CR-008 left for a CR of their own.
+- A later Java version may compile the kernels differently. U-19 and U-20 then fail in the build, which is their purpose.
 
 ## Reviews
 
@@ -102,9 +101,9 @@ None: this CR branches from `main`. CR-010 is not merged, and it also edits the 
 | 1 | intake | requirement-fit | I1-2: U-19 could pass or fail by chance: the JVM compiled in the background, and it also skips methods of its own | AGENTS.md Code rules; TST-003 U-19 | blocking | Fixed, not reviewed: `-Xbatch`, only methods of `io.artemis.math`, and the number of calls |
 | 1 | intake | requirement-fit | I1-3: REQ-001 and REQ-005 were not linked | STD-002 | blocking | Fixed, not reviewed |
 | 1 | intake | requirement-fit | I1-4 to I1-7: the back-links not listed; the wrong budget compared; the failed builds and the probe not described; CR-008 missing under Dependencies | STD-001; STD-002; DES-003 | advisory | Fixed, not reviewed |
-| 2 | intake | requirement-fit | I2-1: after a start with dimensions 1 to 96, the planned shape stays slow at 768 | DES-003 Threads and memory, Performance; REQ-021 AC2 | blocking | Reproduced by the author: 3 of 3 runs. Open, with smari (Hand-off) |
-| 2 | intake | requirement-fit | I2-2: U-17 as changed depends on which widths ran before in the same JVM | AGENTS.md Code rules; TST-003 U-17 | blocking | Open: each width gets a JVM of its own, in the new plan |
-| 2 | intake | requirement-fit | I2-3, I2-4: the compiler giving up is not the only way to the slow state; the plan's files and U-19's methods were not all named | STD-001; PIPE-002 | advisory | Open: goes into the new plan. I1-2 to I1-7 are verified as fixed |
+| 2 | intake | requirement-fit | I2-1: after a start with dimensions 1 to 96, the planned shape stays slow at 768 | DES-003 Threads and memory, Performance; REQ-021 AC2 | blocking | Reproduced: 3 of 3 runs. Answered by a new design without masked loads, not reviewed |
+| 2 | intake | requirement-fit | I2-2: U-17 as changed depends on which widths ran before in the same JVM | AGENTS.md Code rules; TST-003 U-17 | blocking | Fixed, not reviewed: U-20 counts the bytes, each width in a JVM of its own |
+| 2 | intake | requirement-fit | I2-3, I2-4: the compiler giving up is not the only way to the slow state; the plan's files and U-19's methods were not all named | STD-001; PIPE-002 | advisory | Fixed, not reviewed. I1-2 to I1-7 are verified as fixed |
 
 ## Approvals
 
@@ -138,6 +137,8 @@ To smari, 2026-12-23: intake round 2 raised two blocking findings, which is the 
 
 **Needed from smari:** agreement to that move, and to a longer start.
 
-**Branch:** `cr-011-kernel-compilation`, not pushed. No product code has changed.
+smari, 2026-12-23: "move CR-011 to design". Done.
+
+**What changed after that.** A mixed load showed that the warm-up does not hold either: the kernels were slow again in most runs. The search for the cause then led to the masked loads. Kernels without them need no warm-up, so the start stays as it is.
 
 ## Outcome

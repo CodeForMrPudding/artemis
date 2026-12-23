@@ -2,7 +2,7 @@
 id: DES-003
 type: design
 title: Distances and exact top-k
-status: approved
+status: draft
 owner: smari
 created: 2026-12-17
 links:
@@ -105,7 +105,9 @@ There is one implementation for each register width, and the plain one:
 | 128 bits | 8 | 4 |
 | Plain Java | none | 32 single values |
 
-Register k of width W holds lanes k·W to k·W + W − 1. The steps of the tree that join whole registers run on registers; the rest run on single values. Components after the last full group of 32 are added to their lanes one by one, as in the plain version.
+Register k of width W holds lanes k·W to k·W + W − 1. The steps of the tree that join whole registers run on registers; the rest run on single values. Components after the last full group of 32 are added to their lanes one by one, as in the plain version: the registers go to an array of 32 lanes, the rest is added there, and the tree runs on that array.
+
+**No masked loads.** A kernel never loads or stores a vector with a mask. With them, the compilers of the Java virtual machine left the vector operations as calls that allocate, and a comparison took 60 to 100 times as long (CR-011).
 
 `tools/math-trial/MathTrial.java bits` compared 90,000 calculations on 2026-12-17. They covered 15 dimensions from 1 to 4,096 and six kinds of data, and every width gave the same bits as the plain version. The processor has 256-bit registers, so the Java virtual machine emulated 512 bits. The test specification repeats the test on 512-bit hardware and on ARM.
 
@@ -205,7 +207,8 @@ The code of a query follows the same rules. Under `manhattan` it uses the scale 
 
 - `math` has no threads. Its callers run it on the fixed pools for distance calculations (ARCH-001). Every operation is safe from several threads; a `PreparedQuery` never changes, and a `TopK` belongs to one task.
 - Stored vectors are read from memory segments, little-endian (ADR-004), from the block cache (ADR-020). A query vector stays a Java array, so no arena is needed.
-- A comparison allocates nothing. The lanes stay in registers, and `scoreRows` writes into the caller's array.
+- A comparison allocates nothing, whatever dimensions, metrics and threads came before it. `scoreRows` writes into the caller's array. The lanes stay in registers for whole groups of 32. For the rest they are in an array that each thread keeps.
+- The Vector API is fast only when the compiler turns each operation into an instruction. An operation it leaves as a call gives an object, so allocated bytes show a slow kernel. Kernels therefore have small methods, one for whole groups and one for the rest, and two tests guard them (TST-003 U-19, U-20).
 
 ### Later: custom metrics
 
@@ -256,6 +259,8 @@ Budgets for one comparison at 768 dimensions (proposed):
 |---|---|
 | Full vector, from memory | 400 ns. DES-004 estimates with the 318 ns that the trials measured |
 | Full vector, in cache | 80 ns |
+| Full vector, in cache, with a rest after the last group of 32, such as 799 dimensions | 120 ns (proposed). CR-011 measured 78 to 92 ns in trials |
+| Full vector, in cache, at 768 and 799 dimensions, after a mixed load | 120 ns (proposed). CR-011 measured 45 to 92 ns in trials; the kernels of CR-008 took up to 6,400 ns |
 | Code | 160 ns. DES-004 estimates with the 123 ns measured |
 | Plain version | 700 ns |
 | Fallback | 2 µs |
@@ -278,6 +283,7 @@ Budgets for one comparison at 768 dimensions (proposed):
 | `TopK` | REQ-004 AC6, AC10 | Against sorting all entries: many ties at the k-th place, the limit of ties, and merges in every order |
 | Choice at start | ADR-014 | Without the module, and with the chosen implementation made to differ: the plain version, the log and the metric. With the plain version made to differ: start-up stops. The same at a later check, after the code is compiled |
 | Names of metrics | REQ-005 AC1; UX-001 | `Metric.parse` in any case; an unknown name gives empty |
+| Kernels stay fast | REQ-021 AC2 | In a virtual machine of its own for each width: the first compiler compiles every kernel, and after a mixed load a comparison allocates nothing |
 | Broken preconditions | STD-003 rule 3 | Different dimensions, magnitude 0 under cosine, a distance that is not a number: `IllegalArgumentException`; an offset past the segment: `IndexOutOfBoundsException` |
 | Estimates | DES-004 | Each formula of `Codes.estimate`, also the added component of `dot`, against the same distance from vectors whose components are whole multiples of the scale |
 | Budgets | REQ-021 AC2, AC3 | The table above, on the virtual machine |
@@ -286,5 +292,5 @@ Budgets for one comparison at 768 dimensions (proposed):
 
 - (smari) Confirm scores as float64 to clients and between nodes (proposed). With float32, a score too large for it would be infinite.
 - (smari) Confirm the limit of 2⁻¹⁰⁰ for the fallback, the 64 pairs of known answers, and their check every 10 minutes (proposed).
-- (smari) Confirm the performance budgets (proposed), among them 100 ms for the comparison at start (CR-009).
+- (smari) Confirm the performance budgets (proposed), among them 100 ms for the comparison at start (CR-009), and 120 ns with a rest and after a mixed load (CR-011).
 - (smari) Where do the tests run on 512-bit hardware and on ARM? It is related to the open question of ARCH-001 on the reference cluster.
