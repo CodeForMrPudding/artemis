@@ -9,8 +9,8 @@ requested_by: smari
 pipeline: PIPE-002
 entry_stage: development
 entry_step:
-stage: intake
-handoff: smari
+stage: development
+handoff:
 links:
   requirements: [REQ-008, REQ-014, REQ-015, REQ-016, REQ-020, REQ-021]
   decisions: [ADR-001, ADR-010, ADR-015]
@@ -39,7 +39,8 @@ Step 3 builds DES-011, which is approved, in a new module `observability`, and i
 | `observability` (new) | `Meters` with the closed catalogue, `RareLog`, the JSON log line with its queue and writer, `RequestContext`, `Spans` and their export, the monitoring port with its limits, `Readiness`, and the settings (DES-011) |
 | `math` | Gives its kernel to `artemis_math_kernel` and its fallbacks to `artemis_math_fallbacks_total` |
 | `node` | Its one HTTP server, on 8080 today, becomes the monitoring port. It takes on the duties DES-011 gives it for logs, start-up failures and shutdown (Duties of `node`). A `Readiness` answers 503 `warming up` until step 13 builds the real states |
-| TST-011, TST-003 I-2 | Their cases of this step are implemented; `links.tests` gets the paths |
+| TST-011, TST-003 I-2 | Their cases of this step are implemented; `links.tests` gets the paths. TST-011's P-2 and U-18 are brought in line with DES-011 |
+| PLAN-001 | Rows for the cases that move to later steps |
 | DES-011, DES-003, and the requirements covered | `links.code` gets the code paths |
 
 **Entry stage:** development, under PIPE-002, as PLAN-001 says for each step. `observability` is not a protected area. DES-011 and TST-011 are approved, so this CR adds no design.
@@ -76,7 +77,7 @@ Files are under `observability/src/main/java/io/artemis/observability/` unless n
 | 3 | `RequestContext` on a `ScopedValue`, copied into the logging context; `Spans` on the OpenTelemetry SDK, with sampling once for each request, the context in gRPC metadata, and the export queue with its limits | U-6, U-10 to U-12, S-2 (its log part) | as above |
 | 4 | The monitoring port on Micronaut's HTTP server: the three paths, 404, 405 and refused bodies, the connection limits, one render a second on a thread of its own. `Readiness` and its immutable answer. The settings and their rules | U-7b (readiness), U-13 to U-17, S-3 | as above |
 | 5 | `math` binds its two numbers; `node` takes on its duties (below) | TST-003 I-2; U-9 and U-17 on a real node; `NodeTest`, on a free port | `gradlew.bat build`; start the node and read the three paths, a failed start and a shutdown; `gradlew.bat :math:performanceTest`, so TST-003 P-1 to P-3 still hold |
-| 6 | Benchmarks, in `performanceTest`, each class in a fresh JVM as in CR-008 | P-1, P-2 | `gradlew.bat :observability:performanceTest`, within 3 GB and 6 cores. P-1 times each update and a log line on their own (2 µs for the line), and a made-up request: a context, the span decision, one counter, one gauge up and down, one histogram and one log line. It runs that request not sampled (5 µs), and sampled with its spans, without the export (100 µs). P-2 reports 37,000 series against 110 ms and 27,000 against 80 ms |
+| 6 | Benchmarks, in `performanceTest`, each class in a fresh JVM as in CR-008 | P-1, P-2 | `gradlew.bat :observability:performanceTest`, within 3 GB and 6 cores. P-1 times each update and a log line on their own (2 µs for the line), and a made-up request: a context, the span decision, one counter, one gauge up and down, one histogram and one log line. It runs that request not sampled (5 µs), and sampled with its spans, without the export (100 µs). P-2 renders 37,000 series |
 
 **Duties of `node`** in DES-011, and what this step does for each:
 
@@ -135,8 +136,8 @@ Files are under `observability/src/main/java/io/artemis/observability/` unless n
 
 ## Open questions
 
-- (smari) **TST-011 P-2 is out of date.** It asks for 27,000 series in 80 ms; DES-011 says 37,000 in 110 ms, since CR-004 added per-shard families. Its U-18 also names vectors on disk but leaves `artemis_index_vectors_on_disk` out of what it expects. Both documents are approved. Recommended: bring TST-011 in line with DES-011. Until then the benchmark measures and reports both.
-- (smari) **PLAN-001's table of moved cases** lacks the rows of Carried to later steps, and TST-003 S-2's deadline at step 5 (CR-008). Recommended: add them together in one small change with the TST-011 fix.
+- (smari) **TST-011 P-2 is out of date.** It asks for 27,000 series in 80 ms; DES-011 says 37,000 in 110 ms, since CR-004 added per-shard families. Its U-18 also names vectors on disk but leaves `artemis_index_vectors_on_disk` out of what it expects. Both documents are approved. Recommended: bring TST-011 in line with DES-011. smari agreed on 2026-12-23; TST-011 is changed and waits for approval.
+- (smari) **PLAN-001's table of moved cases** lacks the rows of Carried to later steps, and TST-003 S-2's deadline at step 5 (CR-008). smari agreed on 2026-12-23; the rows are added and PLAN-001 waits for approval.
 
 DES-011 keeps its own questions: its proposed numbers and budgets, the client's `traceparent`, and a setting for the port's address.
 
@@ -157,6 +158,8 @@ DES-011 keeps its own questions: its proposed numbers and budgets, the client's 
 
 ## Hand-off
 
-To smari, 2026-12-23: round 2 of the intake review raised a blocking finding (I2-1). It and the five advisory findings are fixed, but no reviewer has read the fixes. AGENTS.md allows two rounds, so the work stops here. smari decides: a third round, or development with the fixes as they stand.
+To smari, 2026-12-23: round 2 of the intake review raised a blocking finding (I2-1). It and the five advisory findings are fixed, but no reviewer has read the fixes. AGENTS.md allows two rounds, so the work stopped here.
+
+smari, 2026-12-23: "yes to both, start building the observability module". Development starts with the plan as it stands, without a third intake round. TST-011 and PLAN-001 are brought in line in this CR.
 
 ## Outcome

@@ -2,7 +2,7 @@
 id: PLAN-001
 type: plan
 title: Delivery order inside v1
-status: approved
+status: draft
 owner: smari
 created: 2026-12-18
 links:
@@ -68,6 +68,11 @@ A case runs at the earliest step where every module it uses exists, and that ste
 |---|---|---|
 | TST-013 F-1, F-2, I-2, I-3 | `ShardStore` | 4 |
 | TST-003 I-2 | `observability` | 3 |
+| TST-003 S-2, its deadline | `index` | 5 |
+| TST-011 U-18: inserts, a full tail, index memory, vectors on disk | `index` | 5 |
+| TST-011 U-6 and U-11, between nodes | `transport` | 7 |
+| TST-011 U-18: held writes, reads without a lease | `replication` | 8 |
+| TST-011 U-18: hedged searches | `query` | 12 |
 | TST-012 I-2 | `transport` | 7 |
 | TST-004 U-32 | `query` | 12 |
 | TST-004 I-6, I-8 | `replication` | 8 |
@@ -82,6 +87,8 @@ A case runs at the earliest step where every module it uses exists, and that ste
 | TST-009 F-1 to F-3 | the client API | 13 |
 | TST-012 I-1, F-1, F-2 | `api`, `metadata` | 13 |
 | TST-011 I-1, I-3, F-1 to F-3 | every module, and requests across nodes | 13 |
+| TST-011 S-1, UC-1; P-1 under load; S-2 and S-4 with requests; U-11 on the two ports | `api`, `query` | 13 |
+| TST-011 U-14, the certificate that ends; U-15, joining and shutdown | `security`, `metadata`, `api` | 13 |
 | TST-002 I-1 | the history checker of TST-014 | 14 |
 
 ## Checkpoints
