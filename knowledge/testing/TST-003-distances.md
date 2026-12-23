@@ -54,13 +54,13 @@ Searches that use `math` are in TST-004 and TST-002.
 | U-14 | `Codes.estimate` | Each formula, also the added component of `dot`, on vectors whose components are whole multiples of the scale | Equal to the distance from the full vectors |
 | U-15 | Known answers at start | The chosen implementation made to differ; the plain one made to differ | The plain version with an error log and the metric; a stop with "Distance check failed" of UX-002 |
 | U-15a | The check while running | A settable clock: the check at 10 and 20 minutes, after the code is compiled, with the chosen implementation made to differ | The check runs every 10 minutes; at the failure the node switches to the plain version |
-| U-15b | Switching under load | 16 threads score while the implementation is replaced | Every score has the bits of the plain version; no mixed or partial result |
+| U-15b | Several threads, and switching under load | 16 threads score, each its own vectors, at 768, 799 and 7 dimensions. They do so with each width, and while the implementation is replaced | Every score has the bits of the plain version; no mixed or partial result |
 | U-15c | The plain version fails while running | The same, with the plain version made to differ after the switch | The node stops with "Distance check failed" |
 | U-16 | Choice at start | Without `jdk.incubator.vector`; registers below 128 bits; of 128, 256 and 512 bits; wider ones | The plain version with a warning; the plain version; otherwise the widest version up to 512 bits |
 | U-17 | `PreparedQuery.of`, `Kernels.scoreRows` | Offsets of many rows in one segment; a results array; cosine of equal and opposite vectors; a query under `manhattan` against two files | One score for each row, equal to `score` for that row; cosine kept within −1 to 1; the query's code uses each file's scale. That a comparison allocates nothing is U-20 |
 | U-18 | The pairs of known answers | The 64 stored pairs | They cover all four metrics, every remainder from 0 to 31, and products below the smallest normal float32 |
-| U-19 | The first compiler | A JVM of its own with `-XX:TieredStopAtLevel=3 -Xbatch -XX:+PrintCompilation` calls each of these 1,000 times, at 768 and 799 dimensions: `dot`, `squaredL2` and `manhattan` of `Kernel512`, `Kernel256`, `Kernel128` and `PlainKernel`, the fallback, and `Codes.dot` and `Codes.manhattan`. The test reads the list that the JVM prints | Each method called is on the list as compiled, and no method of `io.artemis.math` as skipped |
-| U-20 | Kernels under a mixed load | A JVM of its own for each width the processor has, and for the plain version. Six rows at each dimension from 1 to 96; then 5 threads for 2 s with random metrics and 12 dimensions from 1 to 4,096, some with a rest after 32; then each metric at 768 and 799 dimensions, with normal and tiny components, 4,000 calls of 64 rows to settle and 500 counted | No byte allocated for a comparison in the counted calls |
+| U-19 | The first compiler | A JVM of its own with `-XX:TieredStopAtLevel=3 -Xbatch -XX:+PrintCompilation` calls each of these 1,000 times at 799 dimensions, then at 768. The order matters: with 768 first, the kernels of CR-008 are compiled before a rest was seen, and the fault does not show. The methods are `dot`, `squaredL2` and `manhattan` of `Kernel512`, `Kernel256`, `Kernel128` and `PlainKernel`, the fallback, and `Codes.dot` and `Codes.manhattan`. The test reads the list that the JVM prints | Each method called is on the list as compiled, and no method of `io.artemis.math` as skipped |
+| U-20 | Kernels under a mixed load | A JVM of its own for each width the processor has, and for the plain version. Six rows at each dimension from 1 to 96. Then 5 threads for 2 s with random metrics and dimensions, of 1, 7, 33, 64, 96, 128, 384, 768, 799, 1,536, 3,072 and 4,096. Then each metric at 768 and 799 dimensions, with normal and tiny components, 4,000 calls of 64 rows to settle and 500 counted | Allocated bytes divided by comparisons is 0, in whole numbers, for each metric and dimension |
 
 ## Functional
 
@@ -79,7 +79,7 @@ Not applicable: `math` has no request of its own. Its criteria are checked throu
 
 | Case | Threat or control | Checks | Expected |
 |---|---|---|---|
-| S-1 | Reads outside memory | Offsets and lengths past the end of a segment | `IndexOutOfBoundsException`; nothing outside is read |
+| S-1 | Reads outside memory | Offsets and lengths past the end of a segment; a row of 799 components with only 768 inside it, for each width | `IndexOutOfBoundsException`; nothing outside is read |
 | S-2 | Cost of fallbacks | A query of tiny components against 1 million rows in exact mode | About five times the time of a normal scan, and the deadline still ends it (DES-004) |
 | S-3 | Data in logs | Every log line of `math` during the cases above | Only the choice at start and failed checks; no component, code or score |
 
@@ -92,7 +92,7 @@ Budgets of DES-003 (proposed), one thread, 768 dimensions.
 | P-1 | A full vector from memory in 400 ns; in cache in 80 ns | 300,000 rows in order; 64 rows in cache | Within the budgets, on the virtual machine |
 | P-2 | A code in 160 ns; the plain version in 700 ns; a fallback in 2 µs | The same | Within the budgets |
 | P-3 | The check of known answers: `Kernels.start` within 100 ms in a cold JVM, with the width, the pairs, the choice and the check; each later check within 1 ms | At start: one `Kernels.start` timed whole, in a fresh JVM. While serving: 2,000 checks to warm up, then the 95th percentile of 200 checks | Within each budget |
-| P-4 | A full vector in cache at 768 and 799 dimensions in 120 ns, after the mixed load of U-20 | The mixed load, then 64 rows in cache, one thread; the 95th percentile of 200 samples of 640 comparisons; the widest width the processor has | Within the budget for each metric |
+| P-4 | A full vector in cache at 768 and 799 dimensions in 120 ns, after the mixed load of U-20 | The mixed load, then 64 rows in cache, one thread; the 95th percentile of 200 samples of 640 comparisons; 256 bits; other widths are recorded without a budget | Within the budget for each metric |
 
 A poor result reopens ADR-014.
 

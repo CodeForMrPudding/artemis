@@ -32,20 +32,20 @@ smari, 2026-12-23: "yes, fix the kernel defect in its own CR next". The defect w
 
 ## Impact assessment
 
-**What goes wrong.** A distance kernel can become about 60 to 100 times slower, and stay so. `l2` at 768 dimensions then takes 4,000 to 5,300 ns in cache instead of about 50, and makes 37 KB of garbage for each comparison. The budget is 80 ns, and a comparison may allocate nothing (DES-003).
+**What goes wrong.** A distance kernel can become about 60 to 100 times slower, and stay so. `l2` at 768 dimensions then takes 5,000 to 5,400 ns in cache instead of about 50, and makes 37 KB of garbage for each comparison. The budget is 80 ns, and a comparison may allocate nothing (DES-003).
 
-**When.** Under a mixed load, today's kernels were slow in 5 of 5 runs. A busy node would meet it, not only an unlucky start. A plain start can bring it too, so `gradlew.bat build` sometimes fails in TST-003 U-17: 2 of 5 full builds in CR-010 (its Outcome, on its own branch).
+**When.** Under a mixed load, today's kernels were slow in 8 of 8 runs. A busy node would meet it, not only an unlucky start. A plain start can bring it too, so `gradlew.bat build` sometimes fails in TST-003 U-17: 2 of 5 full builds in CR-010 (its Outcome, on its own branch).
 
 **Why.** The kernels load the components after the last group of 32 with masks. Kernels without masked loads were never slow, with the rest of the code alike. Two mechanisms were seen:
 
-- Java's first compiler gives up on the kernels of 256 and 128 bits, which are too large with the masked loads inlined ("out of virtual registers in LIR generator"). It did so on the same 6 methods in 3 of 3 runs with that compiler alone.
+- Java's first compiler gives up on the kernels of 256 and 128 bits, which are too large with the masked loads inlined ("out of virtual registers in LIR generator"). It did so on the same 6 methods in 3 of 3 runs with that compiler alone. It does so only when vectors with a rest come first.
 - Smaller methods stop that, but not the slowness: the optimizing compiler still leaves vector operations as calls that allocate. That this comes from the masked loads is inferred from the runs, not read from the compiler's source.
 
-**Evidence,** on an Intel i5-13600K with Oracle GraalVM 25.0.4. **The mixed load:** one JVM scores six rows at each dimension from 1 to 96. Then 5 threads score for 2 s, each time with a random metric and one of 12 dimensions from 1 to 4,096. Then one thread scores 64 rows in cache with each metric in turn. The times are the 95th percentile of 200 samples of 640 comparisons, in ns.
+**Evidence,** on an Intel i5-13600K with Oracle GraalVM 25.0.4. **The mixed load:** one JVM scores six rows at each dimension from 1 to 96. Then 5 threads score for 2 s, each time with a random metric and one of 12 dimensions from 1 to 4,096. The dimensions are those of TST-003 U-20. A check of known answers follows, except in 3 of the 4 runs of today's kernels at 799 dimensions. Then one thread scores 64 rows in cache with each metric in turn. The times are the 95th percentile of 200 samples of 640 comparisons, in ns.
 
 | Kernels | 768 dimensions, 256 bits | 799 dimensions, 256 bits | 128 bits |
 |---|---|---|---|
-| Today's | 3 of 3 runs slow: three metrics at 3,600 to 5,300 | 1 of 1 slow | 1 of 1 slow, all metrics |
+| Today's | 3 of 3 runs slow: three metrics at 3,600 to 5,400 | 4 of 4 slow: three metrics at 3,600 to 6,400 | 1 of 1 slow: all metrics at 4,300 to 12,700 |
 | Masked step in a small method | 1 of 1 slow, all metrics | not run | not run |
 | The same, after a warm-up at start | 3 of 3 slow, all metrics | 1 of 1 slow, one metric | 1 of 1 slow, all metrics |
 | No masks, the rest in the same method | 0 of 6 slow: 48 to 88 | 0 of 3 slow: 67 to 92 | 0 of 3 slow: 127 to 222 |
@@ -56,9 +56,9 @@ In both rows without masks, 3 of the 6 runs at 768 dimensions used an early draf
 | Item | What changes |
 |---|---|
 | DES-003 | The fixed shape: how the components after the last group of 32 are added, without masked loads. Threads and memory: what keeps a kernel fast. Performance: a budget for a vector with a rest, and for the time after a mixed load, both (proposed) |
-| TST-003 | U-19, the first compiler, and U-20, a mixed load, both in a JVM of their own. The count of allocated bytes moves from U-17 to U-20, where it is stricter. P-4, the time after a mixed load |
+| TST-003 | U-19, the first compiler, and U-20, a mixed load, both in a JVM of their own. The count of allocated bytes moves from U-17 to U-20, where it is stricter. P-4, the time after a mixed load. U-15b also covers several threads with a rest, and S-1 a rest outside the segment |
 | `tools/math-kernels/generate.py`; `Kernel128`, `Kernel256`, `Kernel512`; tests of `math` | At development, by the plan below |
-| ADR-014 | Checked, unchanged: 32 lanes, the fixed order, no fused multiply-add. The bits stay the same: 0 of 32,400 comparisons differed |
+| ADR-014 | Checked, unchanged: 32 lanes, the fixed order, no fused multiply-add. The bits stay the same: 0 of 32,400 comparisons differed, at dimensions 1 to 200; U-1 covers them up to 4,096 |
 | REQ-001, REQ-004, REQ-005, REQ-021 | Checked, unchanged: every dimension up to 4,096, the same results within the same error, and the latency they ask for |
 | DES-001, DES-004, TST-001 | Checked, unchanged: nothing is added to the start. DES-004 estimates with vectors read from memory, where the rest costs little beside the read |
 | CR-008, ADR-014 and the four requirements | A back-link to this CR; the approved ones stay approved (STD-002) |
@@ -77,9 +77,9 @@ For development, after smari approves DES-003 and TST-003.
 
 | Step | What changes | Files | Test cases | How to verify locally |
 |---|---|---|---|---|
-| 1 | The regression cases, before the fix. Each starts a JVM of its own from the test and reads what it prints. The count of allocated bytes leaves U-17's test | `KernelCompilationTest.java` with its main classes `FirstCompiler.java` and `MixedLoad.java`, `KernelsTest.java`, all in `math/src/test/java/io/artemis/math/` | U-17, U-19, U-20 | U-19 names the 6 methods and U-20 fails, both on today's kernels |
-| 2 | The generator writes three small methods for each metric: whole groups to the result, whole groups to an array of 32 lanes, and the rest. The three classes are generated again. The array comes from `Scratch` | `tools/math-kernels/generate.py`; `Kernel512.java`, `Kernel256.java`, `Kernel128.java`, `Scratch.java` in `math/src/main/java/io/artemis/math/` | U-1, U-2, U-4, U-15 to U-17, U-19, U-20 | `gradlew.bat build`, three times, since the defect came and went |
-| 3 | The benchmark of P-4, and all budgets | `KernelsBenchmark.java` | P-1 to P-4 | `gradlew.bat :math:performanceTest`, alone |
+| 1 | The regression cases, before the fix. Each starts a JVM of its own from the test, with `-Xmx512m`, one at a time, and reads what it prints. A JVM that runs over 60 s is stopped and fails the test. The count of allocated bytes leaves U-17's test | `KernelCompilationTest.java` with its main classes `FirstCompiler.java` and `MixedLoad.java`, `KernelsTest.java`, all in `math/src/test/java/io/artemis/math/` | U-15b, U-17, U-19, U-20, S-1 | On today's kernels U-19 names the 6 methods, U-20 fails, and U-15b and S-1 pass |
+| 2 | The generator writes three small methods for each metric: whole groups to the result, whole groups to an array of 32 lanes, and the rest. The three classes are generated again. The two arrays come from `Scratch` | `tools/math-kernels/generate.py`; `Kernel512.java`, `Kernel256.java`, `Kernel128.java`, `Scratch.java` in `math/src/main/java/io/artemis/math/` | U-1, U-2, U-4, U-15 to U-17, U-19, U-20, S-1 | `gradlew.bat build`, three times, since the defect came and went |
+| 3 | The benchmark of P-4 in a class of its own, so that its load does not change P-1; all budgets | `MixedLoadBenchmark.java`, beside `KernelsBenchmark.java` | P-1 to P-4 | `gradlew.bat :math:performanceTest`, alone |
 
 **What was tried and dropped:** smaller methods alone, each step of the loop in a method, and a warm-up at start until a comparison allocates nothing. Each was slow under the mixed load or before it.
 
@@ -89,7 +89,8 @@ For development, after smari approves DES-003 and TST-003.
 
 ## Open questions
 
-- (smari) Confirm the two budgets of DES-003 (proposed): 120 ns in cache with a rest after the last group of 32, and the same 120 ns for 768 and 799 dimensions after a mixed load.
+- (smari) Confirm the two budgets of DES-003 (proposed): 120 ns in cache with a rest after the last group of 32, and the same 120 ns for 768 and 799 dimensions after a mixed load. Both are for 256 bits.
+- Processors with 128 bits, among them many ARM ones, have no budget in cache yet. They need a run on such hardware, with the 512-bit run below.
 - The 512-bit kernel runs emulated on this machine, so its speed and its allocations are not measured. It joins the hardware runs that CR-008 left for a CR of their own.
 - A later Java version may compile the kernels differently. U-19 and U-20 then fail in the build, which is their purpose.
 
@@ -104,6 +105,10 @@ For development, after smari approves DES-003 and TST-003.
 | 2 | intake | requirement-fit | I2-1: after a start with dimensions 1 to 96, the planned shape stays slow at 768 | DES-003 Threads and memory, Performance; REQ-021 AC2 | blocking | Reproduced: 3 of 3 runs. Answered by a new design without masked loads, not reviewed |
 | 2 | intake | requirement-fit | I2-2: U-17 as changed depends on which widths ran before in the same JVM | AGENTS.md Code rules; TST-003 U-17 | blocking | Fixed, not reviewed: U-20 counts the bytes, each width in a JVM of its own |
 | 2 | intake | requirement-fit | I2-3, I2-4: the compiler giving up is not the only way to the slow state; the plan's files and U-19's methods were not all named | STD-001; PIPE-002 | advisory | Fixed, not reviewed. I1-2 to I1-7 are verified as fixed |
+| 1 | pre-development | requirement-fit, reliability | D1-1: U-19 passes on the slow kernels when 768 dimensions come before 799 | AGENTS.md Code rules; the plan's step 1 | blocking | Reproduced and fixed: the case calls 799 first |
+| 1 | pre-development | reliability | D1-2: no case checks the bits of several threads with a rest, though each thread now keeps arrays | AGENTS.md Concurrency; REQ-004 AC6 | blocking | Fixed: U-15b |
+| 1 | pre-development | requirement-fit | D1-3 to D1-7: claims wider than the evidence: widths, the 6,400 ns, the cause, "allocates nothing", the dimensions of the bit check | STD-001 | advisory | Fixed in DES-003 and here |
+| 1 | pre-development | all | D1-8 to D1-13: the mixed load not fully named; "no byte" unclear; no limits on the started JVMs; P-4 sharing a JVM with P-1; the methods and the copy of the rest not named; no case for a rest outside the segment | STD-001; AGENTS.md | advisory | Fixed in DES-003, TST-003 and the plan. Three more runs showed that U-20 needs no check of known answers |
 
 ## Approvals
 
