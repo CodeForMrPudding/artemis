@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: pre-development
 entry_step: architecture
-stage: development
+stage: testing
 handoff:
 links:
   requirements: [REQ-009, REQ-021, REQ-014]
@@ -187,7 +187,7 @@ The earlier hand-offs below are kept as the record.
 
 **Pre-development, approved by smari on 2026-12-22, merged as pull request #5.** ADR-004 amended; DES-001, DES-003, DES-004, DES-005, DES-007, DES-013, UX-002, GUIDE-002, TST-001, TST-004 and TST-005 changed and approved. `tools/arena-trial/ArenaCloseTrial.java` added.
 
-**Development,** on branch `cr-005-off-heap-memory-on-the-jvm-development`, commit 10f444d:
+**Development,** on branch `cr-005-off-heap-memory-on-the-jvm-development`, commit 10f444d, pull request #7:
 
 | Path | What changed |
 |---|---|
