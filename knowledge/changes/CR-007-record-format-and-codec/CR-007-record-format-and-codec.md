@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-002
 entry_stage: development
 entry_step:
-stage: testing
+stage: done
 handoff:
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-005, REQ-009, REQ-019, REQ-022]
@@ -133,3 +133,5 @@ DES-013 keeps its own questions: the quota counted in encoded bytes, and the bud
 | P-4 heap bytes for `encodePut` with 100 bytes of metadata | 400 | 288 and 328 |
 
 No CRs raised.
+
+**Merged and tested, 2026-12-22.** smari merged the branch as pull request #10. On `main` after the merge, `gradlew.bat build` passes: 56 tests, none failing or skipped. Every case this step runs is implemented, so no gap is raised. The CR is done; its `status` stays `draft` until smari approves it.
