@@ -68,6 +68,8 @@ The step runs at development, after smari approves this stage.
 |---|---|---|---|---|---|---|
 | 1 | intake | requirement-fit | I1-1: the plan did not say what the 100 ms covers | CR-008 Outcome | advisory | Fixed: everything `Kernels.start` does. Round 1 passed with no blocking findings, so the CR moves to pre-development |
 | 1 | pre-development | all four, one reviewer | PD1-1 to PD1-4: the scope of the 100 ms; P-3's method while serving; the width read fell outside the timed part; CR-008 did not name CR-009 | DES-003; TST-003 P-3; CR-008 | advisory | Fixed: the 100 ms counts the width, the pairs, the choice and the check; P-3 states both methods; the benchmark will time `Kernels.start` whole; CR-008 names CR-009. Round 1 passed with no blocking findings: DES-003 and TST-003 are proposed |
+| 1 | development | all four, one reviewer | D1-1: the later checks used absolute times, but `Kernels.start(System.nanoTime())` starts the clock at the uptime, so how many checks ran depended on the uptime; past about 22 days none would | TST-003 P-3 | blocking | Fixed, not reviewed: the times count from `startAt`; the numbers measured again |
+| 1 | development | requirement-fit, architecture-standards | D1-2, D1-3: the Outcome's later-check numbers came from the shortened warm-up; an orphaned Javadoc block | TST-003 P-3; STD-003 | advisory | Fixed |
 
 ## Approvals
 
@@ -88,6 +90,9 @@ The step runs at development, after smari approves this stage.
 | `math/src/test/java/io/artemis/math/KnownAnswersBenchmark.java` | P-3 times one whole `Kernels.start(System.nanoTime())` in a fresh JVM against 100 ms, the width read and the pairs included; the later checks stay at 1 ms |
 | `math/src/test/java/io/artemis/math/Bench.java` | `reportOnce` for a single measurement, which is not a p95 |
 
-**Checks, 2026-12-23.** `gradlew.bat build` passes. `gradlew.bat :math:performanceTest --tests *KnownAnswersBenchmark*`, four cold runs: `Kernels.start` took 39, 45, 46 and 55 ms against 100 ms; a later check 15 to 23 µs at p95 against 1 ms. P-3 is met.
+**Checks, 2026-12-23.** `gradlew.bat build` passes. `gradlew.bat :math:performanceTest --tests *KnownAnswersBenchmark*`:
+
+- Before D1-1 was fixed: four cold runs gave `Kernels.start` 39 to 55 ms; the later checks read 15 to 23 µs, but most calls ran no check.
+- After the fix, three cold runs while the machine also ran a game and other programs: `Kernels.start` 79 to 94 ms against 100 ms, and a later check 339 to 431 µs at p95 against 1 ms. P-3 is met, but the start is near its budget on a busy machine; CR-008 measured 32 ms for the choice and check on a quiet one.
 
 No CRs raised.

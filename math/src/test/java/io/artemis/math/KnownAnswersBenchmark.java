@@ -6,13 +6,8 @@ import org.junit.jupiter.api.Test;
 import java.util.Arrays;
 
 /**
- * The budgets of DES-003 (TST-003 P-1 to P-3), one thread, 768 dimensions, and the cost of a
- * fallback (S-2). Run alone with {@code gradlew :math:performanceTest}; the normal build leaves it
- * out. Each sample times a batch of comparisons and divides; p95 is taken over the samples.
- */
-/**
- * TST-003 P-3: the check of known answers at start and while serving. Run alone with {@code gradlew :math:performanceTest}, each class in a fresh JVM;
- * the normal build leaves it out.
+ * TST-003 P-3: the check of known answers at start and while serving. Run alone with
+ * {@code gradlew :math:performanceTest}, each class in a fresh JVM; the normal build leaves it out.
  */
 @Tag("performance")
 class KnownAnswersBenchmark {
@@ -28,9 +23,10 @@ class KnownAnswersBenchmark {
 
         long[] samples = new long[200];
         for (int warm = 1; warm <= 2_000; warm++) {
-            kernels.checkIfDue(warm * Kernels.CHECK_INTERVAL_NANOS);
+            kernels.checkIfDue(startAt + warm * Kernels.CHECK_INTERVAL_NANOS);
         }
-        long now = 3_000 * Kernels.CHECK_INTERVAL_NANOS;
+        // Times count from startAt, the clock given to Kernels.start, so every call is a real check.
+        long now = startAt + 3_000 * Kernels.CHECK_INTERVAL_NANOS;
         for (int s = 0; s < samples.length; s++) {
             now += Kernels.CHECK_INTERVAL_NANOS;
             long start = System.nanoTime();
