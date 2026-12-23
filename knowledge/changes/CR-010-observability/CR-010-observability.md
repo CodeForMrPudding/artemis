@@ -10,7 +10,7 @@ pipeline: PIPE-002
 entry_stage: development
 entry_step:
 stage: intake
-handoff:
+handoff: smari
 links:
   requirements: [REQ-008, REQ-014, REQ-015, REQ-016, REQ-020, REQ-021]
   decisions: [ADR-001, ADR-010, ADR-015]
@@ -59,7 +59,7 @@ Micrometer 1.16.7, the version the build resolves, does four things that DES-011
 | Micrometer does | The design says | So |
 |---|---|---|
 | Its summary type rounds a value below 1 up to 1, so 1 ms lands in the bucket of 600 s | Histograms in seconds from 25 µs (DES-011) | Histograms are Micrometer timers, which count nanoseconds. The probe's values fell in the right buckets, also at an edge |
-| Adds a family `_max` for each histogram | The catalogue names no such family, and counts 24 series for a histogram | Only the `_max` families of timers are left out before the text is written. The process meters stay |
+| Adds a family `_max` for each histogram | The catalogue names no such family, and counts 24 series for a histogram | Only the `_max` families of the catalogue's histograms are left out before the text is written. The process meters stay whole, with the longest pause of the collector |
 | Prints `NaN` for a gauge whose source throws | That series is left out | Left out, and logged with `RareLog` |
 | Leaves out a family without samples | It appears with no values (UX-002) | `observability` writes its `HELP` and `TYPE` lines |
 
@@ -76,18 +76,18 @@ Files are under `observability/src/main/java/io/artemis/observability/` unless n
 | 3 | `RequestContext` on a `ScopedValue`, copied into the logging context; `Spans` on the OpenTelemetry SDK, with sampling once for each request, the context in gRPC metadata, and the export queue with its limits | U-6, U-10 to U-12, S-2 (its log part) | as above |
 | 4 | The monitoring port on Micronaut's HTTP server: the three paths, 404, 405 and refused bodies, the connection limits, one render a second on a thread of its own. `Readiness` and its immutable answer. The settings and their rules | U-7b (readiness), U-13 to U-17, S-3 | as above |
 | 5 | `math` binds its two numbers; `node` takes on its duties (below) | TST-003 I-2; U-9 and U-17 on a real node; `NodeTest`, on a free port | `gradlew.bat build`; start the node and read the three paths, a failed start and a shutdown; `gradlew.bat :math:performanceTest`, so TST-003 P-1 to P-3 still hold |
-| 6 | Benchmarks, in `performanceTest`, each class in a fresh JVM as in CR-008 | P-1, P-2 | `gradlew.bat :observability:performanceTest`, within 3 GB and 6 cores. P-1 times each update on its own, and a made-up request: a context, one span decision, one counter, one gauge up and down, one histogram and one log line. P-2 reports 37,000 series against 110 ms and 27,000 against 80 ms |
+| 6 | Benchmarks, in `performanceTest`, each class in a fresh JVM as in CR-008 | P-1, P-2 | `gradlew.bat :observability:performanceTest`, within 3 GB and 6 cores. P-1 times each update and a log line on their own (2 µs for the line), and a made-up request: a context, the span decision, one counter, one gauge up and down, one histogram and one log line. It runs that request not sampled (5 µs), and sampled with its spans, without the export (100 µs). P-2 reports 37,000 series against 110 ms and 27,000 against 80 ms |
 
 **Duties of `node`** in DES-011, and what this step does for each:
 
 | Duty | At this step |
 |---|---|
-| Pass the node id for every log line | Passes `artemis.cluster.node-id`. Without it, `node-1`, the default UX-002 gives a one-node cluster; step 13 makes the setting required |
+| Pass the node id for every log line | Passes `artemis.cluster.node-id`. Without it, `node-1`, because this step has no development mode to check. UX-002 gives that default only to a one-node cluster in development mode; step 13 keeps it there, and otherwise stops with "Node id missing" |
 | The monitoring port is Micronaut's one HTTP server | `micronaut.server.port` takes its value from `artemis.monitoring.port`, 9090 by default. No second server, and nothing on 8080 |
 | An invalid setting, or a port that cannot be bound, stops start-up | Stops with "Invalid setting value" for the settings of this module; step 13 adds the others |
 | A start-up failure before `observability` is bound goes to standard error at once | Built in `Application.main` |
-| The queue is written out on a failed start and at shutdown, within 2 s | Built, with a shutdown hook |
-| `logback.xml` uses the encoder and queue; the console pattern stays only for tests | Built: the pattern moves to `logback-test.xml` |
+| The queue is written out on a failed start and at shutdown, within 2 s | Built, as one ordered sequence: the application context closes, then the queue is written out. No second hook runs beside Micronaut's own, so the last lines are not lost |
+| `logback.xml` uses the encoder and queue; the console pattern stays only for tests | Built: the pattern moves to `logback-test.xml`. `replaceLogbackXml` in `node/build.gradle.kts` turns the file into generated code in optimized builds, so it is turned off unless a check shows that such a build still logs JSON through the queue |
 | Implement `Readiness` | Answers `warming up` until step 13 |
 
 **Rules that are easy to lose,** named so none is taken loosely:
@@ -123,11 +123,11 @@ Files are under `observability/src/main/java/io/artemis/observability/` unless n
 
 **Carried to later steps:**
 
-- **Step 5** (`index`): U-18 with real inserts, a full tail and index memory.
+- **Step 5** (`index`): U-18 with real inserts, a full tail, index memory and vectors on disk.
 - **Step 7** (`transport`): U-6 and U-11, the request id and `traceparent` on every call between nodes, read only from members.
 - **Step 8** (`replication`): U-18 with held writes and reads without a lease.
 - **Step 12** (`query`): U-18 with hedged searches.
-- **Step 13** (`api` and the node): the real states of `Readiness`, the certificate timer, the port's order at start and shutdown, the required node id, F-1 to F-3, I-1, I-3, S-1, UC-1, P-1 under load, and the rest of U-6, U-11, U-14, U-15, S-2 and S-4.
+- **Step 13** (`api` and the node): the real states of `Readiness`, the certificate timer, the port's order at start and shutdown, the node id's rule (`node-1` only for a one-node cluster in development mode, else "Node id missing"), F-1 to F-3, I-1, I-3, S-1, UC-1, P-1 under load, and the rest of U-6, U-11, U-14, U-15, S-2 and S-4.
 
 **Traces to:** REQ-015 AC1 to AC6, REQ-008 AC2, REQ-014 AC7, REQ-016 AC3, REQ-020 AC2 and REQ-021 AC2, through DES-011.
 
@@ -147,6 +147,8 @@ DES-011 keeps its own questions: its proposed numbers and budgets, the client's 
 | 1 | intake | requirement-fit | I1-1: the plan left out Micrometer's meters for the process, and said only the catalogue's families are allowed | DES-011 Metrics | blocking | Fixed, not reviewed: in step 1; only `_max` families are left out |
 | 1 | intake | requirement-fit | I1-2: duties DES-011 gives `node` were neither planned nor deferred | DES-011 Logs, Settings, Failure handling; ARCH-001 | blocking | Fixed, not reviewed: Duties of `node`, each with what this step does |
 | 1 | intake | requirement-fit | I1-3 to I1-7: the server on 8080 today; what stands in for a request in P-1; nothing told later steps what they owe; `math`'s benchmarks not rerun; TST-011's own P-2 point dropped | DES-011; TST-011; TST-003; PLAN-001 | advisory | Fixed: one server on the monitoring port; a made-up request; Carried to later steps; the benchmarks rerun; both points measured |
+| 2 | intake | requirement-fit | I2-1: `node-1` was called the default of any one-node cluster, and the node id required everywhere from step 13; UX-002 gives the default in development mode only | UX-002 Settings; DES-001 Development mode | blocking | Fixed, not reviewed: Duties of `node` and Carried to later steps |
+| 2 | intake | requirement-fit | I2-2 to I2-6: `_max` of the process timers; the order of the shutdown; `replaceLogbackXml`; P-1's sampled and log-line budgets; vectors on disk not carried | DES-011; TST-011 | advisory | Fixed, not reviewed |
 
 ## Approvals
 
@@ -154,5 +156,7 @@ DES-011 keeps its own questions: its proposed numbers and budgets, the client's 
 |---|---|---|---|---|
 
 ## Hand-off
+
+To smari, 2026-12-23: round 2 of the intake review raised a blocking finding (I2-1). It and the five advisory findings are fixed, but no reviewer has read the fixes. AGENTS.md allows two rounds, so the work stops here. smari decides: a third round, or development with the fixes as they stand.
 
 ## Outcome
