@@ -158,6 +158,7 @@ Files are under `observability/src/main/java/io/artemis/observability/` unless n
 - (smari) **A defect in `math`, from CR-008: a kernel can stay about 75 times slower for as long as the node runs.** Found on 2026-12-23, when TST-003 U-17 failed in a full build; it failed in 2 of 5.
   - **What happens.** `l2` takes about 4,000 ns and makes 37 KB of garbage for each comparison, against 54 ns and none. `manhattan` is alike, and `dot` was slow in one run. It had not recovered after 100,000 calls of 64 rows.
   - **Why.** The first-stage compiler of Java gives up on `Kernel256`'s methods: "out of virtual registers". They then seem to miss the profile that the optimizing compiler needs. Timing at start decides who is hit.
+  - **A second way,** found later on the same day by the review of CR-011: the optimizing compiler can also compile a kernel badly when it has seen only short vectors. CR-011 holds the numbers, and what a fix needs.
   - **Evidence.** A probe in U-17's order was slow in 8 of 8 runs, and the 4 that recorded compiler failures all had them. With `-XX:-TieredCompilation`, 3 of 3 runs were fast, at 52 to 69 ns.
   - **Until it is fixed,** `gradlew.bat build` can fail in U-17. The test is right and stays as it is. This CR's change to `math` does not touch the kernels.
   - **Answered by smari on 2026-12-23:** "yes, fix the kernel defect in its own CR next". That is CR-011, before step 4.
@@ -223,7 +224,7 @@ smari, 2026-12-23: "yes to both, start building the observability module". Devel
 
 - `gradlew.bat build --rerun-tasks` ran three times before the review. The first failed in a new test here, which took a garbage collection's metric family for growth; it is fixed. The second failed in TST-003 U-17, the defect under Open questions. The third passed.
 - After the fixes of review round 1 it ran once more and passed: 168 tests, 70 in `observability` and 9 in `node`, none failing or skipped. Nine new or extended tests failed on the code before the fixes.
-- After the fixes of round 2 it ran again: 169 of 170 tests passed, with all 71 of `observability` and all 10 of `node`. **The build failed,** in TST-003 U-17: the defect in `math`'s kernels again, this time under `cosine`, which uses the kernel of `dot`. So 2 of 5 full builds hit it. CR-011 fixes it.
+- After the fixes of round 2 it ran again: 169 of 170 tests passed, with all 71 of `observability` and all 10 of `node`. **The build failed,** in TST-003 U-17: the defect in `math`'s kernels again, this time under `cosine`, which uses the kernel of `dot`. So 2 of 5 full builds hit it. CR-011 is open for it.
 - `gradlew.bat :observability:performanceTest`, each class in a fresh JVM:
 
 | Case | Budget | Measured at p95 |
