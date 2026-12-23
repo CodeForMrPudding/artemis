@@ -38,7 +38,7 @@ Step 3 builds DES-011, which is approved, in a new module `observability`, and i
 |---|---|
 | `observability` (new) | `Meters` with the closed catalogue, `RareLog`, the JSON log line with its queue and writer, `RequestContext`, `Spans` and their export, the monitoring port with its limits, `Readiness`, and the settings (DES-011) |
 | `math` | Gives its kernel to `artemis_math_kernel` and its fallbacks to `artemis_math_fallbacks_total` |
-| `node` | `logback.xml` uses the new encoder and queue; the monitoring port opens on `artemis.monitoring.port`; a `Readiness` that answers 503 `warming up` until step 13 builds the real states |
+| `node` | Its one HTTP server, on 8080 today, becomes the monitoring port. It takes on the duties DES-011 gives it for logs, start-up failures and shutdown (Duties of `node`). A `Readiness` answers 503 `warming up` until step 13 builds the real states |
 | TST-011, TST-003 I-2 | Their cases of this step are implemented; `links.tests` gets the paths |
 | DES-011, DES-003, and the requirements covered | `links.code` gets the code paths |
 
@@ -59,7 +59,7 @@ Micrometer 1.16.7, the version the build resolves, does four things that DES-011
 | Micrometer does | The design says | So |
 |---|---|---|
 | Its summary type rounds a value below 1 up to 1, so 1 ms lands in the bucket of 600 s | Histograms in seconds from 25 µs (DES-011) | Histograms are Micrometer timers, which count nanoseconds. The probe's values fell in the right buckets, also at an edge |
-| Adds a family `_max` for each histogram | Only the families of the catalogue | Left out before the text is written |
+| Adds a family `_max` for each histogram | The catalogue names no such family, and counts 24 series for a histogram | Only the `_max` families of timers are left out before the text is written. The process meters stay |
 | Prints `NaN` for a gauge whose source throws | That series is left out | Left out, and logged with `RareLog` |
 | Leaves out a family without samples | It appears with no values (UX-002) | `observability` writes its `HELP` and `TYPE` lines |
 
@@ -71,12 +71,24 @@ Files are under `observability/src/main/java/io/artemis/observability/` unless n
 
 | Step | What changes | Test cases | How to verify locally |
 |---|---|---|---|
-| 1 | The module. `MetricCatalogue`: every family of DES-011 with its type, labels and fixed label values. `Meters`: counters, gauges and histograms by name; an unknown name or label value throws. `RareLog`. `MetricsText`: the Prometheus text 0.0.4, with the four rules above, and per-shard families left out above 5,000 replicas | U-1 to U-4, U-7a, U-18, S-4 (its series part) | `gradlew.bat :observability:test` |
+| 1 | The module. `MetricCatalogue`: every family of DES-011 with its type, labels and fixed label values. `Meters`: counters, gauges and histograms by name; an unknown name or label value throws. `RareLog`. `MetricsText`: the Prometheus text 0.0.4, with the four rules above, and per-shard families left out above 5,000 replicas. Micrometer's own meters for the process: CPU, threads, memory and garbage collection with the pauses of the Z collector | U-1 to U-4, U-7a, U-18, S-4 (its series part); a scrape under the Z collector holds the process families | `gradlew.bat :observability:test` |
 | 2 | The log line: a Logback encoder that writes DES-011's fields in order, escapes by RFC 8259, cuts at the limits and keeps no exception message. The queue of 8,192 lines and 16 MiB, its writer thread, the drops by reason, and the 2 s at the end | U-5, U-7, U-7b (logs), U-8, U-9 | as above |
 | 3 | `RequestContext` on a `ScopedValue`, copied into the logging context; `Spans` on the OpenTelemetry SDK, with sampling once for each request, the context in gRPC metadata, and the export queue with its limits | U-6, U-10 to U-12, S-2 (its log part) | as above |
 | 4 | The monitoring port on Micronaut's HTTP server: the three paths, 404, 405 and refused bodies, the connection limits, one render a second on a thread of its own. `Readiness` and its immutable answer. The settings and their rules | U-7b (readiness), U-13 to U-17, S-3 | as above |
-| 5 | `math` and `node` use the module | TST-003 I-2; `NodeTest` | `gradlew.bat build`, then start the node and read the three paths |
-| 6 | Benchmarks, in `performanceTest`, each class in a fresh JVM as in CR-008 | P-1, P-2 | `gradlew.bat :observability:performanceTest`, within 3 GB and 6 cores |
+| 5 | `math` binds its two numbers; `node` takes on its duties (below) | TST-003 I-2; U-9 and U-17 on a real node; `NodeTest`, on a free port | `gradlew.bat build`; start the node and read the three paths, a failed start and a shutdown; `gradlew.bat :math:performanceTest`, so TST-003 P-1 to P-3 still hold |
+| 6 | Benchmarks, in `performanceTest`, each class in a fresh JVM as in CR-008 | P-1, P-2 | `gradlew.bat :observability:performanceTest`, within 3 GB and 6 cores. P-1 times each update on its own, and a made-up request: a context, one span decision, one counter, one gauge up and down, one histogram and one log line. P-2 reports 37,000 series against 110 ms and 27,000 against 80 ms |
+
+**Duties of `node`** in DES-011, and what this step does for each:
+
+| Duty | At this step |
+|---|---|
+| Pass the node id for every log line | Passes `artemis.cluster.node-id`. Without it, `node-1`, the default UX-002 gives a one-node cluster; step 13 makes the setting required |
+| The monitoring port is Micronaut's one HTTP server | `micronaut.server.port` takes its value from `artemis.monitoring.port`, 9090 by default. No second server, and nothing on 8080 |
+| An invalid setting, or a port that cannot be bound, stops start-up | Stops with "Invalid setting value" for the settings of this module; step 13 adds the others |
+| A start-up failure before `observability` is bound goes to standard error at once | Built in `Application.main` |
+| The queue is written out on a failed start and at shutdown, within 2 s | Built, with a shutdown hook |
+| `logback.xml` uses the encoder and queue; the console pattern stays only for tests | Built: the pattern moves to `logback-test.xml` |
+| Implement `Readiness` | Answers `warming up` until step 13 |
 
 **Rules that are easy to lose,** named so none is taken loosely:
 
@@ -91,7 +103,7 @@ Files are under `observability/src/main/java/io/artemis/observability/` unless n
 
 **Choices inside the design** (proposed), for the reviewers:
 
-- `math` depends on `observability` and binds its two numbers to `Meters`. Its tests keep their recording log provider, chosen by the property `slf4j.provider`, because Logback is now on their class path.
+- `math` depends on `observability` and binds its two numbers to `Meters`. Its tests keep their recording log provider, chosen by the property `slf4j.provider` on `test`, `testWithoutVectorApi` and `performanceTest`, because Logback is now on their class path.
 - The real states of readiness come at step 13. Until then `node` answers `warming up`, the first reason of UX-002, so nothing sends requests to a node that cannot serve them.
 - Timers of the design's periods (once a minute, an hour, a day) take a clock, so tests set the time instead of waiting.
 
@@ -104,8 +116,18 @@ Files are under `observability/src/main/java/io/artemis/observability/` unless n
 | U-14, the certificate that ends | Needs `security` and the timer of `node`. Here: each answer is served and logged once | 13 |
 | U-15, the port opens before the node joins and closes last | Needs joining | 13 |
 | U-18, values from real inserts and searches | Needs `index`, `replication` and `query`. Here: values the test publishes | 5, 8 and 12 |
-| S-1, S-2 and S-4, their part with requests and statements | Need `api` and `query` | 13 |
+| S-1 | Searches a full test run, which needs requests | 13 |
+| S-2 and S-4, their part with requests and statements | Need `api` and `query` | 13 |
+| P-1 under 100 searches per second | Needs searches. Here: each update and a made-up request | 13 |
 | UC-1 | Needs requests | 13 |
+
+**Carried to later steps:**
+
+- **Step 5** (`index`): U-18 with real inserts, a full tail and index memory.
+- **Step 7** (`transport`): U-6 and U-11, the request id and `traceparent` on every call between nodes, read only from members.
+- **Step 8** (`replication`): U-18 with held writes and reads without a lease.
+- **Step 12** (`query`): U-18 with hedged searches.
+- **Step 13** (`api` and the node): the real states of `Readiness`, the certificate timer, the port's order at start and shutdown, the required node id, F-1 to F-3, I-1, I-3, S-1, UC-1, P-1 under load, and the rest of U-6, U-11, U-14, U-15, S-2 and S-4.
 
 **Traces to:** REQ-015 AC1 to AC6, REQ-008 AC2, REQ-014 AC7, REQ-016 AC3, REQ-020 AC2 and REQ-021 AC2, through DES-011.
 
@@ -113,8 +135,8 @@ Files are under `observability/src/main/java/io/artemis/observability/` unless n
 
 ## Open questions
 
-- (smari) **TST-011 P-2 is out of date.** It asks for 27,000 series in 80 ms; DES-011 says 37,000 in 110 ms, since CR-004 added per-shard families. Its U-18 also names vectors on disk but leaves `artemis_index_vectors_on_disk` out of what it expects. Both documents are approved. Recommended: bring TST-011 in line with DES-011. Until then the benchmark uses DES-011's larger number.
-- (smari) **PLAN-001's table of moved cases** lacks the rows above, and TST-003 S-2's deadline at step 5 (CR-008). Recommended: add them together in one small change with the TST-011 fix.
+- (smari) **TST-011 P-2 is out of date.** It asks for 27,000 series in 80 ms; DES-011 says 37,000 in 110 ms, since CR-004 added per-shard families. Its U-18 also names vectors on disk but leaves `artemis_index_vectors_on_disk` out of what it expects. Both documents are approved. Recommended: bring TST-011 in line with DES-011. Until then the benchmark measures and reports both.
+- (smari) **PLAN-001's table of moved cases** lacks the rows of Carried to later steps, and TST-003 S-2's deadline at step 5 (CR-008). Recommended: add them together in one small change with the TST-011 fix.
 
 DES-011 keeps its own questions: its proposed numbers and budgets, the client's `traceparent`, and a setting for the port's address.
 
@@ -122,6 +144,9 @@ DES-011 keeps its own questions: its proposed numbers and budgets, the client's 
 
 | Round | Stage | Lens | Finding | Cites | Severity | Decision |
 |---|---|---|---|---|---|---|
+| 1 | intake | requirement-fit | I1-1: the plan left out Micrometer's meters for the process, and said only the catalogue's families are allowed | DES-011 Metrics | blocking | Fixed, not reviewed: in step 1; only `_max` families are left out |
+| 1 | intake | requirement-fit | I1-2: duties DES-011 gives `node` were neither planned nor deferred | DES-011 Logs, Settings, Failure handling; ARCH-001 | blocking | Fixed, not reviewed: Duties of `node`, each with what this step does |
+| 1 | intake | requirement-fit | I1-3 to I1-7: the server on 8080 today; what stands in for a request in P-1; nothing told later steps what they owe; `math`'s benchmarks not rerun; TST-011's own P-2 point dropped | DES-011; TST-011; TST-003; PLAN-001 | advisory | Fixed: one server on the monitoring port; a made-up request; Carried to later steps; the benchmarks rerun; both points measured |
 
 ## Approvals
 
