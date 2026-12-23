@@ -78,7 +78,7 @@ None: this CR branches from `main`. CR-010 is not merged and edits the links of 
 
 - The same bits as the plain version, for every width and every remainder (U-1).
 - No allocation for a comparison (U-17), also with a remainder.
-- The budgets of P-1 to P-3. In the scratch runs a comparison took 52 to 78 ns, as the good runs of today's kernels do.
+- The budgets of P-1 to P-3. With 256 bits a comparison took 52 to 78 ns in the scratch runs, as the good runs of today's kernels do.
 
 **Traces to:** REQ-021 AC2, and REQ-004 AC6 and AC10, through DES-003 (Performance; Threads and memory).
 
