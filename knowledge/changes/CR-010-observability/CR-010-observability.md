@@ -149,7 +149,7 @@ Files are under `observability/src/main/java/io/artemis/observability/` unless n
 
 ## Open questions
 
-- (smari) **TST-011 P-2 is out of date.** It asks for 27,000 series in 80 ms; DES-011 says 37,000 in 110 ms, since CR-004 added per-shard families. Its U-18 also names vectors on disk but leaves `artemis_index_vectors_on_disk` out of what it expects. Both documents are approved. Recommended: bring TST-011 in line with DES-011. smari agreed on 2026-12-23; TST-011 is changed and waits for approval.
+- (smari) **TST-011 P-2 is out of date.** It asks for 27,000 series in 80 ms; DES-011 says 37,000 in 110 ms, since CR-004 added per-shard families. Its U-18 also names vectors on disk but leaves `artemis_index_vectors_on_disk` out of what it expects. Both documents are approved. Recommended: bring TST-011 in line with DES-011. smari agreed on 2026-12-23; TST-011 is changed, and smari approved it the same day.
 - (smari) **PLAN-001's table of moved cases** lacks the rows of Carried to later steps, and TST-003 S-2's deadline at step 5 (CR-008). smari agreed on 2026-12-23; the rows are added, and smari approved PLAN-001 on 2026-12-23.
 
 - (smari) **A scrape shows values that are one scrape old.** DES-011 answers `/metrics` with the last text and only then renders a new one. With a scrape every 15 s, monitoring sees values 15 s old. Rendering when a scrape finds the text older than 1 s, and answering when that is done, would give fresh values and still cost one render a second. It is built as designed. Recommended: change DES-011 in a small CR.
