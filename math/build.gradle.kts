@@ -1,0 +1,65 @@
+plugins {
+    id("io.micronaut.library")
+}
+
+dependencies {
+    // DES-011: modules log through SLF4J, and only `observability` uses Logback. Tests capture logs
+    // with a recording provider of their own (TST-003 S-3).
+    implementation("org.slf4j:slf4j-api")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+java {
+    sourceCompatibility = JavaVersion.toVersion("25")
+    targetCompatibility = JavaVersion.toVersion("25")
+}
+
+// ADR-014: the kernels use the incubating Vector API. Only `math` uses it.
+tasks.withType<JavaCompile>().configureEach {
+    options.compilerArgs.addAll(listOf("--add-modules", "jdk.incubator.vector"))
+}
+
+tasks.test {
+    jvmArgs("--add-modules=jdk.incubator.vector")
+    useJUnitPlatform {
+        excludeTags("performance", "no-vector-api")
+    }
+}
+
+// TST-003 U-16: without the Vector API, `math` still loads and uses the plain version (CR-008).
+val testWithoutVectorApi by tasks.registering(Test::class) {
+    description = "Runs the cases that need a virtual machine without jdk.incubator.vector."
+    group = "verification"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform {
+        includeTags("no-vector-api")
+    }
+}
+tasks.check { dependsOn(testWithoutVectorApi) }
+
+// TST-003 P-1 to P-3: the benchmarks run alone, outside `build` (CR-008).
+val performanceTest by tasks.registering(Test::class) {
+    description = "Runs the benchmarks of the test specifications, one at a time."
+    group = "verification"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    jvmArgs("--add-modules=jdk.incubator.vector")
+    useJUnitPlatform {
+        includeTags("performance")
+    }
+    maxParallelForks = 1
+    maxHeapSize = "2g"
+    outputs.upToDateWhen { false }
+    testLogging {
+        showStandardStreams = true
+    }
+}
+
+micronaut {
+    testRuntime("junit5")
+    processing {
+        incremental(true)
+        annotations("io.artemis.math.*")
+    }
+}

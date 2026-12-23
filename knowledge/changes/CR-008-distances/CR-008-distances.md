@@ -38,7 +38,7 @@ Step 2 builds DES-003, which is approved, in a new module `math`, and implements
 |---|---|
 | `math` (new) | `Metric`, `Magnitude`, `PreparedQuery`, `Kernels` with one kernel for each width and the plain one, the float64 fallback, the known answers and their checks, `Codes` and `TopK` (DES-003) |
 | `settings.gradle.kts` | Includes `math` |
-| `math/build.gradle.kts` | Java 25, `--add-modules jdk.incubator.vector` for compiling and testing, SLF4J for logs (DES-011) |
+| `math/build.gradle.kts` | Java 25, `--add-modules jdk.incubator.vector` for compiling and testing. One library: `org.slf4j:slf4j-api` for logs (DES-011). Tests need JUnit only |
 | TST-003 | Its cases are implemented; `links.tests` gets their paths |
 | DES-003, and the requirements it covers | `links.code` gets the code paths |
 
@@ -56,20 +56,29 @@ None: this CR branches from `master`, and step 2 needs no other step (PLAN-001).
 |---|---|---|---|---|
 | 1 | The module: Gradle, `Metric` with `parse`, `Magnitude.of` | `Metric.java`, `Magnitude.java`; `math/build.gradle.kts`, `settings.gradle.kts` | U-6, U-9 | `gradlew.bat :math:test` |
 | 2 | The fixed shape of ADR-014: the plain kernel in 32 lanes, and one kernel for each of 512, 256 and 128 bits. Terms are `mul` then `add`, never `fma`; the tree of lanes is fixed. The plain fallback in float64, in the same shape | `Kernel.java`, `PlainKernel.java`, `Kernel512.java`, `Kernel256.java`, `Kernel128.java`, `DoubleKernel.java` | U-1, U-2, U-4 | as above |
-| 3 | Scores: `PreparedQuery`, `Kernels.score` and `scoreRows`, with the fallback where DES-003 says, cosine kept within −1 to 1, and scores as float64 | `PreparedQuery.java`, `Kernels.java` | U-3, U-5, U-7, U-8, U-17, S-1 | as above |
-| 4 | The choice at start and the known answers: 64 pairs whose plain bits the build stores; the check at start and again every 10 minutes, on a clock the caller gives. "Distance check failed" of UX-002 when the plain version differs | `KnownAnswers.java`, `DistanceCheckFailedException.java`, `Kernels.java`; resource `known-answers.txt` | U-15, U-15a to U-15c, U-16, U-18, S-3 | as above, and `gradlew.bat :math:testWithoutVectorApi` |
-| 5 | `Codes`: scales, codes, the histogram for `manhattan`, the whole-number kernels and the estimates | `Codes.java` | U-11 to U-14 | as above |
+| 3 | `Codes`: scales, codes, the histogram for `manhattan`, the whole-number kernels and the estimates | `Codes.java` | U-11 to U-14 | as above |
+| 4 | Scores: `PreparedQuery` with its codes, `Kernels.score` and `scoreRows`, with the fallback, cosine kept within −1 to 1, and scores as float64 | `PreparedQuery.java`, `Kernels.java` | U-3, U-5, U-7, U-8, U-17, S-1 | as above |
+| 5 | The choice at start and the known answers: 64 pairs whose plain bits the build stores; the check at start and again every 10 minutes, on a clock the caller gives. "Distance check failed" of UX-002 when the plain version differs | `KnownAnswers.java`, `DistanceCheckFailedException.java`, `Kernels.java`; resource `known-answers.txt` | U-15, U-15a to U-15c, U-16, U-18, S-3 | as above, and `gradlew.bat :math:testWithoutVectorApi` |
 | 6 | `TopK` with its limit of ties and merges | `TopK.java` | U-10, U-8 (its `TopK` part) | as above |
 | 7 | Benchmarks of the budgets, in a task of their own outside `build`, run one at a time, as in CR-007 | `KernelsBenchmark.java`; `performanceTest` in `math/build.gradle.kts` | P-1 to P-3, S-2 (its cost part) | `gradlew.bat :math:performanceTest`, within 3 GB and 6 cores |
 
-**Choices inside the design** (proposed), for the reviewers. DES-003 names the operations but not all their Java types:
+**DES-003 rules this step must keep,** named so none is taken loosely:
 
-- `Kernels` is an object made once at start by `Kernels.start()`, not static state, so tests can give it other implementations and a clock. It holds the chosen kernel in a `volatile` field; a failed check replaces it with the plain one.
+- **Fallback to float64,** in the same shape: for `dot` and `cosine` when the float32 result is not finite or ‖a‖ · ‖b‖ is below 2⁻¹⁰⁰; for `l2` when the sum of squares is not finite or below 2⁻¹⁰⁰; for `manhattan` only when it is not finite.
+- **Order:** distances add 0.0 before comparing, so −0.0 equals 0.0; `TopK` refuses a distance that is not a number.
+- **Cosine** divides the float32 dot product by both magnitudes in float64, then keeps the result within −1 to 1; a magnitude of 0 under cosine is refused.
+- **Codes:** the scale is the largest absolute component ÷ 127, at least the smallest positive float32 unless all are 0; codes round with ties to even and stay within ±127. The `manhattan` scale is the upper edge of the histogram bucket where the count reaches 99.9%, ÷ 127, and the largest float32 when the edge passes it.
+- **Estimates,** each formula of DES-003, with the added component e = √max(0, L² − ‖x‖²) for `dot` between rows.
+- **Known answers:** 64 pairs covering all four metrics, every remainder from 0 to 31, and products below the smallest normal float32.
+
+**Choices inside the design** (proposed), for the reviewers. DES-003 names the operations but not all their Java types; its Operations table is synced to these signatures with this CR's `links.code`:
+
+- `Kernels` is an object made once at start, not static state. `Kernels.start()` reads the width the processor offers; a package-private factory takes the width, the kernels and the clock as parameters, so U-15 and U-16 run on this machine with any width. It holds the chosen kernel in a `volatile` field; a failed check replaces it with the plain one.
 - `math` starts no thread. `Kernels.checkIfDue(nowNanos)` runs the check when 10 minutes have passed; the node calls it from its own scheduler at step 13.
 - Until `observability` exists (step 3), `Kernels` gives the name of its kernel and a count of fallbacks through two methods. Step 3 turns them into `artemis_math_kernel` and `artemis_math_fallbacks_total` (DES-011), which TST-003 I-2 checks there.
 - A failed plain version throws `DistanceCheckFailedException`, an unchecked exception whose message is UX-002's. The node stops on it at step 13.
 - Without `jdk.incubator.vector`, `math` must still load. The kernels that use the Vector API sit in classes of their own, loaded only when the module is there. A test task without the option checks it (U-16).
-- Logs go through SLF4J, as DES-011 says. Tests capture them with Logback, test scope only (ADR-015), to check that no component, code or score is logged (S-3).
+- Logs go through SLF4J, as DES-011 says. Tests capture them with a recording provider of their own, which needs only `slf4j-api`, to check that no component, code or score is logged (S-3). Logback stays in `observability` alone.
 - `scoreRows` takes the offsets of the rows as a `long[]` and their magnitudes as a `double[]`, and writes into a `double[]`.
 - The plain kernels keep their 32 lanes in local variables, not an array, so a comparison allocates nothing (DES-003, Threads and memory).
 
@@ -77,14 +86,21 @@ None: this CR branches from `master`, and step 2 needs no other step (PLAN-001).
 
 - I-1 needs 512-bit hardware and ARM, and so does the 512-bit and ARM part of U-1. U-1 runs all four implementations on this x86 machine, which has 256-bit registers, so the Java virtual machine emulates 512 bits, as the trial did.
 - I-2 needs `observability`: PLAN-001 step 3.
-- S-2's deadline is `index`'s (DES-004): PLAN-001 step 5. Its cost, a fallback against a normal comparison, is measured here.
+- S-2's deadline is `index`'s (DES-004): PLAN-001 step 5. Its cost, a fallback against a normal comparison, is measured here. PLAN-001's table of moved cases has no row for it (Open questions).
 
 **Traces to:** REQ-001 AC4, REQ-004 AC6 and AC10, REQ-005 AC1, AC2, AC4 and AC5, and REQ-021 AC2, through DES-003.
 
 **Risk and rollback.** No other code uses `math` yet. Rolling back removes the module.
 
+## Carried to later steps
+
+- **Step 3** (`observability`) wires `math`: `artemis_math_kernel` and `artemis_math_fallbacks_total` (DES-011) from the two methods of `Kernels`, and runs TST-003 I-2.
+- **Step 5** (`index`) runs the deadline part of TST-003 S-2.
+- **Step 13** (the node) calls `Kernels.start()` before it opens its ports, stops with "Distance check failed" on `DistanceCheckFailedException`, and calls `Kernels.checkIfDue` from its scheduler.
+
 ## Open questions
 
+- (smari) **PLAN-001's table of moved cases** lacks "TST-003 S-2, its deadline, `index`, step 5". PLAN-001 is approved, so the row waits for smari. Recommended: add it in a small change after this CR.
 - (smari) **The 512-bit and ARM runs of I-1 and U-1.** No such machine is available. Recommended: as for CR-007, accept the x86 run now, with 512 bits emulated, and raise the hardware runs as one new CR, together with CR-007's ARM run, if no such machine or CI exists by PLAN-001 step 4.
 
 DES-003 keeps its own questions: scores as float64, the limit of 2⁻¹⁰⁰, the 64 pairs and their check every 10 minutes, the budgets (proposed), and where the hardware runs happen.
@@ -93,6 +109,12 @@ DES-003 keeps its own questions: scores as float64, the limit of 2⁻¹⁰⁰, t
 
 | Round | Stage | Lens | Finding | Cites | Severity | Decision |
 |---|---|---|---|---|---|---|
+| 1 | intake | requirement-fit | I1-1: Logback in `math`'s tests breaks DES-011, where only `observability` uses Logback | DES-011; ADR-015; ARCH-001 | blocking | Fixed, not reviewed: tests capture logs with a recording provider on `slf4j-api` alone; `math` has one library |
+| 1 | intake | requirement-fit | I1-2: `PreparedQuery`'s codes need `Codes`, planned after it | DES-003 Operations; TST-003 U-17 | advisory | Fixed: `Codes` is step 3, scores step 4 |
+| 1 | intake | requirement-fit | I1-3: PLAN-001 has no row for S-2's deadline at step 5 | PLAN-001 | advisory | Fixed: an open question for smari |
+| 1 | intake | requirement-fit | I1-4, I1-5: nothing carries `checkIfDue` to step 13, or the metrics to step 3 | DES-003; DES-011 | advisory | Fixed: Carried to later steps |
+| 1 | intake | requirement-fit | I1-6: DES-003's rules were named only by case | DES-003; TST-003 | advisory | Fixed: the rules are listed in the plan |
+| 1 | intake | requirement-fit | I1-7: how U-16 gets its widths | TST-003 U-16 | advisory | Fixed: a factory takes width, kernels and clock |
 
 ## Approvals
 
