@@ -150,7 +150,7 @@ Files are under `observability/src/main/java/io/artemis/observability/` unless n
 ## Open questions
 
 - (smari) **TST-011 P-2 is out of date.** It asks for 27,000 series in 80 ms; DES-011 says 37,000 in 110 ms, since CR-004 added per-shard families. Its U-18 also names vectors on disk but leaves `artemis_index_vectors_on_disk` out of what it expects. Both documents are approved. Recommended: bring TST-011 in line with DES-011. smari agreed on 2026-12-23; TST-011 is changed and waits for approval.
-- (smari) **PLAN-001's table of moved cases** lacks the rows of Carried to later steps, and TST-003 S-2's deadline at step 5 (CR-008). smari agreed on 2026-12-23; the rows are added and PLAN-001 waits for approval.
+- (smari) **PLAN-001's table of moved cases** lacks the rows of Carried to later steps, and TST-003 S-2's deadline at step 5 (CR-008). smari agreed on 2026-12-23; the rows are added, and smari approved PLAN-001 on 2026-12-23.
 
 - (smari) **A scrape shows values that are one scrape old.** DES-011 answers `/metrics` with the last text and only then renders a new one. With a scrape every 15 s, monitoring sees values 15 s old. Rendering when a scrape finds the text older than 1 s, and answering when that is done, would give fresh values and still cost one render a second. It is built as designed. Recommended: change DES-011 in a small CR.
 - (smari) **The span queue holds about 410 spans a second:** 2,048 every 5 s. At the default rate of 1% and about 6 spans for each request, a node drops spans above roughly 7,000 requests a second. The drops are counted and logged. Recommended: also send when the queue is half full, in the same CR.
@@ -163,7 +163,7 @@ Files are under `observability/src/main/java/io/artemis/observability/` unless n
   - **Until it is fixed,** `gradlew.bat build` can fail in U-17. The test is right and stays as it is. This CR's change to `math` does not touch the kernels.
   - **Answered by smari on 2026-12-23:** "yes, fix the kernel defect in its own CR next". That is CR-011, before step 4.
 
-- (smari) **TST-011 U-19** was added after review round 2, for tests of failures that had no case. It is part of what TST-011's approval covers.
+- (smari) **TST-011 U-19** was added after review round 2, for tests of failures that had no case. smari approved TST-011 with it on 2026-12-23.
 - (smari) **Lines of `java.util.logging`** go to standard error as plain text, not as JSON. The JDK and OpenTelemetry use it, and gRPC will from step 7. OpenTelemetry's exporter is silenced here, since "Traces dropped" says the same. Recommended: allow SLF4J's bridge `jul-to-slf4j` in ADR-015, in the small CR for DES-011.
 
 DES-011 keeps its own questions: its proposed numbers and budgets, the client's `traceparent`, and a setting for the port's address.
@@ -195,6 +195,7 @@ DES-011 keeps its own questions: its proposed numbers and budgets, the client's 
 
 | Stage | Items | Approved by | Date | How |
 |---|---|---|---|---|
+| development | TST-011 with U-19, PLAN-001 with its new rows | smari | 2026-12-23 | in conversation: "I approve TST-011 and PLAN-001", answering the request that named both |
 
 ## Hand-off
 
@@ -212,7 +213,7 @@ smari, 2026-12-23: "yes to both, start building the observability module". Devel
 | `math` | `Kernels.publish(Meters)`; its test tasks choose `RecordingLogs` by the property `slf4j.provider` |
 | `node` | `Application` starts and stops in the order of DES-011; `NodeReadiness`, `NodeFactory`; `logback.xml` names `LogAppender`; `replaceLogbackXml` is off |
 | Links | Code and test paths on REQ-008, REQ-014, REQ-015, REQ-016, REQ-020, REQ-021, DES-001, DES-003, DES-011 and TST-003; they stay approved (AGENTS.md) |
-| TST-011, PLAN-001 | Brought in line with DES-011, as smari agreed on 2026-12-23; both are `draft` until smari approves them |
+| TST-011, PLAN-001 | Brought in line with DES-011, as smari agreed on 2026-12-23; smari approved both on 2026-12-23 |
 
 **Faults that the tests found while building,** each fixed:
 
