@@ -21,6 +21,8 @@ dependencies {
 
     // The monitoring port (DES-011).
     implementation("io.micronaut:micronaut-http-server-netty")
+    // The server loads its classes even though nothing here maps JSON.
+    runtimeOnly("io.micronaut:micronaut-json-core")
 
     testImplementation("tools.jackson.core:jackson-databind")
     testRuntimeOnly("org.yaml:snakeyaml")

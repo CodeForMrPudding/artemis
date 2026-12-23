@@ -3,6 +3,7 @@ package io.artemis.observability;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
+import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.AppenderBase;
@@ -13,9 +14,16 @@ final class CapturedLogs extends AppenderBase<ILoggingEvent> implements AutoClos
 
     private final List<ILoggingEvent> events = new CopyOnWriteArrayList<>();
     private final Logger logger;
+    private final Level from;
 
     CapturedLogs(Class<?> subject) {
-        logger = (Logger) LoggerFactory.getLogger(subject);
+        this(subject.getName(), null);
+    }
+
+    /** @param from drops what is less severe; null keeps everything the logger passes */
+    CapturedLogs(String name, Level from) {
+        this.from = from;
+        logger = (Logger) LoggerFactory.getLogger(name);
         setContext(logger.getLoggerContext());
         start();
         logger.addAppender(this);
@@ -23,7 +31,9 @@ final class CapturedLogs extends AppenderBase<ILoggingEvent> implements AutoClos
 
     @Override
     protected void append(ILoggingEvent event) {
-        events.add(event);
+        if (from == null || event.getLevel().isGreaterOrEqual(from)) {
+            events.add(event);
+        }
     }
 
     List<String> messages() {
