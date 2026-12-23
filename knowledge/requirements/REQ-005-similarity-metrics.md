@@ -17,7 +17,7 @@ links:
   standards: []
   plans: []
   pipelines: []
-  changes: [CR-002, CR-004, CR-007, CR-008]
+  changes: [CR-002, CR-004, CR-007, CR-008, CR-011]
   code: [storage/src/main/java/io/artemis/storage/Vector.java, storage/src/main/java/io/artemis/storage/RecordCodec.java, math/src/main/java/io/artemis/math/Metric.java, math/src/main/java/io/artemis/math/Magnitude.java, math/src/main/java/io/artemis/math/PreparedQuery.java, math/src/main/java/io/artemis/math/Kernels.java, math/src/main/java/io/artemis/math/DoubleKernel.java]
   tests: [storage/src/test/java/io/artemis/storage/RecordCodecTest.java, math/src/test/java/io/artemis/math/KernelsTest.java, math/src/test/java/io/artemis/math/MetricTest.java]
 acceptance:
