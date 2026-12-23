@@ -18,8 +18,8 @@ links:
   plans: []
   pipelines: []
   changes: [CR-002, CR-007, CR-008]
-  code: [storage/src/main/java/io/artemis/storage/VectorRecord.java]
-  tests: [storage/src/test/java/io/artemis/storage/VectorRecordTest.java, storage/src/test/java/io/artemis/storage/RecordCodecTest.java]
+  code: [storage/src/main/java/io/artemis/storage/VectorRecord.java, math/src/main/java/io/artemis/math/Kernels.java, math/src/main/java/io/artemis/math/PlainKernel.java, math/src/main/java/io/artemis/math/Kernel512.java, math/src/main/java/io/artemis/math/Kernel256.java, math/src/main/java/io/artemis/math/Kernel128.java]
+  tests: [storage/src/test/java/io/artemis/storage/VectorRecordTest.java, storage/src/test/java/io/artemis/storage/RecordCodecTest.java, math/src/test/java/io/artemis/math/KernelsTest.java]
 acceptance:
   - AC1: Creating a collection with a name, a dimension and a default metric makes it available for writes and searches
   - AC2: Creating a collection whose name already exists is rejected, and the existing collection and its records are unchanged
