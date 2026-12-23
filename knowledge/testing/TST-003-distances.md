@@ -2,7 +2,7 @@
 id: TST-003
 type: test-spec
 title: Distances and exact top-k — test specification
-status: approved
+status: draft
 owner: smari
 created: 2026-12-18
 links:
@@ -10,7 +10,7 @@ links:
   requirements: [REQ-001, REQ-004, REQ-005, REQ-021]
   designs: [DES-003]
   ux: [UX-002]
-  changes: [CR-002, CR-004, CR-008, CR-009]
+  changes: [CR-002, CR-004, CR-008, CR-009, CR-011]
   tests: [math/src/test/java/io/artemis/math/Bench.java, math/src/test/java/io/artemis/math/CodesBenchmark.java, math/src/test/java/io/artemis/math/CodesTest.java, math/src/test/java/io/artemis/math/KernelsBenchmark.java, math/src/test/java/io/artemis/math/KernelsTest.java, math/src/test/java/io/artemis/math/KernelsWithoutVectorApiTest.java, math/src/test/java/io/artemis/math/KnownAnswersBenchmark.java, math/src/test/java/io/artemis/math/KnownAnswersTest.java, math/src/test/java/io/artemis/math/MagnitudeTest.java, math/src/test/java/io/artemis/math/MetricTest.java, math/src/test/java/io/artemis/math/RecordingLogs.java, math/src/test/java/io/artemis/math/TestData.java, math/src/test/java/io/artemis/math/TopKTest.java]
 ---
 
@@ -30,7 +30,7 @@ Searches that use `math` are in TST-004 and TST-002.
 | REQ-005 AC2 | U-5 |
 | REQ-005 AC4 | U-7 |
 | REQ-005 AC5 | U-2, U-3, U-4, I-1 |
-| REQ-021 AC2 | P-1, P-2 |
+| REQ-021 AC2 | P-1, P-2, U-19 |
 | REQ-001 AC4 | U-1, U-2, at 4,096 dimensions |
 | REQ-021 AC3 | Not tested here: the write rate is tested in TST-005 P-1 and P-2, TST-007 P-1, and TST-004 P-8 and I-7 |
 
@@ -59,6 +59,7 @@ Searches that use `math` are in TST-004 and TST-002.
 | U-16 | Choice at start | Without `jdk.incubator.vector`; registers below 128 bits; of 128, 256 and 512 bits; wider ones | The plain version with a warning; the plain version; otherwise the widest version up to 512 bits |
 | U-17 | `PreparedQuery.of`, `Kernels.scoreRows` | Offsets of many rows in one segment; a results array; cosine of equal and opposite vectors; a query under `manhattan` against two files; allocated bytes counted | One score for each row, equal to `score` for that row; cosine kept within −1 to 1; the query's code uses each file's scale; no allocation for a comparison |
 | U-18 | The pairs of known answers | The 64 stored pairs | They cover all four metrics, every remainder from 0 to 31, and products below the smallest normal float32 |
+| U-19 | Compilation of the kernels | A JVM held at its first compiler (`-XX:TieredStopAtLevel=3`) runs every kernel of every width, the codes, the plain version and the fallback, with and without a remainder after 32; the test reads the JVM's list of compiled methods | Each of them is compiled, and the compiler gives up on none. A kernel it gives up on can stay about 70 times slower for as long as the node runs (CR-011) |
 
 ## Functional
 

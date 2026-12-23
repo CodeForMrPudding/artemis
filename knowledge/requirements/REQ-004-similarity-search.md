@@ -17,7 +17,7 @@ links:
   standards: []
   plans: []
   pipelines: []
-  changes: [CR-002, CR-004, CR-008, CR-009]
+  changes: [CR-002, CR-004, CR-008, CR-009, CR-011]
   code: [math/src/main/java/io/artemis/math/Kernels.java, math/src/main/java/io/artemis/math/Kernel.java, math/src/main/java/io/artemis/math/PlainKernel.java, math/src/main/java/io/artemis/math/Kernel512.java, math/src/main/java/io/artemis/math/Kernel256.java, math/src/main/java/io/artemis/math/Kernel128.java, math/src/main/java/io/artemis/math/KnownAnswers.java, math/src/main/java/io/artemis/math/TopK.java]
   tests: [math/src/test/java/io/artemis/math/KernelsTest.java, math/src/test/java/io/artemis/math/KnownAnswersTest.java, math/src/test/java/io/artemis/math/TopKTest.java]
 acceptance:
