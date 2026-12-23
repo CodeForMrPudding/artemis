@@ -297,17 +297,34 @@ The simulator of ADR-006 and the crash simulator cover these during development,
 | Read | Steps |
 |---|---|
 | Key read or strong search on the leader, with a lease | The leader takes its view, then checks that its lease is still valid (Leader lease below). If it is, it reads or searches that view; otherwise it uses a read index |
-| Key read or strong search on the leader, with a read index | The leader notes its commit position. It confirms with a heartbeat that a majority still follows it in its term. It applies up to that position, and reads |
+| Key read or strong search on the leader, with a read index | The leader notes its commit position C, waits until it has applied C, takes its view and reads or searches it. Meanwhile it confirms with a round of heartbeats sent after C was noted that a majority still follows it in its term. It answers when both are done (Leader lease) |
 | Strong search on a follower | The follower asks the leader for such a confirmed position, waits until it has applied it, and searches |
-| Bounded search | As a strong search, but the follower may use a position that it asked for less than 1 s ago |
+| Bounded search | As a strong search, but the follower may use a position that it asked for less than 1 s ago. Without leases on the node (Leader lease), its clock cannot judge that age, so it asks each time, alongside its search |
 
 **The epoch is checked again at the position that is read.** A read or search may wait while a split or a change of replicas is applied. When the shard's epoch at that position differs from the one in the request, it fails with `StaleEpoch`, naming its own, and `query` repeats it. A newer epoch means the request is behind; an older one means this replica is. Without this, a search would return only half of a shard that was just split, or a key twice.
 
 **A view too old for the index.** `index` answers `ViewTooOld` when no live graph of the shard is old enough for the view (DES-004). That happens only when a rebuild ended while the view was being taken. Replication then takes a new view and searches it, with every check above. The new view is past every graph's start, so it repeats only when another rebuild ends while that view is taken, which is far rarer still.
 
-Reads that arrive while a heartbeat is under way share the next one. An incomplete replica serves no reads, and its answer to a heartbeat does not count.
+Reads that need a confirmation share rounds as Leader lease says. An incomplete replica serves no reads, and its answer to a heartbeat does not count.
 
 ### Leader lease
+
+**When a leader uses its lease** (ADR-023, CR-006). The setting `artemis.replication.lease-reads` decides it on each node:
+
+| Value | Leases are used |
+|---|---|
+| `auto` (default) | On a physical machine only. A node is virtual when Linux lists the `hypervisor` flag in `/proc/cpuinfo`, or `/sys/hypervisor/type` names one, or `/sys/class/dmi/id/sys_vendor` names a provider of the node's list of cloud and hypervisor vendors, which the node logs at start. A node that cannot read these, runs in a container, or runs on another system than Linux counts as virtual |
+| `on` | Always: for machines whose clocks keep counting across a pause (GUIDE-002) |
+| `off` | Never |
+
+The node logs its choice at start, and `GetClusterStatus` shows it for each node. Without a lease, every key read and strong search on the leader uses the read index below, and a bounded search on a follower asks the leader each time (Reads).
+
+**The read index alongside the search.** A leader serves no read until the `Empty` entry of its term is committed and applied (Elections). Then, for each read without a lease:
+
+1. It notes its commit position C, waits until it has applied C, and takes its view.
+2. It searches that view, and meanwhile confirms that a majority still follows it in its term. The confirmation is a round of heartbeats started at once, not the next one of the 200 ms timer. Reads that arrive before a round is sent join it; a round already sent cannot confirm them, so they start the next round at once. Rounds may overlap, at most 2 for each shard (proposed); a read beyond that joins the next unsent round, which starts when one ends. Each answer to a heartbeat echoes the round's number, so rounds are told apart. A round ends at an answer from a majority, at a higher term, or after 100 ms (proposed). A read waits for one round trip, two at most when 2 rounds are already in flight.
+3. It answers only when both are done. A failed confirmation, or a higher term seen meanwhile, discards the result and answers `NotLeader`. A confirmation not done by the request's deadline ends as `DeadlinePassed`. A follower that asks the leader for a position does the same: it searches its view meanwhile, and searches again when its view is older than the position the leader gives. Its second search checks the epoch again, as every read does.
+
 
 The read lease of ADR-023, with these rules. It is not the serving lease of ADR-007.
 
@@ -416,7 +433,7 @@ A message that fails a check is dropped and counted in a metric.
 | Damage in log or segments | Mark, stop serving, rebuild | `Damaged` |
 | The mark itself cannot be written | The replica stops and reports it to the cluster records. The node logs that the disk must be replaced | `NotServing` |
 | Message from an unknown replica or old epoch | Refused, with the current epoch | `StaleEpoch` |
-| The leader's lease ends, or its clocks disagree | Reads and searches use a read index until a heartbeat renews the lease | Nothing; one round trip longer |
+| The leader's lease ends, or its clocks disagree | Reads and searches use a read index until a heartbeat renews the lease | Nothing; one round trip longer, two at most (Leader lease) |
 | Writes outrun the building of the graph | The leader holds new writes at the tail limit (ADR-022) | Writes wait, within their deadline |
 | A follower misses link batches | It asks for `rowNames` and catches up; its tail is longer meanwhile | Nothing |
 
@@ -437,7 +454,7 @@ Every message may be repeated, lost or reordered without harm. Writes are safe t
 | Puts on one shard leader | 5,000 per second of 768 dimensions (REQ-021 AC3), in batches of up to 1 MiB |
 | New leader after a failure | Within 5 s at p99, of the 10 s in REQ-011 AC4 |
 | A read or search under a lease | No message; the check takes under 1 µs |
-| Confirming a read index, without a lease | 0.5 ms at p99 on the reference cluster |
+| Confirming a read index, without a lease | 0.5 ms at p99 on the reference cluster. On the cloud reference cluster: hidden behind the search in one zone, 1.5 ms at p99 across zones (ARCH-001, proposed) |
 | Link batches to one follower | About 2 KiB for each inserted row (estimate) |
 | Idle cost | One heartbeat message per pair of nodes each 200 ms, whatever the number of shards |
 | `RaftCore` memory | Under 64 KiB for each idle replica |

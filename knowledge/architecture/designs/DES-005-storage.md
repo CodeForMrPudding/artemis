@@ -558,6 +558,7 @@ All budgets are proposed, on the reference cluster of REQ-021 with 768 dimension
 | What | Budget |
 |---|---|
 | Writing and syncing a group of 1 MiB | 3 ms at p95 |
+| The same on a network disk of the cloud reference cluster | Measured by TST-014 for REQ-021 AC11. A sync there takes longer, so more entries wait and join each group; the number of syncs, not the bytes, falls |
 | `apply` of a put with a new key, with 12 segments and their `keys` in the cache | 20 µs at p95, so one thread applies 50,000 per second |
 | `apply` of a put that replaces a record whose key must come from the disk | 150 µs on average, with the blocks of a batch read together. This fits the 200 µs that 5,000 per second leave |
 | Flush of 64 MiB | 2 s |

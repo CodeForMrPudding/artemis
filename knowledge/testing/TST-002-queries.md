@@ -10,7 +10,7 @@ links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-005, REQ-006, REQ-007, REQ-008, REQ-009, REQ-010, REQ-011, REQ-013, REQ-017, REQ-021, REQ-022]
   designs: [DES-002]
   ux: [UX-001]
-  changes: [CR-002, CR-004]
+  changes: [CR-002, CR-004, CR-006]
   tests: []
 ---
 
@@ -81,13 +81,14 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | REQ-011 AC7 | U-18 |
 | REQ-013 AC1 | U-9, I-1 |
 | REQ-013 AC2 | U-28, I-1 |
-| REQ-013 AC3 | U-28, I-1 |
+| REQ-013 AC3 | U-28, I-1, U-31 |
 | REQ-013 AC4 | U-9, U-19 |
 | REQ-017 AC7 | U-22 |
 | REQ-022 AC1 | U-5, F-1 |
 | REQ-022 AC2 | U-17, U-19 |
 | REQ-022 AC3 | F-4 |
 | REQ-021 AC2 | U-29, P-5, P-6 |
+| REQ-021 AC10 | U-31 |
 
 ## Unit
 
@@ -132,6 +133,7 @@ Unit cases run `query` against fake shard endpoints that give each answer on dem
 | U-28 | Searches over shards | Every shard of the collection asked once; strong and bounded consistency; shards on this node and on two others | A strong search reaches only leaders; each other node gets one message naming its shards; a bounded search prefers the local replica, then the shortest tail, then fewest open searches |
 | U-29 | Hedging | A leader slower than its hedge delay; the follower answers first, and the leader first; a second in which more than 10% would be hedged | The part goes to a whole follower after the delay; the first answer counts and the other is cancelled; the delay is the leader's p95 over 10 s and at least 0.5 ms; no more than 10% are hedged |
 | U-30 | Records with the hits | Vectors or payloads asked for, with k times the largest record at 1 MiB and just above | At 1 MiB they come with the hits and no `fetch` follows; above it, `fetch` asks for the final k |
+| U-31 | Replicas by failure domain | A bounded search with followers in the node's own domain and in others; a hedge with both; no follower in the node's domain | The node's own replica first, then its own domain, then the rules after; a hedge goes to its own domain when it can |
 
 ## Functional
 

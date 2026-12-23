@@ -5,7 +5,7 @@ title: Keep the cluster's own records in one dedicated Raft group
 status: approved
 owner: smari
 created: 2026-12-16
-decided: 2026-12-18
+decided: 2026-12-23
 links:
   requirements: [REQ-001, REQ-011, REQ-012, REQ-014, REQ-016, REQ-017]
   decisions: [ADR-002, ADR-005, ADR-008, ADR-011, ADR-012, ADR-013, ADR-016, ADR-018, ADR-019, ADR-023]
@@ -27,6 +27,7 @@ One Raft group, separate from all shards, holds the cluster records, and every m
 - **Log and recovery** follow ADR-016, as for a shard.
 - **Lookups** read the node's own copy. A node that routes with an old shard map is refused by the shard's epoch (ADR-005), refreshes and tries again.
 - **Serving lease:** a node serves client requests only while its copy was confirmed as current less than 10 s ago (REQ-016 AC8). Confirmed means: the leader proved to a majority that it still leads, named the latest entry, and the node has applied it. The node counts from when it sent the question, and the leader itself needs the same proof. Cluster status and node removal are the exceptions (REQ-012 AC12).
+- **On a node whose clocks cannot be trusted** (ADR-023, CR-006): when `artemis.replication.lease-reads` leaves the node without read leases, it does not rely on this lease alone. It confirms that its copy is current for each request, in shared rounds (DES-009). A node paused with both clocks standing still then cannot serve from an old copy.
 - **Changes known everywhere:** creating or dropping a collection succeeds once each member has applied the change or its lease has run out. The leader counts 10 s from the last answer it gave that member. A new leader treats every lease as given at its own election. All of these times are measured with a clock that is never set. A node also compares the clock of the day, because the first one may stand still while a machine is suspended (DES-009).
 - **Conditional changes:** every change names the version it was based on, and is refused if that has moved on. The last-cluster-admin rule (REQ-017 AC8) is checked when the change is applied, so simultaneous requests cannot pass it together.
 - **Permissions** name a collection by an internal id that is never reused, so a new collection with an old name starts with none (REQ-017 AC7).

@@ -9,14 +9,14 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: product
 entry_step:
-stage: pre-development
+stage: development
 handoff:
 links:
   requirements: [REQ-009, REQ-011, REQ-014, REQ-015, REQ-016, REQ-017, REQ-019, REQ-021, REQ-024, REQ-010, REQ-012, REQ-013, REQ-023, REQ-025]
   decisions: [ADR-001, ADR-007, ADR-023, ADR-019, ADR-020]
-  designs: [ARCH-001, PRD-001, DES-008, DES-010, DES-005, DES-007, DES-009, DES-011]
+  designs: [ARCH-001, PRD-001, DES-008, DES-010, DES-005, DES-007, DES-009, DES-011, DES-002, DES-001]
   ux: [UX-002]
-  test_specs: [TST-014, TST-007, TST-009]
+  test_specs: [TST-014, TST-007, TST-009, TST-002, TST-010, TST-001]
   guides: [GUIDE-002]
   standards: []
   plans: [PLAN-001]
@@ -94,29 +94,70 @@ Made by smari on 2026-12-22, in conversation: "I accept all five recs, go ahead"
 
 **At the product stage:** REQ-021 gains AC8 to AC12 and the terms of the cloud reference cluster. REQ-009 gains AC10: on instance storage, durability rests on the replicas. PRD-001 gains the service builder as a later user, principle 6 and the section Later direction.
 
+Made by smari on 2026-12-22, in conversation, at the start of pre-development: "I accept".
+
+| Question | Decision |
+|---|---|
+| Leases on virtual machines | Safe by default: `artemis.replication.lease-reads` at `auto` uses the read index on a virtual machine. An operator who knows the clocks keep counting across a pause sets `on`. A signal from the hypervisor (`vmclock`) is kept for later |
+| The network across zones | 2.0 ms at p99 in ARCH-001's budget for AC10 (proposed) |
+| Measuring on AWS | Pre-development designs from published figures, and keeps the numbers proposed. TST-014 measures them once smari gives access |
+| A third review round at pre-development, 2026-12-23 | Allowed: "run another review round", limited to the fixes of round 2 |
+| TST-014, 2026-12-23 | In the backlog: "You can put TST 14 in the backlog for now. It requires some setup". Its cloud runs, P-12 to P-16, wait for the AWS setup and have no date. PLAN-001's milestone E asks for every case of TST-014, so it changes when the backlog is taken up |
+
+## Design (pre-development)
+
+Research at the start of the stage changed one assumption. A lease is safe only if the leader's clocks count the time its machine was paused. Whether a virtual machine's clocks do is unsettled: kernel and QEMU developers still debate it, and nothing definite was found for AWS Nitro. Third-party tests put a round trip between AWS zones at about 0.5 to 1.6 ms.
+
+The read index then needs to be cheap. The leader now searches while it confirms with a majority, and answers once both are done (DES-007). Within one zone the round trip is shorter than the search, so AC8's 2 ms holds without a lease.
+
+| Item | Outcome |
+|---|---|
+| ADR-023 | Amended: leases only where clocks can be trusted; the read index alongside the search, in rounds started at once; the serving lease follows the same rule; the options weighed |
+| DES-007 | The setting and how a node tells a virtual machine; the read index alongside the search, in rounds started at once, with one round trip at most; bounded searches ask the leader when the node has no lease |
+| ARCH-001 | Budgets of the cloud reference cluster, one zone and three; PRD-001's four things as a check for every design review |
+| DES-010 | A search message between zones: 2.0 ms at p99 (proposed) |
+| DES-001 | `artemis.replication.*` belongs to `replication`, so the new setting is not refused as unknown |
+| DES-002 | Bounded searches and hedges prefer the node's own failure domain |
+| DES-005 | Syncs on network disks, measured by TST-014 |
+| UX-002 | The setting `artemis.replication.lease-reads` and its error; `lease_reads` for each node in `GetClusterStatus`; a start with an empty data directory rejoins under the node's id, with no command (DES-009) |
+| GUIDE-002 | A new task, Run on cloud virtual machines: instance storage, a disk that comes back empty, no safe full stop on instance storage, losing a zone, zones, network disks, clients, clocks and leases |
+| TST-007 | U-28, U-29, U-30, P-6 |
+| TST-009 | U-22: serving without read leases |
+| TST-001 | U-12: the new setting's error |
+| TST-002 | U-31 |
+| TST-010 | P-5 |
+| TST-014 | P-12 to P-16, run on AWS once smari gives access |
+| ADR-007, DES-009 | Amended: a node without read leases confirms its copy of the cluster records for each request, in shared rounds, so a paused node cannot serve from an old copy |
+| DES-008 | Checked, unchanged: failure domains already hold one replica in each zone, and leaders spread evenly over the nodes |
+| ADR-001, ADR-020, DES-011, ADR-019 | Checked, unchanged: the virtual machine of Java runs the same on cloud machines; the cache does not change; metering for each customer is a later design, which PRD-001's check keeps open |
+| PLAN-001 | Checked, unchanged: milestone E already asks for every case of TST-014, which now holds the cloud runs |
+| REQ-021 | Unchanged: AC10 and AC11 stay proposed until TST-014 measures them |
+
 ## Dependencies
 
 CR-005 merged on 2026-12-22 (pull request #5), and this branch was rebased on `master` after it, keeping both CRs' links. Nothing else waits.
 
 ## Implementation plan
 
-Filled in at pre-development.
+No code in this CR: it changes requirements and designs only. The behaviours it designs are built by the steps of PLAN-001, each in its own CR, against these designs:
+
+| Behaviour | Design | PLAN-001 step |
+|---|---|---|
+| The setting, leases only where clocks can be trusted, the read index alongside the search | ADR-023, DES-007 | 8, Replication |
+| Serving without read leases | ADR-007, DES-009 | 9, Cluster records |
+| Replicas by failure domain | DES-002 | 12, Queries |
+| The setting's check and `lease_reads` in status | DES-001, UX-002 | 13, Client API and the node |
+| The cloud runs P-12 to P-16 | TST-014 | 14, The whole cluster and the benchmarks |
+
+After this stage merges, the CR is checked by the validator and moves to done, as a CR with no code does.
 
 ## Open questions
 
-Each has a recommendation, for smari to accept or change.
+smari answered the five questions of intake (Decisions), and the three of pre-development the same day. Still for smari:
 
-1. (smari) **Provider and machine type.** Recommended: one provider first, with a machine that has the memory of today's reference node and half its cores: AWS `i4i.4xlarge` (proposed). It has 16 virtual processors, which are 8 cores with 2 threads each, 128 GiB and one local NVMe disk of 3,750 GB (AWS documentation, checked 2026-12-22). Other providers follow once it is met.
-2. (smari) **What "top tier for the hardware" means.** Recommended: the same promise as AC5 and AC6, more searches and faster loading per processor than each compared system, all run by us on the same virtual machines. "Per processor" there counts virtual processors, as the provider sells them. Plus AC2's p99 of 2 ms, measured as now inside the node that receives the search, with all three machines in one zone. The count of virtual processors, and these criteria, apply to the cloud reference cluster only; the reference cluster keeps its terms.
-3. (smari) **Zones.** Recommended: the targets hold with all three machines in one zone. With the three spread over three zones, one replica in each, a cluster loses no acknowledged write when a zone is lost, and serves again after failover, as REQ-011 AC3 promises for one node. Searches then meet a looser target at p99, inside the receiving node as AC2 measures it, because its shard leaders may sit in other zones. The number is set at pre-development once measured (proposed).
-4. (smari) **Disks.** Recommended: the targets hold on local NVMe. Network disks, such as AWS EBS, are supported and durable, with a lower write target, set once measured (proposed) and named in the report.
-   - A local NVMe disk of a cloud machine is instance storage. Its data is lost when the machine is stopped or its host fails, though not on a restart. Three replicas on three machines, in distinct failure domains, keep every acknowledged write through the loss of one (REQ-011 AC3); the lost replica is copied again (AC9).
-   - Stopping every machine of a cluster at once would lose its data. GUIDE-002 must say so, and how to stop a cluster safely.
-5. (smari) **The database service, later.** Recommended: PRD-001 names it as a later direction, with no criteria yet. Designs made now keep four things open:
-   - each customer's data could be told apart in every name, limit and metric;
-   - everything an operator does could be done by a program, through the administration API;
-   - use could be measured for each customer, for billing;
-   - a cluster for each customer, or one shared by many (REQ-024), would both still be possible.
+- (smari, backlog) An AWS account and the setup for TST-014 P-12 to P-16. They wait in the backlog (Decisions).
+- (smari) The numbers marked proposed: the machine type, AC10's 4 ms, AC11's half rate, the cloud budgets of ARCH-001 and DES-010, about 3 ms for the records confirmation across zones, 2 rounds and 2 questions in flight, and 100 ms for a round. TST-014 measures them.
+- (smari) UX-002 and GUIDE-002 describe a node with an empty data directory rejoining with no command. That rests on DES-009's open question, whose proposed answer it is; if smari prefers the operator to remove the node first, both change.
 
 ## Reviews
 
@@ -138,13 +179,39 @@ Each has a recommendation, for smari to accept or change.
 | 1 | product | requirement-fit | P1-6: the machine figures had no source in REQ-021 | lenses.md | advisory | Fixed |
 | 1 | product | requirement-fit | P1-7: no lens applies PRD-001's review rule | lenses.md | advisory | Fixed: ARCH-001 names the check at pre-development, in the planned table |
 | 2 | product | requirement-fit | P2-1 to P2-4: AC10 left out AC9; the loss of more than one machine; REQ-011 not linked from REQ-021; PRD-001's row said AC8 to AC11 | REQ-009 AC9; PRD-001 principle 2 | advisory | Fixed: AC10 names AC9 and the loss of more than one machine; principle 2 points to it; the link and the row. Round 2 verified P1-1 to P1-7 and passed with no blocking findings: REQ-021, REQ-009 and PRD-001 are proposed |
+| 1 | pre-development | all four, reviewer A: ADR-023, DES-007, ARCH-001, DES-010, DES-002, DES-005 | PDA1-1: the confirming heartbeat was not said to start at once, so a read could wait for the 200 ms timer, and an in-flight round could not confirm it | Raft read index; REQ-021 AC8 | blocking | Fixed, verified in round 2: a round starts at once; a sent round does not count; rounds overlap, one round trip at most; the Reads row matches |
+| 1 | pre-development | reviewer A | PDA1-2: the serving lease of ADR-007 fails the same way on a paused machine, so a node could serve from old cluster records | PRD-001 principle 3; REQ-016 AC8; ADR-007 | blocking | Fixed, verified in round 2: a node without read leases confirms its copy for each request, in shared rounds, and checks again after applying (ADR-007, DES-009, TST-009 U-22) |
+| 1 | pre-development | reviewer A | PDA1-3 to PDA1-6: the order of waiting for C; a new leader's rule differed between ADR-023 and DES-007; no timeout for the confirmation; one hop with two values; the vendor list, containers and other systems | DES-007; ADR-023 | advisory | Fixed |
+| 1 | pre-development | all four, reviewer B: UX-002, GUIDE-002, test specs, the CR | PDB1-1: GUIDE-002 did not say how to stop a whole cluster on instance storage, nor the risk of a zone lost under a one-zone cluster | REQ-009 AC10 | blocking | Fixed, verified in round 2: no full stop is safe on instance storage in v1; reboot one at a time; network disks for a cluster that must survive a full stop; the one-zone risk |
+| 1 | pre-development | reviewer B | PDB1-2: the CR claimed UX-002 described the rejoin of an empty node, and it did not | AGENTS.md Stages | blocking | Fixed, verified in round 2: UX-002's start-up row for an empty data directory |
+| 1 | pre-development | reviewer B | PDB1-3: "Replace a failing disk" did not fit a disk that came back empty | DES-009; GUIDE-002 | blocking | Fixed, verified in round 2: a procedure of its own, built on DES-009's lost data directory; configuration and certificates on the root volume; a stable address |
+| 1 | pre-development | reviewer B | PDB1-4 to PDB1-7: the setting's error; no simulated case for a lost disk and zone; the plan named no PLAN-001 steps; U-31's criterion | DES-001; AGENTS.md | advisory | Fixed: UX-002 and TST-001 U-12; TST-007 U-30; the plan names steps 8, 9, 12, 13 and 14. U-31 stays under REQ-013 AC3, since it routes bounded searches |
+| 2 | pre-development | reviewer A | PDA2-1: in DES-009 a periodic question already sent, or an older proof, could confirm a later request | DES-007; ADR-007; REQ-016 AC8 | blocking | Fixed, verified in round 3: only a question sent after the request counts; the proof is a round sent after the question arrived, or the records leader's own lease; TST-009 U-22 |
+| 2 | pre-development | reviewer A | PDA2-2: DES-009 step 5 did not keep the exceptions for status, removal and the recovery secret, and gave no answer for an unreachable leader | REQ-012 AC12; REQ-016 AC8 | blocking | Fixed, verified in round 3: the exceptions kept; `UNAVAILABLE` at the deadline; U-22 |
+| 2 | pre-development | reviewer A | PDA2-3 to PDA2-6: the checks again, denials and audit events; an old sentence in DES-007; no bound on rounds in flight; two hops for the records confirmation | REQ-020; DES-007; ARCH-001 | advisory | Fixed: credential, name to id, right to serve and permission, with the usual denials and events, and the lease renewed; the sentence points to Leader lease; at most 2 rounds for each shard (proposed), matched by number; about 3 ms across zones, beside the search |
+| 2 | pre-development | reviewer B | PDB2-1: `artemis.replication.*` had no module in DES-001, so the setting would be refused as unknown | DES-001 Settings; AGENTS.md | blocking | Fixed, verified in round 3: a row in DES-001's settings table; DES-001 linked |
+| 2 | pre-development | reviewer B | PDB2-2 to PDB2-5: the vendor list was not printed; the rejoin rests on DES-009's proposed answer; U-30's last outcome could not fail; chrony without a source | DES-007; DES-009; lenses.md | advisory | Fixed: the node logs the list and the guide says to check it; an open question below; U-30 checks that no replica claims data it lacks; chrony as an example |
+| 3 | pre-development | all four, one reviewer: the round 2 fixes | PD3-1: verified PDA2-1, PDA2-2 and PDB2-1 | DES-009; DES-001 | none | No finding |
+| 3 | pre-development | reliability, security, requirement-fit | PD3-2 to PD3-6: the records leader's lease and `lease-reads`; when a round ends, and two round trips at most; a flood of bad credentials and no cap on questions; one audit event at answer time; U-30's cite | ADR-023; REQ-016 AC8; REQ-020 | advisory | Fixed: the records leader follows `lease-reads`; a round ends at a majority, a higher term or 100 ms (proposed); budgets assume one search at a time, P-13 measures AC5's concurrency; bad credentials refused with no question, at most 2 questions in flight (proposed); events written once; U-30 cites DES-007 and REQ-011 AC5. Round 3 passed with no blocking findings |
 
 ## Approvals
 
 | Stage | Items | Approved by | Date | How |
 |---|---|---|---|---|
 | product | REQ-021, REQ-009, PRD-001 | smari | 2026-12-22 | in conversation: "I approve the product stage", answering the request that named these three, with the numbers marked proposed left open; round 2 passed with no blocking findings |
+| pre-development | ARCH-001, ADR-007, ADR-023, DES-001, DES-002, DES-005, DES-007, DES-009, DES-010, UX-002, GUIDE-002, TST-001, TST-002, TST-007, TST-009, TST-010, TST-014, with the numbers marked proposed left open | smari | 2026-12-23 | in conversation: "I approve of those 17 items", answering the request that named them; round 3 passed with no blocking findings |
 
 ## Hand-off
+
+**2026-12-23, closed: the stage passed.** Round 3, which smari allowed, passed with no blocking findings. Its advisory findings are fixed, and not reviewed. Every item the stage changed is now `proposed`, for smari's approval.
+
+The earlier hand-off below is kept as the record.
+
+**2026-12-23, to smari, after pre-development round 2.** Round 2 verified PDA1-1, PDA1-2 and PDB1-1 to PDB1-3, and raised three blocking findings, PDA2-1, PDA2-2 and PDB2-1. Each is fixed, but no reviewer has seen the fixes, so the stage stops here as AGENTS.md requires.
+
+- **What was tried:** two rounds with two reviewers each, all four lenses. Round 1 found 6 blocking findings; round 2 verified them and found 3.
+- **What is open:** the three fixes, not reviewed. They touch DES-009 (Serving lease, step 2 and step 5), DES-001 (Settings) and TST-009 U-22.
+- **Branch:** `cr-006-cloud-vms-and-database-as-a-service-pre-development`; nothing is pushed.
+- **Needed from smari:** a third round limited to these fixes, or approval of the stage as it stands.
 
 ## Outcome

@@ -37,6 +37,27 @@ UX-002 is the full contract: every setting, operation, state and message. This g
 
 6. **Floods:** a node limits connections and handshakes from each address, but many addresses together can still fill it. Put the client port behind a firewall or load balancer that limits them, and keep a path for operators that bypasses it.
 
+### Run on cloud virtual machines
+
+The targets of REQ-021 are measured on three AWS `i4i.4xlarge` machines (AC8 to AC12, proposed). Each has 16 virtual processors, 128 GiB and a local NVMe disk.
+
+1. **Local disks are instance storage.** Their data survives a reboot, but not a stop, nor the failure of the host (REQ-009 AC10). Durability then rests on the replicas:
+   - keep the configuration, the certificates and the start script on the machine's root volume, which is not instance storage. Only `artemis.storage.data-dir` goes on the local disk;
+   - keep each machine's private address across a stop, or update the seeds of the others;
+   - never stop more than one machine at a time; reboot instead of stopping when you only need a restart;
+   - keep the machines on distinct hosts, for example with a placement group of the `spread` kind.
+2. **A machine whose local disk comes back empty,** after a stop or a new host:
+   1. Check that the empty directory is mounted where `artemis.storage.data-dir` points.
+   2. Start the node with its configuration unchanged: the same node id, certificate and seeds. It rejoins under its id and gets its member number back, with no command (DES-009). Its replicas count as damaged and are copied again from the others.
+   3. Wait until it is `up` and `under_replicated_shards` and `damaged_shards` are 0 before you touch the next machine.
+   - If you already removed the node with `RemoveNode`, it cannot rejoin under its id; join it as a new node instead.
+3. **Stopping the whole cluster.** v1 has no backup (REQ-009), so on instance storage no full stop is safe: every copy would be lost. Reboot the machines one at a time instead. A cluster that must survive a full stop runs on network disks (step 6).
+4. **Losing a zone.** With all three machines in one zone, losing that zone can lose acknowledged writes (REQ-009 AC10). Spread them over three zones when that matters more than the faster searches of one zone.
+5. **Zones.** Set `artemis.cluster.failure-domain` to each machine's zone. With one machine in each of three zones, the loss of a zone loses no acknowledged write (REQ-021 AC12). Searches are faster with all three in one zone (AC8) than spread (AC10), since leaders sit in other zones.
+6. **Network disks,** such as AWS EBS, are supported and durable, survive a stop, and load more slowly (AC11). Use the type with the lowest sync latency your budget allows.
+7. **Clients** reach a node in their own zone first, for example through a load balancer that prefers the zone.
+8. **Clocks and leases.** Keep `artemis.replication.lease-reads` at `auto`: on a virtual machine each strong read is confirmed with a majority, alongside the search, and so is the node's copy of the cluster records. The node logs at start whether it counts itself as virtual, and the list of vendors it knows; check that line on a new provider. Set `on` only if your provider documents that a machine's clocks keep counting while it is paused for maintenance or moved. Run your provider's time service, for example Amazon Time Sync through `chrony`.
+
 ### Make certificates
 
 1. Create a certificate authority for the cluster. Keep its private key off the nodes.

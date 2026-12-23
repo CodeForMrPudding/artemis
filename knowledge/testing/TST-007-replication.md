@@ -47,7 +47,7 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | REQ-011 AC3 | F-1 |
 | REQ-011 AC4 | F-1, P-2 |
 | REQ-011 AC5 | U-4, F-2 |
-| REQ-011 AC9 | U-11, U-26 |
+| REQ-011 AC9 | U-11, U-26, U-30 |
 | REQ-012 AC3 | U-11, I-3 |
 | REQ-012 AC7 | U-11, I-3 |
 | REQ-012 AC9 | U-14 |
@@ -55,14 +55,17 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | REQ-012 AC14 | U-15 |
 | REQ-012 AC15 | U-15 |
 | REQ-013 AC1 | U-10, I-5, U-20, U-24, U-25 |
-| REQ-013 AC2 | U-10, I-5, U-20, U-21, U-24, U-25 |
-| REQ-013 AC3 | U-10, I-5 |
+| REQ-013 AC2 | U-10, I-5, U-20, U-21, U-24, U-25, U-28, U-29 |
+| REQ-013 AC3 | U-10, I-5, U-29 |
 | REQ-018 AC6 | S-1 |
 | REQ-018 AC7 | S-1 |
 | REQ-019 AC2 | U-13 |
 | REQ-021 AC3 | P-1 |
 | REQ-021 AC2 | U-20, P-5 |
 | REQ-021 AC7 | U-23 |
+| REQ-021 AC8 | U-29, P-6 |
+| REQ-021 AC12 | U-30 |
+| REQ-009 AC10 | U-30 |
 
 ADR-016 statements, which this design fulfils:
 
@@ -132,6 +135,9 @@ Unit cases run the real `RaftCore` in the simulator of ADR-006: thousands of see
 | U-25 | A start inside a lease | A follower that answered a heartbeat restarts at once; a learner that becomes a voter; a new collection's first replicas | None of them votes or starts an election for the shortest election timeout; no read misses an acknowledged write; a node with another election timeout refuses to start |
 | U-26 | Kept batches | `batchesFrom` for kept batches, for batches past the 64 MiB kept, and across a change of term | The kept ones in order; `NotKept` otherwise, after which the follower asks for `graphFile` |
 | U-27 | Handover for a long tail | A leader whose tail passes 100,000 rows, with and without a whole replica whose tail is short | It hands over to that replica; without one it keeps leading, and its searches stay correct |
+| U-28 | When leases are used | `artemis.replication.lease-reads` at `auto` with the `hypervisor` flag, with a provider in `sys_vendor`, with neither, and with the files unreadable; at `on` and `off` | `auto` uses leases only with neither sign, and an unreadable file counts as virtual; `on` and `off` as set; the choice is logged and shown in `GetClusterStatus` |
+| U-29 | The read index alongside the search | In the simulator of ADR-006: a confirmation that succeeds after the search, before it, and fails during it; a higher term seen during the search; a new leader before its `Empty` entry is applied; a leader whose applied position is below C; a read that arrives while a round is in flight, and one before a round is sent; more reads than 2 rounds in flight; a confirmation still open at the deadline; a follower's bounded search without leases, with its view older and newer than the leader's position; a leader paused with both clocks standing still, without leases | An answer only after the confirmation; a failed one or a higher term discards the result and answers `NotLeader`; no read before the `Empty` entry; the leader waits to apply C; the in-flight round does not confirm the late read, which starts the next round at once and waits one round trip at most; no more than 2 rounds in flight per shard, answers matched by round number; `DeadlinePassed` at the deadline; the follower searches again when its view is older, with the epoch checked; no read misses an acknowledged write |
+| U-30 | A lost disk and a lost zone | In the simulator, 3 replicas in 3 failure domains: one node returns with an empty data directory while the others take writes; the node of one domain lost for good; two nodes lost at once | The empty node rejoins, its replicas count as damaged and are copied again, with no acknowledged write lost; a lost domain loses no acknowledged write, and every shard serves again after failover; with two lost at once, no replica reports data it does not have, and a replica missing its directory marks itself damaged (DES-007 Start), and a shard without a whole majority is unavailable instead of serving (REQ-011 AC5) |
 
 ## Functional
 
@@ -191,6 +197,7 @@ Budgets of DES-007 (proposed), on the reference cluster.
 | P-3 | No request fails or waits over 1 s longer during a split | Load during a split | Within the budget (REQ-010 AC3) |
 | P-4 | ~~A read index in 1 ms at p95; one heartbeat per pair of nodes each 200 ms; under 64 KiB for each idle replica~~ | Retired by CR-004. See P-5 | — |
 | P-5 | A read or search under a lease: no message, a check under 1 µs; a read index without a lease in 0.5 ms at p99; one heartbeat per pair of nodes each 200 ms; under 64 KiB for each idle replica | 10,000 idle shards, then reads on 100 shards | Within the budgets |
+| P-6 | A strong search on a virtual node, one zone: within ARCH-001's cloud budget, the read index hidden behind the search (proposed) | The cloud reference cluster of TST-014 P-12 | Within the budget |
 
 ## Use cases
 

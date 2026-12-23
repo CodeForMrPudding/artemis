@@ -13,7 +13,7 @@ links:
   standards: [STD-003]
   plans: [PLAN-001]
   test_specs: [TST-001]
-  changes: [CR-002, CR-004, CR-005]
+  changes: [CR-002, CR-004, CR-005, CR-006]
   code: []
   tests: []
 ---
@@ -160,6 +160,7 @@ Each module reads its group of settings through a configuration record (STD-003 
 | `artemis.cluster.*`, `artemis.rebalance.*` | `cluster` | DES-006, DES-008. `node` passes node id, addresses and seeds to `metadata` and `transport` |
 | `artemis.security.*`, `artemis.tls.*` | `security` | DES-012 |
 | `artemis.audit.*` | `metadata` | DES-009 |
+| `artemis.replication.*` | `replication` | DES-007. `node` passes `lease-reads` to `metadata` as well (DES-009) |
 | `artemis.monitoring.*`, `artemis.observability.*` | `observability` | DES-011 |
 
 `node` checks them all before anything starts (REQ-014 AC7):

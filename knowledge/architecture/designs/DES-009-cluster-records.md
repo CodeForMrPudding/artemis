@@ -152,9 +152,17 @@ The second half of a split is never taken for a dropped shard. Its id is written
 ### Serving lease
 
 1. Each node asks the leader every second to confirm its copy (proposed). The question travels with the heartbeat (ADR-012).
-2. The leader proves with a majority that it still leads. Questions that arrive together share one proof. It answers with its latest committed position and the cluster time (see Allowances). A new leader answers only after its first entry of DES-007 is committed.
+2. The leader proves with a majority that it still leads, by a round of heartbeats sent after the question arrived, or under a read lease of its own. It has one only where `artemis.replication.lease-reads` allows it, by the rule of DES-007; on a virtual machine at `auto` it sends a round. Questions that arrive before that round is sent share it. It answers with its latest committed position and the cluster time (see Allowances). A new leader answers only after its first entry of DES-007 is committed.
 3. When the node has applied that position, its lease lasts 9 s (proposed) from the moment it sent the question. The leader counts 10 s on its steady clock only. The second between them covers clocks that run at different speeds, and short pauses.
 4. The node checks the lease when a request starts, and again before it answers.
+5. **A node without read leases** (DES-007, ADR-023) also confirms its copy for each request, because its clocks may have stood still.
+   - When a request starts, the node asks the leader as in step 1, at once. Only a question sent after the request arrived counts; the periodic question of step 1, already sent, does not. Requests that arrive before a question is sent share it.
+   - A request whose credential fails against the node's copy is refused at once, with no question. At most 2 questions of a node are in flight (proposed); a request beyond that joins the next unsent one. The leader's rounds follow the cap of DES-007.
+   - A key read or search runs meanwhile, and its answer waits for the confirmation. A write or a change waits for it before it is sent on.
+   - When the node has applied the named position, it checks the request again against that copy: credential, collection name to id, right to serve and permission. A request that fails now gets the answer and the audit event it would have got at the start (REQ-020). A read that already ran is discarded, and nothing of it is returned. Audit events are written once, when the answer is given, after this check.
+   - A confirmation not done by the request's deadline ends as `UNAVAILABLE`, as a request without a lease does (REQ-016 AC8).
+   - The confirmation also renews the lease of step 3.
+   - Cluster status, node removal and the recovery secret are the exceptions, as for the lease itself (REQ-012 AC12).
 
 **Two clocks.** A lease of a node ends when its steady clock or its clock of the day says that 9 s have passed. The steady clock of a virtual machine may stand still while the machine is suspended, and the second clock notices that. A clock that is set forward only ends the lease early.
 
