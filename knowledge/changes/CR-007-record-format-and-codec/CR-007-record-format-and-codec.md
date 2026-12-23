@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-002
 entry_stage: development
 entry_step:
-stage: development
+stage: testing
 handoff:
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-005, REQ-009, REQ-019, REQ-022]
@@ -79,7 +79,7 @@ None: this CR branches from `master`, and step 1 needs no other step (PLAN-001).
 
 ## Open questions
 
-- (smari) **The ARM run of I-1, U-9 and U-11.** TST-013 runs I-1 at this step, but no ARM machine is available. Recommended: accept the x86 run now, and raise the ARM run as a new CR if no ARM machine or CI appears by PLAN-001 step 4.
+- ~~(smari) The ARM run of I-1, U-9 and U-11.~~ Answered by smari on 2026-12-22: "Yes continue". The x86 run is accepted now; the ARM run becomes a new CR if no ARM machine or CI exists by PLAN-001 step 4.
 
 DES-013 keeps its own questions: the quota counted in encoded bytes, and the budgets (proposed). The benchmarks of P-1 to P-4 give smari the measured numbers.
 
