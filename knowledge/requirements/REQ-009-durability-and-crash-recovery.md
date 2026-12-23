@@ -18,8 +18,8 @@ links:
   plans: [PLAN-001]
   pipelines: []
   changes: [CR-002, CR-004, CR-005, CR-006, CR-007]
-  code: [storage/src/main/java/io/artemis/storage/StorageEngine.java, storage/src/main/java/io/artemis/storage/RecordCodec.java, storage/src/main/java/io/artemis/storage/CorruptRecordException.java, storage/src/main/java/io/artemis/storage/StorageConfiguration.java]
-  tests: [storage/src/test/java/io/artemis/storage/RecordCodecTest.java, storage/src/test/java/io/artemis/storage/StorageConfigurationTest.java]
+  code: [storage/src/main/java/io/artemis/storage/StorageEngine.java, storage/src/main/java/io/artemis/storage/RecordCodec.java, storage/src/main/java/io/artemis/storage/CorruptRecordException.java, storage/src/main/java/io/artemis/storage/StorageConfiguration.java, storage/src/main/java/io/artemis/storage/RecordView.java, storage/src/main/java/io/artemis/storage/Utf8.java]
+  tests: [storage/src/test/java/io/artemis/storage/RecordCodecTest.java, storage/src/test/java/io/artemis/storage/StorageConfigurationTest.java, storage/src/test/java/io/artemis/storage/RecordViewTest.java]
 acceptance:
   - AC1: Under the default sync policy, every write acknowledged by a node survives a kill of the node's process and a power loss of its host
   - AC2: After a restart, a node's data contains every write it acknowledged, except writes the interval policy allows a power loss to lose (AC7); a write in flight at the crash is either fully present or absent, never partly applied

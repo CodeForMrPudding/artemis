@@ -18,8 +18,8 @@ links:
   plans: []
   pipelines: []
   changes: [CR-002, CR-007]
-  code: []
-  tests: []
+  code: [storage/src/main/java/io/artemis/storage/Payload.java, storage/src/main/java/io/artemis/storage/VectorRecord.java, storage/src/main/java/io/artemis/storage/RecordCodec.java]
+  tests: [storage/src/test/java/io/artemis/storage/PayloadTest.java, storage/src/test/java/io/artemis/storage/RecordCodecTest.java]
 acceptance:
   - AC1: A put may carry opaque payload bytes of up to 1 MiB (proposed); a read by key returns them unchanged
   - AC2: Search results include the payload only when the request asks for it (proposed)
