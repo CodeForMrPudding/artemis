@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: product
 entry_step:
-stage: development
+stage: done
 handoff:
 links:
   requirements: [REQ-009, REQ-011, REQ-014, REQ-015, REQ-016, REQ-017, REQ-019, REQ-021, REQ-024, REQ-010, REQ-012, REQ-013, REQ-023, REQ-025]
@@ -157,7 +157,6 @@ smari answered the five questions of intake (Decisions), and the three of pre-de
 
 - (smari, backlog) An AWS account and the setup for TST-014 P-12 to P-16. They wait in the backlog (Decisions).
 - (smari) The numbers marked proposed: the machine type, AC10's 4 ms, AC11's half rate, the cloud budgets of ARCH-001 and DES-010, about 3 ms for the records confirmation across zones, 2 rounds and 2 questions in flight, and 100 ms for a round. TST-014 measures them.
-- (smari) UX-002 and GUIDE-002 describe a node with an empty data directory rejoining with no command. That rests on DES-009's open question, whose proposed answer it is; if smari prefers the operator to remove the node first, both change.
 
 ## Reviews
 
@@ -200,6 +199,7 @@ smari answered the five questions of intake (Decisions), and the three of pre-de
 |---|---|---|---|---|
 | product | REQ-021, REQ-009, PRD-001 | smari | 2026-12-22 | in conversation: "I approve the product stage", answering the request that named these three, with the numbers marked proposed left open; round 2 passed with no blocking findings |
 | pre-development | ARCH-001, ADR-007, ADR-023, DES-001, DES-002, DES-005, DES-007, DES-009, DES-010, UX-002, GUIDE-002, TST-001, TST-002, TST-007, TST-009, TST-010, TST-014, with the numbers marked proposed left open | smari | 2026-12-23 | in conversation: "I approve of those 17 items", answering the request that named them; round 3 passed with no blocking findings |
+| after merge | DES-009, with its rejoin decided | smari | 2026-12-23 | in conversation: "I approve des 9" |
 
 ## Hand-off
 
@@ -215,3 +215,11 @@ The earlier hand-off below is kept as the record.
 - **Needed from smari:** a third round limited to these fixes, or approval of the stage as it stands.
 
 ## Outcome
+
+**Pre-development,** approved by smari on 2026-12-23 and merged as pull request #8. The product stage merged as pull request #6.
+
+- Changed and approved: REQ-021, REQ-009, PRD-001; ARCH-001, ADR-007, ADR-023, DES-001, DES-002, DES-005, DES-007, DES-009, DES-010, UX-002, GUIDE-002, TST-001, TST-002, TST-007, TST-009, TST-010, TST-014.
+- No code. PLAN-001 steps 8, 9, 12, 13 and 14 build these behaviours.
+- In the backlog: TST-014 P-12 to P-16, waiting for the AWS setup.
+
+**After the merge, 2026-12-23.** smari answered DES-009's open question: a member that lost its data directory rejoins on its own, with no operator action, as UX-002 and GUIDE-002 already say. smari approved DES-009 with that change the same day. The validator passes, and the CR is done. No CRs raised.
