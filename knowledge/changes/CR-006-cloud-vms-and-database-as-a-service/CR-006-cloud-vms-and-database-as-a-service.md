@@ -10,7 +10,7 @@ pipeline: PIPE-001
 entry_stage: product
 entry_step:
 stage: pre-development
-handoff: smari
+handoff:
 links:
   requirements: [REQ-009, REQ-011, REQ-014, REQ-015, REQ-016, REQ-017, REQ-019, REQ-021, REQ-024, REQ-010, REQ-012, REQ-013, REQ-023, REQ-025]
   decisions: [ADR-001, ADR-007, ADR-023, ADR-019, ADR-020]
@@ -101,6 +101,7 @@ Made by smari on 2026-12-22, in conversation, at the start of pre-development: "
 | Leases on virtual machines | Safe by default: `artemis.replication.lease-reads` at `auto` uses the read index on a virtual machine. An operator who knows the clocks keep counting across a pause sets `on`. A signal from the hypervisor (`vmclock`) is kept for later |
 | The network across zones | 2.0 ms at p99 in ARCH-001's budget for AC10 (proposed) |
 | Measuring on AWS | Pre-development designs from published figures, and keeps the numbers proposed. TST-014 measures them once smari gives access |
+| A third review round at pre-development, 2026-12-23 | Allowed: "run another review round", limited to the fixes of round 2 |
 
 ## Design (pre-development)
 
