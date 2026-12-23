@@ -2,7 +2,7 @@
 id: TST-001
 type: test-spec
 title: Client API and the node — test specification
-status: approved
+status: draft
 owner: smari
 created: 2026-12-18
 links:
@@ -10,7 +10,7 @@ links:
   requirements: [REQ-008, REQ-009, REQ-011, REQ-012, REQ-014, REQ-015, REQ-016, REQ-017, REQ-018, REQ-019, REQ-020]
   designs: [DES-001]
   ux: [UX-001, UX-002]
-  changes: [CR-002, CR-004, CR-005]
+  changes: [CR-002, CR-004, CR-005, CR-006]
   tests: []
 ---
 
@@ -83,7 +83,7 @@ Unit cases run `api` and `node` against fakes of the lower modules, with a setta
 | U-9d | Lifetime | Idle for 4:59 and 5:01 minutes; open for 1 hour | Closed gracefully after 5 minutes idle and after 1 hour |
 | U-10 | Limited mode | Cut off the node, and restart it while replicas recover. Use a cluster admin from the last copy, an unused recovery secret, a used one, and any other operation | `GetClusterStatus` and `RemoveNode` work with the first two; the recovery secret acts as `recovery:{node id}` in the audit and takes no allowance; the used secret gets `UNAUTHENTICATED`; everything else gets `UNAVAILABLE` with the second message of UX-001 |
 | U-11 | Lease lost during a request | The lease ends after a write, `CreateCredential` and another administration change were sent: with the result back, without it; a read | The result, with the secret of the credential; `TIMEOUT` with `outcome_unknown`; `UNAVAILABLE` for the read |
-| U-12 | Settings | An unknown key in the file; an unknown `ARTEMIS_` variable; each invalid value from each source; each secret | "Unknown setting" stops start-up; the variable is logged and start-up goes on; "Invalid setting value"; "Invalid secret" without the value |
+| U-12 | Settings | An unknown key in the file; an unknown `ARTEMIS_` variable; each invalid value from each source, among them `artemis.replication.lease-reads` at `yes`; each secret | "Unknown setting" stops start-up; the variable is logged and start-up goes on; "Invalid setting value"; "Invalid secret" without the value |
 | U-13 | No first credential | A new cluster without `artemis.security.initial-admin-secret`, then with it | Every request `UNAUTHENTICATED` and "No first credential"; then the first cluster admin |
 | U-14 | Unexpected exception | A lower module throws | `INTERNAL` with the request id, and the log line |
 | U-15 | Readiness | Each state of DES-001: not joined with each reason, recovering, no lease, shutting down, certificate expired, ready with offline shards | The status and body of UX-002 for each |

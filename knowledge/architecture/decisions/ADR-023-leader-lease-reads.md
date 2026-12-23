@@ -32,12 +32,13 @@ A shard's leader holds a read lease, and answers key reads and strong searches u
 - **Handover** is the one exception, because its target starts an election at once (DES-007). The old leader stops answering under its lease before it tells the target to start.
 - **Clocks.** The lease uses a clock that is never set. The leader also compares the clock of the day, as ADR-007 does. When the two have moved apart by more than 100 ms (proposed), for example after the machine was suspended, the lease has ended.
 - **View first.** The view is the leader's applied state. A leader applies an entry before it acknowledges it (DES-007), so the view holds every acknowledged write. The leader takes its view, then checks its lease; a pause between the two cannot serve old data.
-- **A new leader** answers under its lease only after it has applied the first entry of its own term. Until then, and whenever the lease has ended, it uses the read index of ADR-005.
+- **A new leader** answers no read until it has applied the first entry of its own term (DES-007). From then on it answers under its lease, or with the read index of ADR-005 whenever it has no lease.
 - **Only where the clocks can be trusted (CR-006).** A lease is safe only if the leader's clocks count the time the machine was paused. On a virtual machine the provider may pause it, and both clocks may stand still meanwhile; whether they do is unsettled for current hypervisors. smari chose on 2026-12-22 that safety comes first:
   - the setting `artemis.replication.lease-reads` is `auto` by default, `on` or `off`;
   - `auto` uses leases on a physical machine and the read index on a virtual one. A node that cannot tell counts as virtual;
   - `on` is for an operator who knows the machines' clocks keep counting across a pause (GUIDE-002).
-- **A read index that hides behind the search.** Without a lease, the leader notes its commit position and takes its view, then searches while it confirms with a majority. It answers only once the confirmation succeeds (DES-007). The round trip then costs only the part longer than the search.
+- **A read index that hides behind the search.** Without a lease, the leader notes its commit position and takes its view, then searches while a round of heartbeats, started at once, confirms it with a majority. It answers only once the confirmation succeeds (DES-007). The round trip then costs only the part longer than the search.
+- **The serving lease follows the same rule.** A node without read leases also cannot trust the serving lease of ADR-007, so it confirms its copy of the cluster records for each request, in shared rounds (DES-009).
 - **Followers** still answer strong searches with a read index. `query` sends a search there when a leader is slow (DES-002). The follower's read index also asks the leader, so this helps when the leader's search is slow, not when the leader is cut off. A leader that is cut off gives `UNAVAILABLE` until a new leader is elected (REQ-011 AC4).
 
 ## Options considered

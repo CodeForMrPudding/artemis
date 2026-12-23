@@ -2,7 +2,7 @@
 id: DES-009
 type: design
 title: Cluster records
-status: approved
+status: draft
 owner: smari
 created: 2026-12-17
 links:
@@ -155,6 +155,7 @@ The second half of a split is never taken for a dropped shard. Its id is written
 2. The leader proves with a majority that it still leads. Questions that arrive together share one proof. It answers with its latest committed position and the cluster time (see Allowances). A new leader answers only after its first entry of DES-007 is committed.
 3. When the node has applied that position, its lease lasts 9 s (proposed) from the moment it sent the question. The leader counts 10 s on its steady clock only. The second between them covers clocks that run at different speeds, and short pauses.
 4. The node checks the lease when a request starts, and again before it answers.
+5. **A node without read leases** (DES-007, ADR-023) also confirms its copy for each request, because its clocks may have stood still. When a request starts, it asks the leader as in step 1, at once; requests that arrive before the question is sent share it. A key read or search runs meanwhile, and its answer waits for the confirmation. A write or a change waits for it before it is sent on. When the node has applied the named position, it checks the right to serve and the permission again, and refuses the request if either has changed.
 
 **Two clocks.** A lease of a node ends when its steady clock or its clock of the day says that 9 s have passed. The steady clock of a virtual machine may stand still while the machine is suspended, and the second clock notices that. A clock that is set forward only ends the lease early.
 

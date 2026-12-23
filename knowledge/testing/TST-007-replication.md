@@ -47,7 +47,7 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | REQ-011 AC3 | F-1 |
 | REQ-011 AC4 | F-1, P-2 |
 | REQ-011 AC5 | U-4, F-2 |
-| REQ-011 AC9 | U-11, U-26 |
+| REQ-011 AC9 | U-11, U-26, U-30 |
 | REQ-012 AC3 | U-11, I-3 |
 | REQ-012 AC7 | U-11, I-3 |
 | REQ-012 AC9 | U-14 |
@@ -64,6 +64,8 @@ Values that the design marks (proposed) stay proposed here, and change with it.
 | REQ-021 AC2 | U-20, P-5 |
 | REQ-021 AC7 | U-23 |
 | REQ-021 AC8 | U-29, P-6 |
+| REQ-021 AC12 | U-30 |
+| REQ-009 AC10 | U-30 |
 
 ADR-016 statements, which this design fulfils:
 
@@ -134,7 +136,8 @@ Unit cases run the real `RaftCore` in the simulator of ADR-006: thousands of see
 | U-26 | Kept batches | `batchesFrom` for kept batches, for batches past the 64 MiB kept, and across a change of term | The kept ones in order; `NotKept` otherwise, after which the follower asks for `graphFile` |
 | U-27 | Handover for a long tail | A leader whose tail passes 100,000 rows, with and without a whole replica whose tail is short | It hands over to that replica; without one it keeps leading, and its searches stay correct |
 | U-28 | When leases are used | `artemis.replication.lease-reads` at `auto` with the `hypervisor` flag, with a provider in `sys_vendor`, with neither, and with the files unreadable; at `on` and `off` | `auto` uses leases only with neither sign, and an unreadable file counts as virtual; `on` and `off` as set; the choice is logged and shown in `GetClusterStatus` |
-| U-29 | The read index alongside the search | In the simulator of ADR-006: a confirmation that succeeds after the search, before it, and fails during it; a leader whose applied position is below C; reads that share a heartbeat; a follower's bounded search without leases, with its view older and newer than the leader's position; a leader paused with both clocks standing still, without leases | An answer only after the confirmation; a failed one discards the result and answers `NotLeader`; the leader waits to apply C; one heartbeat for the shared reads; the follower searches again when its view is older; no read misses an acknowledged write |
+| U-29 | The read index alongside the search | In the simulator of ADR-006: a confirmation that succeeds after the search, before it, and fails during it; a higher term seen during the search; a new leader before its `Empty` entry is applied; a leader whose applied position is below C; a read that arrives while a round is in flight, and one before a round is sent; a confirmation still open at the deadline; a follower's bounded search without leases, with its view older and newer than the leader's position; a leader paused with both clocks standing still, without leases | An answer only after the confirmation; a failed one or a higher term discards the result and answers `NotLeader`; no read before the `Empty` entry; the leader waits to apply C; the in-flight round does not confirm the late read, which starts the next round at once and waits one round trip at most; `DeadlinePassed` at the deadline; the follower searches again when its view is older, with the epoch checked; no read misses an acknowledged write |
+| U-30 | A lost disk and a lost zone | In the simulator, 3 replicas in 3 failure domains: one node returns with an empty data directory while the others take writes; the node of one domain lost for good; two nodes lost at once | The empty node rejoins, its replicas count as damaged and are copied again, with no acknowledged write lost; a lost domain loses no acknowledged write, and every shard serves again after failover; two lost at once may lose writes, which REQ-009 AC10 allows, and no replica reports data it does not have |
 
 ## Functional
 

@@ -297,7 +297,7 @@ The simulator of ADR-006 and the crash simulator cover these during development,
 | Read | Steps |
 |---|---|
 | Key read or strong search on the leader, with a lease | The leader takes its view, then checks that its lease is still valid (Leader lease below). If it is, it reads or searches that view; otherwise it uses a read index |
-| Key read or strong search on the leader, with a read index | The leader notes its commit position. It confirms with a heartbeat that a majority still follows it in its term. It applies up to that position, and reads |
+| Key read or strong search on the leader, with a read index | The leader notes its commit position C, waits until it has applied C, takes its view and reads or searches it. Meanwhile it confirms with a round of heartbeats sent after C was noted that a majority still follows it in its term. It answers when both are done (Leader lease) |
 | Strong search on a follower | The follower asks the leader for such a confirmed position, waits until it has applied it, and searches |
 | Bounded search | As a strong search, but the follower may use a position that it asked for less than 1 s ago. Without leases on the node (Leader lease), its clock cannot judge that age, so it asks each time, alongside its search |
 
@@ -313,13 +313,17 @@ Reads that arrive while a heartbeat is under way share the next one. An incomple
 
 | Value | Leases are used |
 |---|---|
-| `auto` (default) | On a physical machine only. A node is virtual when Linux lists the `hypervisor` flag in `/proc/cpuinfo`, or `/sys/hypervisor/type` names one, or `/sys/class/dmi/id/sys_vendor` names a known provider. A node that cannot read these counts as virtual |
+| `auto` (default) | On a physical machine only. A node is virtual when Linux lists the `hypervisor` flag in `/proc/cpuinfo`, or `/sys/hypervisor/type` names one, or `/sys/class/dmi/id/sys_vendor` names a provider of the node's list of cloud and hypervisor vendors, which GUIDE-002 prints. A node that cannot read these, runs in a container, or runs on another system than Linux counts as virtual |
 | `on` | Always: for machines whose clocks keep counting across a pause (GUIDE-002) |
 | `off` | Never |
 
 The node logs its choice at start, and `GetClusterStatus` shows it for each node. Without a lease, every key read and strong search on the leader uses the read index below, and a bounded search on a follower asks the leader each time (Reads).
 
-**The read index alongside the search.** The leader notes its commit position C, and takes its view at its applied position, which is at least C once it has applied C. It then searches, and meanwhile confirms with a heartbeat that a majority still follows it in its term. It answers only when both are done; a failed confirmation discards the result and answers `NotLeader`. Reads that arrive while a heartbeat is under way share the next one, as now. A follower that asks the leader for a position does the same: it searches its view meanwhile, and searches again when its view is older than the position the leader gives.
+**The read index alongside the search.** A leader serves no read until the `Empty` entry of its term is committed and applied (Elections). Then, for each read without a lease:
+
+1. It notes its commit position C, waits until it has applied C, and takes its view.
+2. It searches that view, and meanwhile confirms that a majority still follows it in its term. The confirmation is a round of heartbeats started at once, not the next one of the 200 ms timer. Reads that arrive before a round is sent join it; a round already sent cannot confirm them, so they start the next round at once. Rounds may overlap, so a read waits for one round trip at most.
+3. It answers only when both are done. A failed confirmation, or a higher term seen meanwhile, discards the result and answers `NotLeader`. A confirmation not done by the request's deadline ends as `DeadlinePassed`. A follower that asks the leader for a position does the same: it searches its view meanwhile, and searches again when its view is older than the position the leader gives. Its second search checks the epoch again, as every read does.
 
 
 The read lease of ADR-023, with these rules. It is not the serving lease of ADR-007.
@@ -450,7 +454,7 @@ Every message may be repeated, lost or reordered without harm. Writes are safe t
 | Puts on one shard leader | 5,000 per second of 768 dimensions (REQ-021 AC3), in batches of up to 1 MiB |
 | New leader after a failure | Within 5 s at p99, of the 10 s in REQ-011 AC4 |
 | A read or search under a lease | No message; the check takes under 1 µs |
-| Confirming a read index, without a lease | 0.5 ms at p99 on the reference cluster |
+| Confirming a read index, without a lease | 0.5 ms at p99 on the reference cluster. On the cloud reference cluster: hidden behind the search in one zone, 1.5 ms at p99 across zones (ARCH-001, proposed) |
 | Link batches to one follower | About 2 KiB for each inserted row (estimate) |
 | Idle cost | One heartbeat message per pair of nodes each 200 ms, whatever the number of shards |
 | `RaftCore` memory | Under 64 KiB for each idle replica |

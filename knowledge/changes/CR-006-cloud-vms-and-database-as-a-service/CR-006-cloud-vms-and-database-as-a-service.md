@@ -16,7 +16,7 @@ links:
   decisions: [ADR-001, ADR-007, ADR-023, ADR-019, ADR-020]
   designs: [ARCH-001, PRD-001, DES-008, DES-010, DES-005, DES-007, DES-009, DES-011, DES-002]
   ux: [UX-002]
-  test_specs: [TST-014, TST-007, TST-009, TST-002, TST-010]
+  test_specs: [TST-014, TST-007, TST-009, TST-002, TST-010, TST-001]
   guides: [GUIDE-002]
   standards: []
   plans: [PLAN-001]
@@ -110,19 +110,21 @@ The read index then needs to be cheap. The leader now searches while it confirms
 
 | Item | Outcome |
 |---|---|
-| ADR-023 | Amended: leases only where clocks can be trusted; the read index alongside the search; the options weighed |
-| DES-007 | The setting and how a node tells a virtual machine; the read index alongside the search; bounded searches ask the leader when the node has no lease |
+| ADR-023 | Amended: leases only where clocks can be trusted; the read index alongside the search, in rounds started at once; the serving lease follows the same rule; the options weighed |
+| DES-007 | The setting and how a node tells a virtual machine; the read index alongside the search, in rounds started at once, with one round trip at most; bounded searches ask the leader when the node has no lease |
 | ARCH-001 | Budgets of the cloud reference cluster, one zone and three; PRD-001's four things as a check for every design review |
 | DES-010 | A search message between zones: 2.0 ms at p99 (proposed) |
 | DES-002 | Bounded searches and hedges prefer the node's own failure domain |
 | DES-005 | Syncs on network disks, measured by TST-014 |
-| UX-002 | The setting `artemis.replication.lease-reads`; `lease_reads` for each node in `GetClusterStatus`. A machine whose local disk comes back empty rejoins as a replaced disk, with no new command |
-| GUIDE-002 | A new task, Run on cloud virtual machines: instance storage, zones, clients, clocks and leases, network disks |
-| TST-007 | U-28, U-29, P-6 |
+| UX-002 | The setting `artemis.replication.lease-reads` and its error; `lease_reads` for each node in `GetClusterStatus`; a start with an empty data directory rejoins under the node's id, with no command (DES-009) |
+| GUIDE-002 | A new task, Run on cloud virtual machines: instance storage, a disk that comes back empty, no safe full stop on instance storage, losing a zone, zones, network disks, clients, clocks and leases |
+| TST-007 | U-28, U-29, U-30, P-6 |
+| TST-009 | U-22: serving without read leases |
+| TST-001 | U-12: the new setting's error |
 | TST-002 | U-31 |
 | TST-010 | P-5 |
 | TST-014 | P-12 to P-16, run on AWS once smari gives access |
-| ADR-007, DES-009 | Checked, unchanged: the serving lease guards membership, and without a read lease every read is confirmed by a majority, which a paused node cannot reach |
+| ADR-007, DES-009 | Amended: a node without read leases confirms its copy of the cluster records for each request, in shared rounds, so a paused node cannot serve from an old copy |
 | DES-008 | Checked, unchanged: failure domains already hold one replica in each zone, and leaders spread evenly over the nodes |
 | ADR-001, ADR-020, DES-011, ADR-019 | Checked, unchanged: the virtual machine of Java runs the same on cloud machines; the cache does not change; metering for each customer is a later design, which PRD-001's check keeps open |
 | PLAN-001 | Checked, unchanged: milestone E already asks for every case of TST-014, which now holds the cloud runs |
@@ -134,7 +136,17 @@ CR-005 merged on 2026-12-22 (pull request #5), and this branch was rebased on `m
 
 ## Implementation plan
 
-Not needed. This CR changes requirements and designs only; the modules are built by the steps of PLAN-001, each in its own CR, against these designs. After the stage merges, the CR is checked by the validator and moves to done.
+No code in this CR: it changes requirements and designs only. The behaviours it designs are built by the steps of PLAN-001, each in its own CR, against these designs:
+
+| Behaviour | Design | PLAN-001 step |
+|---|---|---|
+| The setting, leases only where clocks can be trusted, the read index alongside the search | ADR-023, DES-007 | 8, Replication |
+| Serving without read leases | ADR-007, DES-009 | 9, Cluster records |
+| Replicas by failure domain | DES-002 | 12, Queries |
+| The setting's check and `lease_reads` in status | DES-001, UX-002 | 13, Client API and the node |
+| The cloud runs P-12 to P-16 | TST-014 | 14, The whole cluster and the benchmarks |
+
+After this stage merges, the CR is checked by the validator and moves to done, as a CR with no code does.
 
 ## Open questions
 
@@ -163,6 +175,13 @@ smari answered the five questions of intake (Decisions), and the three of pre-de
 | 1 | product | requirement-fit | P1-6: the machine figures had no source in REQ-021 | lenses.md | advisory | Fixed |
 | 1 | product | requirement-fit | P1-7: no lens applies PRD-001's review rule | lenses.md | advisory | Fixed: ARCH-001 names the check at pre-development, in the planned table |
 | 2 | product | requirement-fit | P2-1 to P2-4: AC10 left out AC9; the loss of more than one machine; REQ-011 not linked from REQ-021; PRD-001's row said AC8 to AC11 | REQ-009 AC9; PRD-001 principle 2 | advisory | Fixed: AC10 names AC9 and the loss of more than one machine; principle 2 points to it; the link and the row. Round 2 verified P1-1 to P1-7 and passed with no blocking findings: REQ-021, REQ-009 and PRD-001 are proposed |
+| 1 | pre-development | all four, reviewer A: ADR-023, DES-007, ARCH-001, DES-010, DES-002, DES-005 | PDA1-1: the confirming heartbeat was not said to start at once, so a read could wait for the 200 ms timer, and an in-flight round could not confirm it | Raft read index; REQ-021 AC8 | blocking | Fixed, not reviewed: a round starts at once; a sent round does not count; rounds overlap, one round trip at most; the Reads row matches |
+| 1 | pre-development | reviewer A | PDA1-2: the serving lease of ADR-007 fails the same way on a paused machine, so a node could serve from old cluster records | PRD-001 principle 3; REQ-016 AC8; ADR-007 | blocking | Fixed, not reviewed: a node without read leases confirms its copy for each request, in shared rounds, and checks again after applying (ADR-007, DES-009, TST-009 U-22) |
+| 1 | pre-development | reviewer A | PDA1-3 to PDA1-6: the order of waiting for C; a new leader's rule differed between ADR-023 and DES-007; no timeout for the confirmation; one hop with two values; the vendor list, containers and other systems | DES-007; ADR-023 | advisory | Fixed |
+| 1 | pre-development | all four, reviewer B: UX-002, GUIDE-002, test specs, the CR | PDB1-1: GUIDE-002 did not say how to stop a whole cluster on instance storage, nor the risk of a zone lost under a one-zone cluster | REQ-009 AC10 | blocking | Fixed, not reviewed: no full stop is safe on instance storage in v1; reboot one at a time; network disks for a cluster that must survive a full stop; the one-zone risk |
+| 1 | pre-development | reviewer B | PDB1-2: the CR claimed UX-002 described the rejoin of an empty node, and it did not | AGENTS.md Stages | blocking | Fixed, not reviewed: UX-002's start-up row for an empty data directory |
+| 1 | pre-development | reviewer B | PDB1-3: "Replace a failing disk" did not fit a disk that came back empty | DES-009; GUIDE-002 | blocking | Fixed, not reviewed: a procedure of its own, built on DES-009's lost data directory; configuration and certificates on the root volume; a stable address |
+| 1 | pre-development | reviewer B | PDB1-4 to PDB1-7: the setting's error; no simulated case for a lost disk and zone; the plan named no PLAN-001 steps; U-31's criterion | DES-001; AGENTS.md | advisory | Fixed: UX-002 and TST-001 U-12; TST-007 U-30; the plan names steps 8, 9, 12, 13 and 14. U-31 stays under REQ-013 AC3, since it routes bounded searches |
 
 ## Approvals
 
