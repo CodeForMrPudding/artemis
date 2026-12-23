@@ -49,7 +49,10 @@ val performanceTest by tasks.registering(Test::class) {
         includeTags("performance")
     }
     maxParallelForks = 1
-    maxHeapSize = "2g"
+    // Each benchmark class in a fresh JVM, as a node runs one kernel: no other kernel shares its call sites.
+    forkEvery = 1
+    maxHeapSize = "1g"
+    jvmArgs("-XX:MaxDirectMemorySize=2g")
     outputs.upToDateWhen { false }
     testLogging {
         showStandardStreams = true
