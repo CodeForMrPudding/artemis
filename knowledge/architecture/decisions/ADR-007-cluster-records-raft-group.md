@@ -2,7 +2,7 @@
 id: ADR-007
 type: decision
 title: Keep the cluster's own records in one dedicated Raft group
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-16
 decided: 2026-12-18

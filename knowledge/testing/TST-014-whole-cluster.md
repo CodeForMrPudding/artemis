@@ -2,7 +2,7 @@
 id: TST-014
 type: test-spec
 title: The whole cluster — test specification
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-18
 links:

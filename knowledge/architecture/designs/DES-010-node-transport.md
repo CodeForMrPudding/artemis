@@ -2,7 +2,7 @@
 id: DES-010
 type: design
 title: Messages between nodes
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-17
 links:

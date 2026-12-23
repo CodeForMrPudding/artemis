@@ -2,7 +2,7 @@
 id: ADR-023
 type: decision
 title: Serve strong reads and searches from the shard leader under a lease
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-21
 decided: 2026-12-22
@@ -52,7 +52,7 @@ A shard's leader holds a read lease, and answers key reads and strong searches u
 ## Consequences
 
 - Strong reads and searches under a lease depend on clocks running at nearly the same rate. The 10% margin covers drift; one clock that stands still is caught by comparing the clock of the day. Both standing still is not caught, which is why virtual machines use the read index by default.
-- On a virtual machine a strong search costs the longer of the search and one round trip to a majority. Within one zone that round trip is shorter than the search; across zones it is longer (ARCH-001).
+- On a virtual machine a strong search costs the longer of the search and one round trip to a majority, two at most when the shard is busiest (DES-007). Within one zone that round trip is shorter than the search; across zones it is longer (ARCH-001).
 - Leaders answer most searches, so placement spreads leaders evenly over the nodes (DES-008).
 - An election waits for any lease to run out, as it already waits for the shortest election timeout.
 - The deterministic tests of ADR-006 gain cases for clocks: drift up to the margin, a suspended machine, and a handover during a read (TST-007).

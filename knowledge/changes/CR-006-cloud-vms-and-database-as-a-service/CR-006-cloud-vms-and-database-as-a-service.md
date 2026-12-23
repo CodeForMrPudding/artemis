@@ -155,7 +155,7 @@ After this stage merges, the CR is checked by the validator and moves to done, a
 smari answered the five questions of intake (Decisions), and the three of pre-development the same day. Still for smari:
 
 - (smari) An AWS account and a budget for TST-014 P-12 to P-16, when v1 is measured.
-- (smari) The numbers marked proposed: the machine type, AC10's 4 ms, AC11's half rate, the cloud budgets of ARCH-001 and DES-010, about 3 ms for the records confirmation across zones, and 2 rounds in flight. TST-014 measures them.
+- (smari) The numbers marked proposed: the machine type, AC10's 4 ms, AC11's half rate, the cloud budgets of ARCH-001 and DES-010, about 3 ms for the records confirmation across zones, 2 rounds and 2 questions in flight, and 100 ms for a round. TST-014 measures them.
 - (smari) UX-002 and GUIDE-002 describe a node with an empty data directory rejoining with no command. That rests on DES-009's open question, whose proposed answer it is; if smari prefers the operator to remove the node first, both change.
 
 ## Reviews
@@ -185,11 +185,13 @@ smari answered the five questions of intake (Decisions), and the three of pre-de
 | 1 | pre-development | reviewer B | PDB1-2: the CR claimed UX-002 described the rejoin of an empty node, and it did not | AGENTS.md Stages | blocking | Fixed, verified in round 2: UX-002's start-up row for an empty data directory |
 | 1 | pre-development | reviewer B | PDB1-3: "Replace a failing disk" did not fit a disk that came back empty | DES-009; GUIDE-002 | blocking | Fixed, verified in round 2: a procedure of its own, built on DES-009's lost data directory; configuration and certificates on the root volume; a stable address |
 | 1 | pre-development | reviewer B | PDB1-4 to PDB1-7: the setting's error; no simulated case for a lost disk and zone; the plan named no PLAN-001 steps; U-31's criterion | DES-001; AGENTS.md | advisory | Fixed: UX-002 and TST-001 U-12; TST-007 U-30; the plan names steps 8, 9, 12, 13 and 14. U-31 stays under REQ-013 AC3, since it routes bounded searches |
-| 2 | pre-development | reviewer A | PDA2-1: in DES-009 a periodic question already sent, or an older proof, could confirm a later request | DES-007; ADR-007; REQ-016 AC8 | blocking | Fixed, not reviewed: only a question sent after the request counts; the proof is a round sent after the question arrived, or the records leader's own lease; TST-009 U-22 |
-| 2 | pre-development | reviewer A | PDA2-2: DES-009 step 5 did not keep the exceptions for status, removal and the recovery secret, and gave no answer for an unreachable leader | REQ-012 AC12; REQ-016 AC8 | blocking | Fixed, not reviewed: the exceptions kept; `UNAVAILABLE` at the deadline; U-22 |
+| 2 | pre-development | reviewer A | PDA2-1: in DES-009 a periodic question already sent, or an older proof, could confirm a later request | DES-007; ADR-007; REQ-016 AC8 | blocking | Fixed, verified in round 3: only a question sent after the request counts; the proof is a round sent after the question arrived, or the records leader's own lease; TST-009 U-22 |
+| 2 | pre-development | reviewer A | PDA2-2: DES-009 step 5 did not keep the exceptions for status, removal and the recovery secret, and gave no answer for an unreachable leader | REQ-012 AC12; REQ-016 AC8 | blocking | Fixed, verified in round 3: the exceptions kept; `UNAVAILABLE` at the deadline; U-22 |
 | 2 | pre-development | reviewer A | PDA2-3 to PDA2-6: the checks again, denials and audit events; an old sentence in DES-007; no bound on rounds in flight; two hops for the records confirmation | REQ-020; DES-007; ARCH-001 | advisory | Fixed: credential, name to id, right to serve and permission, with the usual denials and events, and the lease renewed; the sentence points to Leader lease; at most 2 rounds for each shard (proposed), matched by number; about 3 ms across zones, beside the search |
-| 2 | pre-development | reviewer B | PDB2-1: `artemis.replication.*` had no module in DES-001, so the setting would be refused as unknown | DES-001 Settings; AGENTS.md | blocking | Fixed, not reviewed: a row in DES-001's settings table; DES-001 linked |
+| 2 | pre-development | reviewer B | PDB2-1: `artemis.replication.*` had no module in DES-001, so the setting would be refused as unknown | DES-001 Settings; AGENTS.md | blocking | Fixed, verified in round 3: a row in DES-001's settings table; DES-001 linked |
 | 2 | pre-development | reviewer B | PDB2-2 to PDB2-5: the vendor list was not printed; the rejoin rests on DES-009's proposed answer; U-30's last outcome could not fail; chrony without a source | DES-007; DES-009; lenses.md | advisory | Fixed: the node logs the list and the guide says to check it; an open question below; U-30 checks that no replica claims data it lacks; chrony as an example |
+| 3 | pre-development | all four, one reviewer: the round 2 fixes | PD3-1: verified PDA2-1, PDA2-2 and PDB2-1 | DES-009; DES-001 | none | No finding |
+| 3 | pre-development | reliability, security, requirement-fit | PD3-2 to PD3-6: the records leader's lease and `lease-reads`; when a round ends, and two round trips at most; a flood of bad credentials and no cap on questions; one audit event at answer time; U-30's cite | ADR-023; REQ-016 AC8; REQ-020 | advisory | Fixed: the records leader follows `lease-reads`; a round ends at a majority, a higher term or 100 ms (proposed); budgets assume one search at a time, P-13 measures AC5's concurrency; bad credentials refused with no question, at most 2 questions in flight (proposed); events written once; U-30 cites DES-007 and REQ-011 AC5. Round 3 passed with no blocking findings |
 
 ## Approvals
 
@@ -198,6 +200,10 @@ smari answered the five questions of intake (Decisions), and the three of pre-de
 | product | REQ-021, REQ-009, PRD-001 | smari | 2026-12-22 | in conversation: "I approve the product stage", answering the request that named these three, with the numbers marked proposed left open; round 2 passed with no blocking findings |
 
 ## Hand-off
+
+**2026-12-23, closed: the stage passed.** Round 3, which smari allowed, passed with no blocking findings. Its advisory findings are fixed, and not reviewed. Every item the stage changed is now `proposed`, for smari's approval.
+
+The earlier hand-off below is kept as the record.
 
 **2026-12-23, to smari, after pre-development round 2.** Round 2 verified PDA1-1, PDA1-2 and PDB1-1 to PDB1-3, and raised three blocking findings, PDA2-1, PDA2-2 and PDB2-1. Each is fixed, but no reviewer has seen the fixes, so the stage stops here as AGENTS.md requires.
 

@@ -2,7 +2,7 @@
 id: DES-007
 type: design
 title: Replication
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-16
 links:
@@ -322,7 +322,7 @@ The node logs its choice at start, and `GetClusterStatus` shows it for each node
 **The read index alongside the search.** A leader serves no read until the `Empty` entry of its term is committed and applied (Elections). Then, for each read without a lease:
 
 1. It notes its commit position C, waits until it has applied C, and takes its view.
-2. It searches that view, and meanwhile confirms that a majority still follows it in its term. The confirmation is a round of heartbeats started at once, not the next one of the 200 ms timer. Reads that arrive before a round is sent join it; a round already sent cannot confirm them, so they start the next round at once. Rounds may overlap, at most 2 for each shard (proposed); a read beyond that joins the next unsent round, which starts when one ends. Each answer to a heartbeat echoes the round's number, so rounds are told apart. A read waits for one round trip, or two when the shard is busiest.
+2. It searches that view, and meanwhile confirms that a majority still follows it in its term. The confirmation is a round of heartbeats started at once, not the next one of the 200 ms timer. Reads that arrive before a round is sent join it; a round already sent cannot confirm them, so they start the next round at once. Rounds may overlap, at most 2 for each shard (proposed); a read beyond that joins the next unsent round, which starts when one ends. Each answer to a heartbeat echoes the round's number, so rounds are told apart. A round ends at an answer from a majority, at a higher term, or after 100 ms (proposed). A read waits for one round trip, two at most when 2 rounds are already in flight.
 3. It answers only when both are done. A failed confirmation, or a higher term seen meanwhile, discards the result and answers `NotLeader`. A confirmation not done by the request's deadline ends as `DeadlinePassed`. A follower that asks the leader for a position does the same: it searches its view meanwhile, and searches again when its view is older than the position the leader gives. Its second search checks the epoch again, as every read does.
 
 
@@ -433,7 +433,7 @@ A message that fails a check is dropped and counted in a metric.
 | Damage in log or segments | Mark, stop serving, rebuild | `Damaged` |
 | The mark itself cannot be written | The replica stops and reports it to the cluster records. The node logs that the disk must be replaced | `NotServing` |
 | Message from an unknown replica or old epoch | Refused, with the current epoch | `StaleEpoch` |
-| The leader's lease ends, or its clocks disagree | Reads and searches use a read index until a heartbeat renews the lease | Nothing; one round trip longer |
+| The leader's lease ends, or its clocks disagree | Reads and searches use a read index until a heartbeat renews the lease | Nothing; one round trip longer, two at most (Leader lease) |
 | Writes outrun the building of the graph | The leader holds new writes at the tail limit (ADR-022) | Writes wait, within their deadline |
 | A follower misses link batches | It asks for `rowNames` and catches up; its tail is longer meanwhile | Nothing |
 
