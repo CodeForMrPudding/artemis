@@ -1,5 +1,7 @@
 package io.artemis.storage;
 
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HexFormat;
@@ -16,7 +18,7 @@ public final class Key implements Comparable<Key> {
 
     private Key(byte[] bytes) {
         if (bytes.length == 0) {
-            throw new IllegalArgumentException("key must not be empty");
+            throw new IllegalArgumentException("key is 0 bytes, min is 1");
         }
         if (bytes.length > MAX_LENGTH) {
             throw new IllegalArgumentException(
@@ -33,8 +35,18 @@ public final class Key implements Comparable<Key> {
         return new Key(utf8.getBytes(StandardCharsets.UTF_8));
     }
 
+    /** Takes {@code bytes} without a copy; for callers in this package that made the array. */
+    static Key wrap(byte[] bytes) {
+        return new Key(bytes);
+    }
+
     public int length() {
         return bytes.length;
+    }
+
+    /** Copies the bytes to {@code target} at {@code offset}, with no object on the heap. */
+    void copyTo(MemorySegment target, long offset) {
+        MemorySegment.copy(bytes, 0, target, ValueLayout.JAVA_BYTE, offset, bytes.length);
     }
 
     public byte[] toBytes() {
