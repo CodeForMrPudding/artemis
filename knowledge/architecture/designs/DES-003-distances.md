@@ -2,7 +2,7 @@
 id: DES-003
 type: design
 title: Distances and exact top-k
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-17
 links:
@@ -264,8 +264,8 @@ Budgets for one comparison at 768 dimensions, or at 799 where a row says so (pro
 |---|---|
 | Full vector, from memory | 400 ns. DES-004 estimates with the 318 ns that the trials measured |
 | Full vector, in cache | 80 ns |
-| Full vector, in cache, after a mixed load, 768 dimensions | 120 ns (proposed). CR-011 measured 42 to 83 ns in trials; the kernels of CR-008 took up to 5,400 ns |
-| The same, 799 dimensions: with a rest after the last group of 32 | 200 ns (proposed). CR-011 measured 70 to 94 ns in trials, and once 130 ns; the kernels of CR-008 took up to 6,400 ns |
+| Full vector, in cache, after a mixed load, 768 dimensions | 120 ns, confirmed by smari on 2026-12-23. CR-011 measured 42 to 83 ns in trials; the kernels of CR-008 took up to 5,400 ns |
+| The same, 799 dimensions: with a rest after the last group of 32 | 200 ns, confirmed by smari on 2026-12-23. CR-011 measured 70 to 94 ns in trials, and once 130 ns; the kernels of CR-008 took up to 6,400 ns |
 | Code | 160 ns. DES-004 estimates with the 123 ns measured |
 | Plain version | 700 ns |
 | Fallback | 2 µs |
@@ -297,5 +297,5 @@ Budgets for one comparison at 768 dimensions, or at 799 where a row says so (pro
 
 - (smari) Confirm scores as float64 to clients and between nodes (proposed). With float32, a score too large for it would be infinite.
 - (smari) Confirm the limit of 2⁻¹⁰⁰ for the fallback, the 64 pairs of known answers, and their check every 10 minutes (proposed).
-- (smari) Confirm the performance budgets (proposed), among them 100 ms for the comparison at start (CR-009), and after a mixed load 120 ns at 768 dimensions and 200 ns at 799, with 256 bits (CR-011).
+- (smari) Confirm the performance budgets (proposed), among them 100 ms for the comparison at start (CR-009). The two after a mixed load are confirmed (CR-011).
 - (smari) Where do the tests run on 512-bit hardware and on ARM? It is related to the open question of ARCH-001 on the reference cluster.

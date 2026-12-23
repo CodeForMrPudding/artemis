@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: pre-development
 entry_step: design
-stage: pre-development
+stage: development
 handoff:
 links:
   requirements: [REQ-001, REQ-004, REQ-005, REQ-021]
@@ -85,7 +85,7 @@ None: this CR branches from `main`. CR-010 is not merged, and it also edits the 
 
 ## Implementation plan
 
-For development, after smari approves DES-003 and TST-003.
+For development, on a new branch from `main` after this stage merges.
 
 | Step | What changes | Files | Test cases | How to verify locally |
 |---|---|---|---|---|
@@ -101,7 +101,7 @@ For development, after smari approves DES-003 and TST-003.
 
 ## Open questions
 
-- (smari) Confirm the two budgets of DES-003 (proposed), in cache after a mixed load: 120 ns at 768 dimensions, and 200 ns at 799, which has a rest. Both are for 256 bits.
+- (smari) Confirmed on 2026-12-23: the two budgets of DES-003 in cache after a mixed load, 120 ns at 768 dimensions and 200 ns at 799. Both are for 256 bits.
 - Processors with 128 bits, among them many ARM ones, have no budget in cache yet. They need a run on such hardware, with the 512-bit run below.
 - The 512-bit kernel runs emulated on this machine, so its speed and its allocations are not measured. It joins the hardware runs that CR-008 left for a CR of their own.
 - A later Java version may compile the kernels differently. U-19 and U-20 then fail in the build, which is their purpose.
@@ -128,6 +128,7 @@ For development, after smari approves DES-003 and TST-003.
 
 | Stage | Items | Approved by | Date | How |
 |---|---|---|---|---|
+| pre-development | DES-003, TST-003, with the budgets of 120 ns and 200 ns | smari | 2026-12-23 | in conversation: "I approve DES-003 and TST-003, push and open the PR", answering the request that named both and the budgets |
 
 ## Hand-off
 
