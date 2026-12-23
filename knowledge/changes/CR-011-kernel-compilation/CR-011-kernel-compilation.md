@@ -51,11 +51,23 @@ smari, 2026-12-23: "yes, fix the kernel defect in its own CR next". The defect w
 | No masks, the rest in the same method | 0 of 6 slow: 48 to 88 | 0 of 3 slow: 67 to 92 | 0 of 3 slow: 127 to 222 |
 | **No masks, the rest in a method of its own** | **0 of 6 slow: 45 to 83** | **0 of 3 slow: 78 to 92** | **0 of 3 slow: 113 to 214** |
 
-In both rows without masks, 3 of the 6 runs at 768 dimensions used an early draft with a slower way to add the rest. At 799 dimensions the drafts took 94 to 126, in 1 run each, and are not in the table. With 2 processors the two shapes without masks were not slow, in 1 run each. Codes were not slow in 4 of 4 runs of a simpler probe; they use no masks.
+In both rows without masks, 3 of the 6 runs at 768 dimensions used an early draft with a slower way to add the rest. At 799 dimensions the drafts took 94 to 126, in 1 run each, and are not in the table.
+
+**The proposed shape, measured longer,** in ns:
+
+| Runs | 768 dimensions, 256 bits | 799 dimensions, 256 bits |
+|---|---|---|
+| After the mixed load, about 2 million comparisons to settle | 4 runs: 42 to 56 | 8 runs: 70 to 94, and one value of 130 among 32 |
+| After a plain start, each metric in turn | 3 runs: 52 to 70 | 3 runs: 67 to 94, except `dot` at 145 and 163 |
+| P-1 (`dot`), after a plain start | 3 runs: 50 in cache, 153 to 166 from memory | not part of P-1 |
+
+The higher values at 799 dimensions pass: `dot` was slow for one of six rounds, then back at 63 to 85, without garbage. This fits a new compilation in the background, which is not confirmed. So the budget at 799 dimensions is 200 ns, not 120. Today's kernels took 47 in cache in P-1, and 3,617 for `dot` at 799 after a plain start.
+
+ With 2 processors the two shapes without masks were not slow, in 1 run each. Codes were not slow in 4 of 4 runs of a simpler probe; they use no masks.
 
 | Item | What changes |
 |---|---|
-| DES-003 | The fixed shape: how the components after the last group of 32 are added, without masked loads. Threads and memory: what keeps a kernel fast. Performance: a budget for a vector with a rest, and for the time after a mixed load, both (proposed) |
+| DES-003 | The fixed shape: how the components after the last group of 32 are added, without masked loads. Threads and memory: what keeps a kernel fast. Performance: budgets for the time after a mixed load, without and with a rest, both (proposed) |
 | TST-003 | U-19, the first compiler, and U-20, a mixed load, both in a JVM of their own. The count of allocated bytes moves from U-17 to U-20, where it is stricter. P-4, the time after a mixed load. U-15b also covers several threads with a rest, and S-1 a rest outside the segment |
 | `tools/math-kernels/generate.py`; `Kernel128`, `Kernel256`, `Kernel512`; tests of `math` | At development, by the plan below |
 | ADR-014 | Checked, unchanged: 32 lanes, the fixed order, no fused multiply-add. The bits stay the same: 0 of 32,400 comparisons differed, at dimensions 1 to 200; U-1 covers them up to 4,096 |
@@ -85,11 +97,11 @@ For development, after smari approves DES-003 and TST-003.
 
 **Traces to:** REQ-021 AC2, REQ-001 AC4, REQ-004 AC6 and AC10, and REQ-005 AC5, through DES-003.
 
-**Risk and rollback.** The bits could change by mistake; U-1 compares every width with the plain version. A dimension that is not a multiple of 32 costs about 30 ns more in cache than a good run of today's kernels. Rolling back restores the generator and the classes it writes.
+**Risk and rollback.** The bits could change by mistake; U-1 compares every width with the plain version. A dimension that is not a multiple of 32 costs about 10 to 30 ns more in cache than a good run of today's kernels, and 768 dimensions up to 20 ns more. Rolling back restores the generator and the classes it writes.
 
 ## Open questions
 
-- (smari) Confirm the two budgets of DES-003 (proposed): 120 ns in cache with a rest after the last group of 32, and the same 120 ns for 768 and 799 dimensions after a mixed load. Both are for 256 bits.
+- (smari) Confirm the two budgets of DES-003 (proposed), in cache after a mixed load: 120 ns at 768 dimensions, and 200 ns at 799, which has a rest. Both are for 256 bits.
 - Processors with 128 bits, among them many ARM ones, have no budget in cache yet. They need a run on such hardware, with the 512-bit run below.
 - The 512-bit kernel runs emulated on this machine, so its speed and its allocations are not measured. It joins the hardware runs that CR-008 left for a CR of their own.
 - A later Java version may compile the kernels differently. U-19 and U-20 then fail in the build, which is their purpose.
@@ -109,6 +121,8 @@ For development, after smari approves DES-003 and TST-003.
 | 1 | pre-development | reliability | D1-2: no case checks the bits of several threads with a rest, though each thread now keeps arrays | AGENTS.md Concurrency; REQ-004 AC6 | blocking | Fixed: U-15b |
 | 1 | pre-development | requirement-fit | D1-3 to D1-7: claims wider than the evidence: widths, the 6,400 ns, the cause, "allocates nothing", the dimensions of the bit check | STD-001 | advisory | Fixed in DES-003 and here |
 | 1 | pre-development | all | D1-8 to D1-13: the mixed load not fully named; "no byte" unclear; no limits on the started JVMs; P-4 sharing a JVM with P-1; the methods and the copy of the rest not named; no case for a rest outside the segment | STD-001; AGENTS.md | advisory | Fixed in DES-003, TST-003 and the plan. Three more runs showed that U-20 needs no check of known answers |
+| 2 | pre-development | all | Passed, no blocking finding. D1-1 to D1-13 verified, D1-8 in part | | | DES-003 and TST-003 are `proposed` |
+| 2 | pre-development | requirement-fit, architecture-standards | D2-1 to D2-6: the mixed load, P-4's settling and U-15b's metrics not fully named; no P-1 figure for the new shape; the rows for 799 dimensions; the tree with a rest | STD-001; REQ-021 AC2 | advisory | Fixed after the round, not reviewed. Measuring for D2-4 raised the budget at 799 dimensions from 120 to 200 ns |
 
 ## Approvals
 

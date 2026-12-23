@@ -2,7 +2,7 @@
 id: DES-003
 type: design
 title: Distances and exact top-k
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-17
 links:
@@ -105,7 +105,10 @@ There is one implementation for each register width, and the plain one:
 | 128 bits | 8 | 4 |
 | Plain Java | none | 32 single values |
 
-Register k of width W holds lanes k·W to k·W + W − 1. The steps of the tree that join whole registers run on registers; the rest run on single values. Components after the last full group of 32 are added to their lanes one by one, as in the plain version. The registers go to an array of 32 lanes, and the rest of the stored vector is copied to a second array. The rest is added there, and the tree runs on the array of lanes.
+Register k of width W holds lanes k·W to k·W + W − 1. What follows the whole groups of 32 depends on the number of components:
+
+- **A multiple of 32.** The steps of the tree that join whole registers run on registers; the others run on single values.
+- **With a rest after the last full group of 32.** The registers go to an array of 32 lanes, and the rest of the stored vector is copied to a second array. The rest is added to its lanes one by one, as in the plain version, and the tree runs on the array of lanes.
 
 **No masked loads.** A kernel never loads or stores a vector with a mask. With them, a comparison took 60 to 100 times as long under a mixed load and allocated memory. Without them it did not (CR-011). That the masks are the cause is inferred from those runs.
 
@@ -255,14 +258,14 @@ The code of a query follows the same rules. Under `manhattan` it uses the scale 
 
 Reading memory sets the speed: a vector of 768 components is 3 KiB, so 319 ns is 9.6 GB per second. On 256 bits, a version written for the width is 20% faster in cache, so Artemis has one for each width. CR-011 measured 128 bits on the same processor, in cache: 113 to 139 ns at 768 dimensions, and 205 to 214 ns at 799. The 512-bit version is not measured.
 
-Budgets for one comparison at 768 dimensions (proposed). Those in cache are for 256 bits; 128 bits is slower and has no budget yet, and 512 bits is to be measured:
+Budgets for one comparison at 768 dimensions, or at 799 where a row says so (proposed). Those in cache are for 256 bits; 128 bits is slower and has no budget yet, and 512 bits is to be measured:
 
 | Calculation | Budget |
 |---|---|
 | Full vector, from memory | 400 ns. DES-004 estimates with the 318 ns that the trials measured |
 | Full vector, in cache | 80 ns |
-| Full vector, in cache, with a rest after the last group of 32, such as 799 dimensions | 120 ns (proposed). CR-011 measured 78 to 92 ns in trials, with 256 bits |
-| Full vector, in cache, at 768 and 799 dimensions, after a mixed load | 120 ns (proposed). CR-011 measured 45 to 92 ns in trials, with 256 bits; the kernels of CR-008 took up to 6,400 ns |
+| Full vector, in cache, after a mixed load, 768 dimensions | 120 ns (proposed). CR-011 measured 42 to 83 ns in trials; the kernels of CR-008 took up to 5,400 ns |
+| The same, 799 dimensions: with a rest after the last group of 32 | 200 ns (proposed). CR-011 measured 70 to 94 ns in trials, and once 130 ns; the kernels of CR-008 took up to 6,400 ns |
 | Code | 160 ns. DES-004 estimates with the 123 ns measured |
 | Plain version | 700 ns |
 | Fallback | 2 µs |
@@ -294,5 +297,5 @@ Budgets for one comparison at 768 dimensions (proposed). Those in cache are for 
 
 - (smari) Confirm scores as float64 to clients and between nodes (proposed). With float32, a score too large for it would be infinite.
 - (smari) Confirm the limit of 2⁻¹⁰⁰ for the fallback, the 64 pairs of known answers, and their check every 10 minutes (proposed).
-- (smari) Confirm the performance budgets (proposed), among them 100 ms for the comparison at start (CR-009), and 120 ns with a rest and after a mixed load, with 256 bits (CR-011).
+- (smari) Confirm the performance budgets (proposed), among them 100 ms for the comparison at start (CR-009), and after a mixed load 120 ns at 768 dimensions and 200 ns at 799, with 256 bits (CR-011).
 - (smari) Where do the tests run on 512-bit hardware and on ARM? It is related to the open question of ARCH-001 on the reference cluster.
