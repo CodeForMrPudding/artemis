@@ -21,7 +21,7 @@ links:
   standards: []
   plans: []
   pipelines: []
-  changes: [CR-008]
+  changes: [CR-008, CR-010]
   code: []
   tests: [math/src/test/java/io/artemis/math/KnownAnswersBenchmark.java, math/src/test/java/io/artemis/math/Bench.java]
 ---

@@ -10,7 +10,7 @@ links:
   requirements: [REQ-008, REQ-009, REQ-013, REQ-014, REQ-015, REQ-016, REQ-020, REQ-021]
   designs: [DES-011]
   ux: [UX-002]
-  changes: [CR-002, CR-004]
+  changes: [CR-002, CR-004, CR-010]
   tests: []
 ---
 
