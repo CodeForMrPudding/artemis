@@ -9,8 +9,8 @@ requested_by: smari
 pipeline: PIPE-002
 entry_stage: development
 entry_step:
-stage: development
-handoff: smari
+stage: testing
+handoff:
 links:
   requirements: [REQ-001, REQ-004, REQ-005, REQ-021]
   decisions: [ADR-001, ADR-014, ADR-015]
@@ -100,9 +100,9 @@ None: this CR branches from `master`, and step 2 needs no other step (PLAN-001).
 
 ## Open questions
 
-- (smari) **TST-003 P-3, the check at start.** DES-003 budgets 1 ms "in total" for the comparison at start. In a cold JVM, the first use of the Vector API loads its classes and runs interpreted: the choice and check at start took 32 ms. Loading the 64 pairs took another 7.5 ms. While serving, the same check takes 39 µs. DES-003 itself says the check repeats because the Vector API first runs as plain Java, so the 1 ms cannot hold at start. Recommended: a small pre-development change to DES-003 and TST-003, with a budget for the cold start of 100 ms (proposed), well inside start-up's 5 s (TST-001 P-2), and 1 ms kept while serving. The benchmark stays as it is until smari decides.
+- ~~(smari) TST-003 P-3, the check at start.~~ Answered by smari on 2026-12-22: "yes". A separate small CR changes DES-003 and TST-003: 100 ms (proposed) for the check at start in a cold JVM, and 1 ms kept while serving. It opens after this CR merges, since both touch DES-003. Until then the benchmark asserts 1 ms and fails, as measured: 32 ms cold.
 - (smari) **PLAN-001's table of moved cases** lacks "TST-003 S-2, its deadline, `index`, step 5". PLAN-001 is approved, so the row waits for smari. Recommended: add it in a small change after this CR.
-- (smari) **The 512-bit and ARM runs of I-1 and U-1.** No such machine is available. Recommended: as for CR-007, accept the x86 run now, with 512 bits emulated, and raise the hardware runs as one new CR, together with CR-007's ARM run, if no such machine or CI exists by PLAN-001 step 4.
+- ~~(smari) The 512-bit and ARM runs of I-1 and U-1.~~ Answered by smari on 2026-12-22: "yes". The x86 run, with 512 bits emulated, is accepted now; the hardware runs join CR-007's ARM run in one new CR if no such machine or CI exists by PLAN-001 step 4.
 
 DES-003 keeps its own questions: scores as float64, the limit of 2⁻¹⁰⁰, the 64 pairs and their check every 10 minutes, the budgets (proposed), and where the hardware runs happen.
 
@@ -133,3 +133,36 @@ DES-003 keeps its own questions: scores as float64, the limit of 2⁻¹⁰⁰, t
 ## Hand-off
 
 ## Outcome
+
+**Development,** on branch `cr-008-distances`. PLAN-001 step 2 is built.
+
+| Path | What changed |
+|---|---|
+| `math` (new) | `Metric`, `Magnitude`, `PreparedQuery`, `Kernels`, `Kernel`, `PlainKernel`, `DoubleKernel`, `Kernel512`, `Kernel256`, `Kernel128`, `KnownAnswers` with `known-answers.txt`, `DistanceCheckFailedException`, `Codes` with `CodesVector`, `TopK` (DES-003) |
+| `math` helpers | `Layouts` (the little-endian float), `Scratch` (per-thread arrays of the plain kernels), `VectorSupport` (the width of the registers, loaded only with the Vector API) |
+| `tools/math-kernels/generate.py` | Writes the three vector kernels from one template |
+| `math/build.gradle.kts` | `testWithoutVectorApi` (in `check`), `performanceTest` (each class in a fresh JVM), `writeKnownAnswers` |
+| Links | Code and test paths on REQ-001, REQ-004, REQ-005, REQ-021, DES-003 and TST-003; they stay approved (AGENTS.md) |
+
+**Beyond DES-003's Operations table,** for its next change: `Kernels.start(long)` and a package-private factory taking width, kernels and clock; `checkIfDue`, `kernelName`, `fallbacks`; `Codes.Histogram`, `Codes.estimateDotBetweenRows`; `PreparedQuery.code`, `codeFor`, `codeScale`; `TopK.couldAccept`, `merge`, `result`; `DistanceCheckFailedException`. `TopK` keeps its entries in two sorted sets rather than a heap and a list, with the same result and O(log k).
+
+**Carried to later steps** (above): step 3 wires the two numbers to metrics; step 5 runs S-2's deadline; step 13 calls `Kernels.start`, stops on `DistanceCheckFailedException`, and calls `checkIfDue`.
+
+**Checks, 2026-12-22.**
+
+- `gradlew.bat build` passes: 89 tests, none failing or skipped; 33 in `math`, two of them without the Vector API.
+- Four deliberate faults each failed the tests: a reordered step of the tree, the `dot` fallback limit halved, `TopK` dropping a tie, codes rounding half up. A control, the operands of one addition swapped, passed. A simulated kernel that flushes small numbers to zero fails the known answers.
+- `gradlew.bat :math:performanceTest`, each class in a fresh JVM, on an Intel i5-13600K under Windows 11:
+
+| Case | Budget | Measured at p95 |
+|---|---|---|
+| P-1 full vector from memory, 256 bits | 400 ns | 158 ns |
+| P-1 full vector in cache | 80 ns | 47 ns |
+| P-2 code | 160 ns | 50 ns |
+| P-2 plain version | 700 ns | 467 ns |
+| P-2 fallback | 2 µs | 1,381 ns |
+| S-2 a fallback against a normal comparison, in cache | about 5 to 23 times (DES-003) | 21 times |
+| P-3 the check while serving | 1 ms | 39 µs |
+| P-3 the choice and check at start, cold | 1 ms | 32 ms: not met (Open questions) |
+
+**CRs to raise:** the budget of P-3 at start, after this CR merges (smari, 2026-12-22).
