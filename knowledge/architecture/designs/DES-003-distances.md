@@ -13,9 +13,9 @@ links:
   standards: [STD-003]
   plans: [PLAN-001]
   test_specs: [TST-003]
-  changes: [CR-002, CR-004, CR-005]
-  code: [tools/math-trial/MathTrial.java]
-  tests: []
+  changes: [CR-002, CR-004, CR-005, CR-008]
+  code: [tools/math-trial/MathTrial.java, math/src/main/java/io/artemis/math/Codes.java, math/src/main/java/io/artemis/math/CodesVector.java, math/src/main/java/io/artemis/math/DistanceCheckFailedException.java, math/src/main/java/io/artemis/math/DoubleKernel.java, math/src/main/java/io/artemis/math/Kernel.java, math/src/main/java/io/artemis/math/Kernel128.java, math/src/main/java/io/artemis/math/Kernel256.java, math/src/main/java/io/artemis/math/Kernel512.java, math/src/main/java/io/artemis/math/Kernels.java, math/src/main/java/io/artemis/math/KnownAnswers.java, math/src/main/java/io/artemis/math/Layouts.java, math/src/main/java/io/artemis/math/Magnitude.java, math/src/main/java/io/artemis/math/Metric.java, math/src/main/java/io/artemis/math/PlainKernel.java, math/src/main/java/io/artemis/math/PreparedQuery.java, math/src/main/java/io/artemis/math/Scratch.java, math/src/main/java/io/artemis/math/TopK.java, math/src/main/java/io/artemis/math/VectorSupport.java, math/src/main/resources/io/artemis/math/known-answers.txt, tools/math-kernels/generate.py]
+  tests: [math/src/test/java/io/artemis/math/Bench.java, math/src/test/java/io/artemis/math/CodesBenchmark.java, math/src/test/java/io/artemis/math/CodesTest.java, math/src/test/java/io/artemis/math/KernelsBenchmark.java, math/src/test/java/io/artemis/math/KernelsTest.java, math/src/test/java/io/artemis/math/KernelsWithoutVectorApiTest.java, math/src/test/java/io/artemis/math/KnownAnswersBenchmark.java, math/src/test/java/io/artemis/math/KnownAnswersTest.java, math/src/test/java/io/artemis/math/MagnitudeTest.java, math/src/test/java/io/artemis/math/MetricTest.java, math/src/test/java/io/artemis/math/RecordingLogs.java, math/src/test/java/io/artemis/math/TestData.java, math/src/test/java/io/artemis/math/TopKTest.java]
 ---
 
 ## Purpose

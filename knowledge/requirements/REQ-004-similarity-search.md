@@ -17,9 +17,9 @@ links:
   standards: []
   plans: []
   pipelines: []
-  changes: [CR-002, CR-004]
-  code: []
-  tests: []
+  changes: [CR-002, CR-004, CR-008]
+  code: [math/src/main/java/io/artemis/math/Kernels.java, math/src/main/java/io/artemis/math/Kernel.java, math/src/main/java/io/artemis/math/PlainKernel.java, math/src/main/java/io/artemis/math/Kernel512.java, math/src/main/java/io/artemis/math/Kernel256.java, math/src/main/java/io/artemis/math/Kernel128.java, math/src/main/java/io/artemis/math/KnownAnswers.java, math/src/main/java/io/artemis/math/TopK.java]
+  tests: [math/src/test/java/io/artemis/math/KernelsTest.java, math/src/test/java/io/artemis/math/KnownAnswersTest.java, math/src/test/java/io/artemis/math/TopKTest.java]
 acceptance:
   - AC1: A search with a query vector, a metric and k returns up to k records ordered from most to least similar under that metric, each with its key and score
   - AC2: When fewer than k records are eligible, an exact search returns all of them, ordered; an approximate search returns the ones it finds, at the recall REQ-021 AC1 sets

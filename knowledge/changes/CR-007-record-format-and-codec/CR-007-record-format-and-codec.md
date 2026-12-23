@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-002
 entry_stage: development
 entry_step:
-stage: testing
+stage: done
 handoff:
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-005, REQ-009, REQ-019, REQ-022]
@@ -21,7 +21,7 @@ links:
   standards: [STD-003]
   plans: [PLAN-001]
   pipelines: []
-  changes: [CR-004]
+  changes: [CR-004, CR-008]
   code: [storage/src/main/java/io/artemis/storage/RecordCodec.java, storage/src/main/java/io/artemis/storage/RecordView.java, storage/src/main/java/io/artemis/storage/Payload.java, storage/src/main/java/io/artemis/storage/VectorRecord.java, storage/src/main/java/io/artemis/storage/Utf8.java, storage/src/main/java/io/artemis/storage/Key.java, storage/src/main/java/io/artemis/storage/Vector.java, storage/build.gradle.kts]
   tests: [storage/src/test/java/io/artemis/storage/RecordCodecTest.java, storage/src/test/java/io/artemis/storage/RecordViewTest.java, storage/src/test/java/io/artemis/storage/PayloadTest.java, storage/src/test/java/io/artemis/storage/VectorRecordTest.java, storage/src/test/java/io/artemis/storage/RecordCodecBenchmark.java, storage/src/test/resources/io/artemis/storage/records/]
 ---
@@ -133,3 +133,5 @@ DES-013 keeps its own questions: the quota counted in encoded bytes, and the bud
 | P-4 heap bytes for `encodePut` with 100 bytes of metadata | 400 | 288 and 328 |
 
 No CRs raised.
+
+**Merged and tested, 2026-12-22.** smari merged the branch as pull request #10. On `main` after the merge, `gradlew.bat build` passes: 56 tests, none failing or skipped. Every case this step runs is implemented, so no gap is raised. The CR is done; its `status` stays `draft` until smari approves it.

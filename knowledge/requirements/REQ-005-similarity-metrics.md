@@ -17,9 +17,9 @@ links:
   standards: []
   plans: []
   pipelines: []
-  changes: [CR-002, CR-004, CR-007]
-  code: [storage/src/main/java/io/artemis/storage/Vector.java, storage/src/main/java/io/artemis/storage/RecordCodec.java]
-  tests: [storage/src/test/java/io/artemis/storage/RecordCodecTest.java]
+  changes: [CR-002, CR-004, CR-007, CR-008]
+  code: [storage/src/main/java/io/artemis/storage/Vector.java, storage/src/main/java/io/artemis/storage/RecordCodec.java, math/src/main/java/io/artemis/math/Metric.java, math/src/main/java/io/artemis/math/Magnitude.java, math/src/main/java/io/artemis/math/PreparedQuery.java, math/src/main/java/io/artemis/math/Kernels.java, math/src/main/java/io/artemis/math/DoubleKernel.java]
+  tests: [storage/src/test/java/io/artemis/storage/RecordCodecTest.java, math/src/test/java/io/artemis/math/KernelsTest.java, math/src/test/java/io/artemis/math/MetricTest.java]
 acceptance:
   - AC1: The metrics cosine, l2, dot and manhattan are each selectable by name per search and as a collection's default metric
   - AC2: 'Each result''s score is the metric''s value: cosine similarity, Euclidean distance, dot product or Manhattan distance; for cosine and dot a higher score is more similar, for l2 and manhattan a lower score is more similar, and results are always ordered most similar first'
