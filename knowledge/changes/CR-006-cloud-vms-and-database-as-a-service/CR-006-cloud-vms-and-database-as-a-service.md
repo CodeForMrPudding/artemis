@@ -199,6 +199,7 @@ smari answered the five questions of intake (Decisions), and the three of pre-de
 |---|---|---|---|---|
 | product | REQ-021, REQ-009, PRD-001 | smari | 2026-12-22 | in conversation: "I approve the product stage", answering the request that named these three, with the numbers marked proposed left open; round 2 passed with no blocking findings |
 | pre-development | ARCH-001, ADR-007, ADR-023, DES-001, DES-002, DES-005, DES-007, DES-009, DES-010, UX-002, GUIDE-002, TST-001, TST-002, TST-007, TST-009, TST-010, TST-014, with the numbers marked proposed left open | smari | 2026-12-23 | in conversation: "I approve of those 17 items", answering the request that named them; round 3 passed with no blocking findings |
+| after merge | DES-009, with its rejoin decided | smari | 2026-12-23 | in conversation: "I approve des 9" |
 
 ## Hand-off
 
@@ -221,4 +222,4 @@ The earlier hand-off below is kept as the record.
 - No code. PLAN-001 steps 8, 9, 12, 13 and 14 build these behaviours.
 - In the backlog: TST-014 P-12 to P-16, waiting for the AWS setup.
 
-**After the merge, 2026-12-23.** smari answered DES-009's open question: a member that lost its data directory rejoins on its own, with no operator action, as UX-002 and GUIDE-002 already say. DES-009 returns to draft for smari's approval of that one change. The validator passes, and the CR is done. No CRs raised.
+**After the merge, 2026-12-23.** smari answered DES-009's open question: a member that lost its data directory rejoins on its own, with no operator action, as UX-002 and GUIDE-002 already say. smari approved DES-009 with that change the same day. The validator passes, and the CR is done. No CRs raised.
