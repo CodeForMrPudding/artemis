@@ -93,8 +93,9 @@ public final class Kernels {
         try {
             // Loaded by name, so that `math` loads on a virtual machine without the Vector API.
             return (Kernel) Class.forName(name).getDeclaredConstructor().newInstance();
-        } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException("kernel " + name + " cannot be made", e);
+        } catch (ReflectiveOperationException | LinkageError e) {
+            LOG.error("The {}-bit distance kernel cannot be loaded: distances use the plain version", bits);
+            return plain;
         }
     }
 
@@ -122,7 +123,14 @@ public final class Kernels {
         Kernel current = chosen;
         if (current != plain) {
             for (int p = 0; p < KnownAnswers.PAIRS; p++) {
-                if (!answers.matches(current, p)) {
+                boolean matches;
+                try {
+                    matches = answers.matches(current, p);
+                } catch (RuntimeException | LinkageError e) {
+                    // A kernel the processor or the runtime cannot run counts as one that differs.
+                    matches = false;
+                }
+                if (!matches) {
                     LOG.error("The {}-bit distance kernel differs from known answer {}: distances use the plain version",
                             current.name(), p);
                     chosen = plain;

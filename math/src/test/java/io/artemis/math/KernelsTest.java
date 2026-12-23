@@ -111,7 +111,8 @@ class KernelsTest {
                         }
                         double e = error;
                         double limit = bound + 1e-12;
-                        assertTrue(e <= limit, () -> metric + " " + TestData.KINDS[0] + " n=" + n + " error " + e
+                        String kindName = TestData.KINDS[kind];
+                        assertTrue(e <= limit, () -> metric + " " + kindName + " n=" + n + " error " + e
                                 + " past bound " + limit);
                         assertTrue(e < 1e-5);
                     }
@@ -234,12 +235,47 @@ class KernelsTest {
     }
 
     @Test
+    void aChosenKernelThatThrowsIsReplacedByThePlainOne() {
+        // TST-003 U-15
+        Kernel throwing = new Kernel() {
+            @Override
+            public String name() {
+                return "256";
+            }
+
+            @Override
+            public float dot(float[] q, MemorySegment s, long o, int n) {
+                throw new UnsupportedOperationException("not on this processor");
+            }
+
+            @Override
+            public float squaredL2(float[] q, MemorySegment s, long o, int n) {
+                throw new UnsupportedOperationException("not on this processor");
+            }
+
+            @Override
+            public float manhattan(float[] q, MemorySegment s, long o, int n) {
+                throw new UnsupportedOperationException("not on this processor");
+            }
+        };
+        assertEquals("plain", Kernels.start(true, 256, throwing, Kernel.PLAIN, KnownAnswers.load(), 0).kernelName());
+    }
+
+    @Test
     void theCheckRunsEveryTenMinutesAndSwitchesOnAFailure() {
         // TST-003 U-15a
         Differing differing = new Differing(new Kernel256());
         differing.differ.set(false);
         long start = 1_000;
         Kernels kernels = Kernels.start(true, 256, differing, Kernel.PLAIN, KnownAnswers.load(), start);
+        // After the code is compiled: score long enough for the JIT to compile the kernel.
+        float[] warm = new float[768];
+        java.util.Arrays.fill(warm, 0.5f);
+        PreparedQuery warmQuery = PreparedQuery.of(Metric.DOT, warm);
+        MemorySegment warmRow = TestData.segment(warm);
+        for (int i = 0; i < 50_000; i++) {
+            kernels.score(warmQuery, warmRow, 0, Magnitude.of(warm));
+        }
         assertEquals("256", kernels.kernelName());
         int calls = differing.calls.get();
         kernels.checkIfDue(start + Kernels.CHECK_INTERVAL_NANOS - 1);
@@ -364,16 +400,41 @@ class KernelsTest {
 
         com.sun.management.ThreadMXBean threads =
                 (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
-        PreparedQuery dot = PreparedQuery.of(Metric.DOT, v);
-        for (int i = 0; i < 20_000; i++) {
-            kernels.scoreRows(dot, segment, offsets, magnitudes, results);
+        float[] tiny = v.clone();
+        for (int i = 0; i < n; i++) {
+            tiny[i] *= 1e-30f;
         }
-        long before = threads.getCurrentThreadAllocatedBytes();
-        for (int i = 0; i < 2_000; i++) {
-            kernels.scoreRows(dot, segment, offsets, magnitudes, results);
+        for (Kernels used : new Kernels[]{kernels, TestData.kernelsWith(Kernel.PLAIN)}) {
+            for (Metric metric : Metric.values()) {
+                for (float[] q : new float[][]{v, tiny}) {
+                    PreparedQuery query = PreparedQuery.of(metric, q);
+                    for (int i = 0; i < 5_000; i++) {
+                        used.scoreRows(query, segment, offsets, magnitudes, results);
+                    }
+                    long before = threads.getCurrentThreadAllocatedBytes();
+                    for (int i = 0; i < 500; i++) {
+                        used.scoreRows(query, segment, offsets, magnitudes, results);
+                    }
+                    long perCall = (threads.getCurrentThreadAllocatedBytes() - before) / (500L * rows);
+                    assertEquals(0, perCall, "bytes for each comparison, " + used.kernelName() + " " + metric
+                            + (q == tiny ? ", falling back" : ""));
+                }
+            }
         }
-        long perCall = (threads.getCurrentThreadAllocatedBytes() - before) / (2_000L * rows);
-        assertEquals(0, perCall, "bytes allocated for each comparison");
+    }
+
+    @Test
+    void thePlainKernelsHandleMoreThan4096Dimensions() {
+        // TST-003 U-1, DES-003 Threads and memory: the per-thread array grows
+        Random random = new Random(5000);
+        float[] a = TestData.vector(0, 5_000, random);
+        float[] b = TestData.vector(0, 5_000, random);
+        MemorySegment stored = TestData.segment(b);
+        double reference = TestData.reference(Metric.DOT, a, b);
+        assertEquals(reference, PlainKernel.dot(a, stored, 0, 5_000), 1e-3 * Magnitude.of(a) * Magnitude.of(b));
+        assertEquals(reference, DoubleKernel.dot(a, stored, 0, 5_000), 1e-9 * Magnitude.of(a) * Magnitude.of(b));
+        assertEquals(Float.floatToRawIntBits(PlainKernel.dot(a, stored, 0, 5_000)),
+                Float.floatToRawIntBits(new Kernel256().dot(a, stored, 0, 5_000)));
     }
 
     // ---- S-3 ----

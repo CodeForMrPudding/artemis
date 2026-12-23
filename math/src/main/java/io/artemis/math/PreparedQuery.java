@@ -28,8 +28,8 @@ public final class PreparedQuery {
     }
 
     /**
-     * Prepares {@code query} for {@code metric}. The caller has checked its dimension and that
-     * every component is finite (DES-002).
+     * Prepares {@code query} for {@code metric}. The caller has checked that its dimension is at
+     * most 4,096 (REQ-001 AC4) and that every component is finite (DES-002).
      *
      * @throws IllegalArgumentException when the query is empty, or its magnitude is 0 under
      *     {@code cosine}, which has no cosine (REQ-005 AC4)

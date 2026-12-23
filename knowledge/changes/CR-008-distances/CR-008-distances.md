@@ -10,7 +10,7 @@ pipeline: PIPE-002
 entry_stage: development
 entry_step:
 stage: development
-handoff:
+handoff: smari
 links:
   requirements: [REQ-001, REQ-004, REQ-005, REQ-021]
   decisions: [ADR-001, ADR-014, ADR-015]
@@ -71,7 +71,7 @@ None: this CR branches from `master`, and step 2 needs no other step (PLAN-001).
 - **Estimates,** each formula of DES-003, with the added component e = √max(0, L² − ‖x‖²) for `dot` between rows.
 - **Known answers:** 64 pairs covering all four metrics, every remainder from 0 to 31, and products below the smallest normal float32.
 
-**Choices inside the design** (proposed), for the reviewers. DES-003 names the operations but not all their Java types; its Operations table is synced to these signatures with this CR's `links.code`:
+**Choices inside the design** (proposed), for the reviewers. DES-003 names the operations but not all their Java types; they are listed under Outcome, so DES-003's Operations table can be synced at its next change:
 
 - `Kernels` is an object made once at start, not static state. `Kernels.start()` reads the width the processor offers; a package-private factory takes the width, the kernels and the clock as parameters, so U-15 and U-16 run on this machine with any width. It holds the chosen kernel in a `volatile` field; a failed check replaces it with the plain one.
 - `math` starts no thread. `Kernels.checkIfDue(nowNanos)` runs the check when 10 minutes have passed; the node calls it from its own scheduler at step 13.
@@ -80,7 +80,7 @@ None: this CR branches from `master`, and step 2 needs no other step (PLAN-001).
 - Without `jdk.incubator.vector`, `math` must still load. The kernels that use the Vector API sit in classes of their own, loaded only when the module is there. A test task without the option checks it (U-16).
 - Logs go through SLF4J, as DES-011 says. Tests capture them with a recording provider of their own, which needs only `slf4j-api`, to check that no component, code or score is logged (S-3). Logback stays in `observability` alone.
 - `scoreRows` takes the offsets of the rows as a `long[]` and their magnitudes as a `double[]`, and writes into a `double[]`.
-- The plain kernels keep their 32 lanes in local variables, not an array, so a comparison allocates nothing (DES-003, Threads and memory).
+- The plain kernels copy the stored vector once into a per-thread array, and keep their 32 lanes in per-thread arrays (`Scratch`, about 16 KiB a thread), so a comparison allocates nothing. DES-003 says the lanes stay in registers; that holds for the vector kernels, and the plain ones are 1.6 times faster this way than with 32 local variables.
 
 **Not run at this step:**
 
@@ -100,6 +100,7 @@ None: this CR branches from `master`, and step 2 needs no other step (PLAN-001).
 
 ## Open questions
 
+- (smari) **TST-003 P-3, the check at start.** DES-003 budgets 1 ms "in total" for the comparison at start. In a cold JVM, the first use of the Vector API loads its classes and runs interpreted: the choice and check at start took 32 ms. Loading the 64 pairs took another 7.5 ms. While serving, the same check takes 39 µs. DES-003 itself says the check repeats because the Vector API first runs as plain Java, so the 1 ms cannot hold at start. Recommended: a small pre-development change to DES-003 and TST-003, with a budget for the cold start of 100 ms (proposed), well inside start-up's 5 s (TST-001 P-2), and 1 ms kept while serving. The benchmark stays as it is until smari decides.
 - (smari) **PLAN-001's table of moved cases** lacks "TST-003 S-2, its deadline, `index`, step 5". PLAN-001 is approved, so the row waits for smari. Recommended: add it in a small change after this CR.
 - (smari) **The 512-bit and ARM runs of I-1 and U-1.** No such machine is available. Recommended: as for CR-007, accept the x86 run now, with 512 bits emulated, and raise the hardware runs as one new CR, together with CR-007's ARM run, if no such machine or CI exists by PLAN-001 step 4.
 
@@ -116,6 +117,12 @@ DES-003 keeps its own questions: scores as float64, the limit of 2⁻¹⁰⁰, t
 | 1 | intake | requirement-fit | I1-6: DES-003's rules were named only by case | DES-003; TST-003 | advisory | Fixed: the rules are listed in the plan |
 | 1 | intake | requirement-fit | I1-7: how U-16 gets its widths | TST-003 U-16 | advisory | Fixed: a factory takes width, kernels and clock |
 | 2 | intake | requirement-fit | I2-1, I2-2: `testWithoutVectorApi` in `check` fails while it finds no test; the I1-1 row read "not reviewed" | AGENTS.md Code rules | advisory | Fixed: U-16 is written with the task, before the build first runs it. Round 2 verified I1-1 to I1-7 and passed with no blocking findings, so the CR moves to development |
+| 1 | development | all four, one reviewer | D1-1: the tiny pairs could not find a machine that flushes small numbers to zero: their terms vanished at the last step of the tree. A simulated flush changed 0 of 64 pairs | DES-003 Known answers; REQ-004 AC6 | blocking | Fixed, not reviewed: in pairs 32 to 63, large terms cancel exactly in each lane, then tiny terms decide the sum; `manhattan` pairs are all below the smallest normal. A simulated flushing kernel now fails the check, and the node stops (TST-003 U-18) |
+| 1 | development | requirement-fit | D1-2: P-3 at start takes 32 ms in a cold JVM against 1 ms; DES-003's budget cannot hold, and the CR did not say so | DES-003 Performance; TST-003 P-3 | blocking | Open, with smari (Open questions). The benchmark is not weakened |
+| 1 | development | reliability | D1-3: a kernel that throws, or cannot load, escaped instead of giving way to the plain one | DES-003 Failure handling | advisory | Fixed: both count as a kernel that differs; a U-15 case |
+| 1 | development | architecture-standards | D1-4, D1-5: the CR's line on lanes in locals no longer matched the code; DES-003's Operations table was not synced | DES-003 | advisory | Fixed in the CR; the added classes and signatures are under Outcome for DES-003's next change |
+| 1 | development | reliability | D1-6: no tool wrote `known-answers.txt` | DES-003 Known answers | advisory | Fixed: `KnownAnswersWriter` and `gradlew :math:writeKnownAnswers`; U-18 checks the file equals its output |
+| 1 | development | reliability, security | D1-7, D1-8: the allocation case covered one kernel and metric; nothing above 4,096 dimensions; U-15a did not warm the code; small test slips; the dimension limit unstated | TST-003 U-1, U-15a, U-17 | advisory | Fixed: allocation for both kernels, every metric and the fallback; a case of 5,000 dimensions; a warm-up; the precondition in `PreparedQuery.of` |
 
 ## Approvals
 

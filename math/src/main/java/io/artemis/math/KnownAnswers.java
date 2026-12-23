@@ -11,9 +11,10 @@ import java.util.Random;
 
 /**
  * The 64 fixed pairs of vectors whose plain results the build stores (DES-003, "Known answers").
- * They cover all four metrics, every remainder from 0 to 31 after the last full group of 32,
- * and products below the smallest normal float32. None of them falls back to float64, so the
- * float32 kernels are what they test.
+ * They cover all four metrics and every remainder from 0 to 31 after the last full group of 32.
+ * In pairs 32 to 63, numbers below the smallest normal float32 decide the result, so a machine
+ * that flushes them to zero fails the check. None of them falls back to float64, so the float32
+ * kernels are what they test.
  *
  * <p>The pairs are made from fixed seeds; {@code known-answers.txt} holds, for each, the bits of
  * the float32 sum that the plain version gives.
@@ -54,22 +55,44 @@ final class KnownAnswers {
     }
 
     /**
-     * Pair {@code p}: a query and a stored vector. Every fourth pair has components near 1e-20
-     * in half its places, so their products, or the squares of their differences, fall below
-     * the smallest normal float32, while the other half keeps the sum far above 2⁻¹⁰⁰.
+     * Pair {@code p}: a query and a stored vector. Pairs 0 to 31 have Gaussian components. Pairs
+     * 32 to 63 are made so that numbers below the smallest normal float32 decide the result, so a
+     * processor or library that flushes them to zero gives other bits (DES-003):
+     *
+     * <ul>
+     *   <li>for {@code dot} and {@code cosine}, components 0 to 31 add +1 to each lane and 32 to 63
+     *       add −1, so every lane is exactly 0; the components after them add products near
+     *       1e-40, and the result is their sum. ‖a‖ · ‖b‖ stays near 64, far above 2⁻¹⁰⁰, so
+     *       none falls back;</li>
+     *   <li>for {@code manhattan}, every component is below the smallest normal float32, so every
+     *       difference is too;</li>
+     *   <li>for {@code l2}, a sum of squares below 2⁻¹⁰⁰ falls back to float64, so tiny terms
+     *       cannot change its score; its pairs stay Gaussian.</li>
+     * </ul>
      */
     static float[][] pair(int p) {
         int n = dimensionOf(p);
         Random random = new Random(0x4D61_7468L + p);
         float[] a = new float[n];
         float[] b = new float[n];
-        boolean tiny = (p / 4) % 2 == 1;
+        Metric metric = metricOf(p);
+        boolean tiny = p >= 32 && metric != Metric.L2;
         for (int i = 0; i < n; i++) {
-            a[i] = (float) random.nextGaussian();
-            b[i] = (float) random.nextGaussian();
-            if (tiny && i % 2 == 1) {
-                a[i] *= 1e-20f;
-                b[i] = metricOf(p) == Metric.L2 ? a[i] + 1e-20f * (float) random.nextGaussian() : b[i] * 1e-20f;
+            if (!tiny) {
+                a[i] = (float) random.nextGaussian();
+                b[i] = (float) random.nextGaussian();
+            } else if (metric == Metric.MANHATTAN) {
+                a[i] = (float) (random.nextGaussian() * 1e-39);
+                b[i] = (float) (random.nextGaussian() * 1e-39);
+            } else if (i < 32) {
+                a[i] = 1f;
+                b[i] = 1f;
+            } else if (i < 64) {
+                a[i] = 1f;
+                b[i] = -1f;
+            } else {
+                a[i] = (float) ((1 + random.nextDouble()) * 1e-20);
+                b[i] = (float) ((1 + random.nextDouble()) * 1e-20);
             }
         }
         return new float[][]{a, b};

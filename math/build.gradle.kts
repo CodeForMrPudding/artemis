@@ -59,6 +59,15 @@ val performanceTest by tasks.registering(Test::class) {
     }
 }
 
+// DES-003: the known answers that the build stores, written by the plain version (CR-008).
+val writeKnownAnswers by tasks.registering(JavaExec::class) {
+    description = "Writes known-answers.txt from the plain version; run after changing the pairs."
+    group = "build"
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass = "io.artemis.math.KnownAnswersWriter"
+    args(layout.projectDirectory.file("src/main/resources/io/artemis/math/known-answers.txt").asFile.path)
+}
+
 micronaut {
     testRuntime("junit5")
     processing {
