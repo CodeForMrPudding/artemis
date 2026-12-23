@@ -51,7 +51,7 @@ smari, 2026-12-23: "yes, fix the kernel defect in its own CR next". The defect w
 | No masks, the rest in the same method | 0 of 6 slow: 48 to 88 | 0 of 3 slow: 67 to 92 | 0 of 3 slow: 127 to 222 |
 | **No masks, the rest in a method of its own** | **0 of 6 slow: 45 to 83** | **0 of 3 slow: 78 to 92** | **0 of 3 slow: 113 to 214** |
 
-The rows without masks count the runs of the shapes proposed here. An early draft of both, before the copy of the rest was made faster, took 94 to 126 at 799 dimensions and was not slow either. With 2 processors the two shapes without masks were not slow, in 1 run each. Codes were not slow in 4 of 4 runs of a simpler probe; they use no masks.
+In both rows without masks, 3 of the 6 runs at 768 dimensions used an early draft with a slower way to add the rest. At 799 dimensions the drafts took 94 to 126, in 1 run each, and are not in the table. With 2 processors the two shapes without masks were not slow, in 1 run each. Codes were not slow in 4 of 4 runs of a simpler probe; they use no masks.
 
 | Item | What changes |
 |---|---|
