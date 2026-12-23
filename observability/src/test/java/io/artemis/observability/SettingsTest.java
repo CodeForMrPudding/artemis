@@ -83,10 +83,11 @@ class SettingsTest {
         }
         for (String url : List.of("http://user:marker?marker@host:4318", "http://user:marker#marker@host:4318",
                 "http://user:marker?\nmarker@host", "user:marker?marker@host", "ftp://marker:marker@host/x?k=marker", "collector:4318", "//host", "http://",
-                "http:///path", "https://marker:marker@ho st", "http://host:0", "http://host:65536", "grpc://host")) {
+                "http:///path", "https://marker:marker@ho st", "http://otel_collector:4318", "http://host:0", "http://host:65536", "grpc://host")) {
             String message = refusal(ObservabilityConfiguration.class, name, url);
             assertTrue(message.startsWith("Setting '" + name + "' has invalid value '"), message);
-            assertTrue(message.endsWith("': it must be empty, or an http or https URL. Fix it, then restart."), message);
+            assertTrue(message.endsWith("': it must be empty, or an http or https URL with a valid host name, "
+                    + "which has no '_'. Fix it, then restart."), message);
             assertFalse(message.contains("marker"), message);
         }
     }

@@ -155,13 +155,14 @@ Files are under `observability/src/main/java/io/artemis/observability/` unless n
 - (smari) **A scrape shows values that are one scrape old.** DES-011 answers `/metrics` with the last text and only then renders a new one. With a scrape every 15 s, monitoring sees values 15 s old. Rendering when a scrape finds the text older than 1 s, and answering when that is done, would give fresh values and still cost one render a second. It is built as designed. Recommended: change DES-011 in a small CR.
 - (smari) **The span queue holds about 410 spans a second:** 2,048 every 5 s. At the default rate of 1% and about 6 spans for each request, a node drops spans above roughly 7,000 requests a second. The drops are counted and logged. Recommended: also send when the queue is half full, in the same CR.
 
-- (smari) **A defect in `math`, from CR-008: a kernel can stay about 75 times slower for as long as the node runs.** Found on 2026-12-23, when TST-003 U-17 failed in one full build of three.
+- (smari) **A defect in `math`, from CR-008: a kernel can stay about 75 times slower for as long as the node runs.** Found on 2026-12-23, when TST-003 U-17 failed in a full build; it failed in 2 of 5.
   - **What happens.** `l2` takes about 4,000 ns and makes 37 KB of garbage for each comparison, against 54 ns and none. `manhattan` is alike, and `dot` was slow in one run. It had not recovered after 100,000 calls of 64 rows.
   - **Why.** The first-stage compiler of Java gives up on `Kernel256`'s methods: "out of virtual registers". They then seem to miss the profile that the optimizing compiler needs. Timing at start decides who is hit.
   - **Evidence.** A probe in U-17's order was slow in 8 of 8 runs, and the 4 that recorded compiler failures all had them. With `-XX:-TieredCompilation`, 3 of 3 runs were fast, at 52 to 69 ns.
   - **Until it is fixed,** `gradlew.bat build` can fail in U-17. The test is right and stays as it is. This CR's change to `math` does not touch the kernels.
   - **Answered by smari on 2026-12-23:** "yes, fix the kernel defect in its own CR next". That is CR-011, before step 4.
 
+- (smari) **TST-011 U-19** was added after review round 2, for tests of failures that had no case. It is part of what TST-011's approval covers.
 - (smari) **Lines of `java.util.logging`** go to standard error as plain text, not as JSON. The JDK and OpenTelemetry use it, and gRPC will from step 7. OpenTelemetry's exporter is silenced here, since "Traces dropped" says the same. Recommended: allow SLF4J's bridge `jul-to-slf4j` in ADR-015, in the small CR for DES-011.
 
 DES-011 keeps its own questions: its proposed numbers and budgets, the client's `traceparent`, and a setting for the port's address.
@@ -175,16 +176,19 @@ DES-011 keeps its own questions: its proposed numbers and budgets, the client's 
 | 1 | intake | requirement-fit | I1-3 to I1-7: the server on 8080 today; what stands in for a request in P-1; nothing told later steps what they owe; `math`'s benchmarks not rerun; TST-011's own P-2 point dropped | DES-011; TST-011; TST-003; PLAN-001 | advisory | Fixed: one server on the monitoring port; a made-up request; Carried to later steps; the benchmarks rerun; both points measured |
 | 2 | intake | requirement-fit | I2-1: `node-1` was called the default of any one-node cluster, and the node id required everywhere from step 13; UX-002 gives the default in development mode only | UX-002 Settings; DES-001 Development mode | blocking | Fixed, not reviewed: Duties of `node` and Carried to later steps |
 | 2 | intake | requirement-fit | I2-2 to I2-6: `_max` of the process timers; the order of the shutdown; `replaceLogbackXml`; P-1's sampled and log-line budgets; vectors on disk not carried | DES-011; TST-011 | advisory | Fixed, not reviewed |
-| 1 | development | reliability, requirement-fit | D1-1: a counter read from its owner froze after a garbage collection, since Micrometer holds the source weakly | DES-011 Metrics; TST-011 U-8, U-12, U-18 | blocking | Fixed, not reviewed: `Meters` holds the source; a test forces a collection |
-| 1 | development | requirement-fit | D1-2: the three paths answered 406 to `Accept: text/plain` and others | UX-002; DES-011 The monitoring port | blocking | Fixed, not reviewed: the header is ignored; a test with seven values |
-| 1 | development | security | D1-3: a password with `?` or `#` in the trace endpoint reached the log | DES-011 Traces; REQ-016 AC3 | blocking | Fixed, not reviewed: only the scheme is shown. Such a value is not refused, because it can be a legal URL |
-| 1 | development | requirement-fit | D1-4: `HTTP://` passed the rule and then failed in the exporter | TST-011 U-17 | blocking | Fixed, not reviewed: the exporter gets the scheme in lower case |
-| 1 | development | reliability | D1-5: an `Error` at start was not reported, and the process went on running | DES-011 Logs; REQ-015 AC2 | blocking | Fixed, not reviewed: everything is caught, reported, and ends with status 1; a test on a real process |
-| 1 | development | reliability | D1-6: a counter's source that throws failed the whole render; a failed start could be lost with a blocked output; a retry joined a torn line to the next; an `Error` ended the log writer; shared frames were kept and not counted; a stop signal during start lost lines | DES-011 Logs, Failure handling | advisory | Fixed, not reviewed, each but the last two with a test |
+| 1 | development | reliability, requirement-fit | D1-1: a counter read from its owner froze after a garbage collection, since Micrometer holds the source weakly | DES-011 Metrics; TST-011 U-8, U-12, U-18 | blocking | Fixed, verified in round 2: `Meters` holds the source; a test forces a collection |
+| 1 | development | requirement-fit | D1-2: the three paths answered 406 to `Accept: text/plain` and others | UX-002; DES-011 The monitoring port | blocking | Fixed, verified in round 2: the header is ignored; a test with seven values |
+| 1 | development | security | D1-3: a password with `?` or `#` in the trace endpoint reached the log | DES-011 Traces; REQ-016 AC3 | blocking | Fixed, verified in round 2: only the scheme is shown. Such a value is not refused, because it can be a legal URL |
+| 1 | development | requirement-fit | D1-4: `HTTP://` passed the rule and then failed in the exporter | TST-011 U-17 | blocking | Fixed, verified in round 2: the exporter gets the scheme in lower case |
+| 1 | development | reliability | D1-5: an `Error` at start was not reported, and the process went on running | DES-011 Logs; REQ-015 AC2 | blocking | Fixed, verified in round 2: everything is caught, reported, and ends with status 1; a test on a real process |
+| 1 | development | reliability | D1-6: a counter's source that throws failed the whole render; a failed start could be lost with a blocked output; a retry joined a torn line to the next; an `Error` ended the log writer; shared frames were kept and not counted; a stop signal during start lost lines | DES-011 Logs, Failure handling | advisory | Fixed, verified in round 2, each but the last two with a test |
 | 1 | development | requirement-fit | D1-7: uncaught exceptions were plain text with their message; two messages named no fix; `java.util.logging` is not bridged | DES-011 Logs; UX-002 | advisory | The first two fixed; the bridge is a new library, so it is a question for smari |
-| 1 | development | architecture-standards, requirement-fit | D1-8: the node id was not read through a settings record; tests without their case; this CR's links, rollback, claims on spans and on p95, and cases of U-10 and U-11 not listed; nothing told step 13 to call `Kernels.publish` | STD-003; AGENTS.md; TST-011 | advisory | Fixed, not reviewed |
+| 1 | development | architecture-standards, requirement-fit | D1-8: the node id was not read through a settings record; tests without their case; this CR's links, rollback, claims on spans and on p95, and cases of U-10 and U-11 not listed; nothing told step 13 to call `Kernels.publish` | STD-003; AGENTS.md; TST-011 | advisory | Fixed, verified in round 2 |
 | 1 | development | security | D1-9: the time of a second request sent in one piece with the first starts late | DES-011 Limits | advisory | Kept, and stated under Choices: bounded at 4 s |
-| 1 | development | reliability | D1-10: texts in memory are counted by their UTF-8 length, and class names and `event` not at all | DES-011 Logs | advisory | Dismissed: DES-011 counts texts so; class names and events are constants that the lines share |
+| 1 | development | reliability | D1-10: texts in memory are counted by their UTF-8 length, and class names and `event` not at all | DES-011 Logs | advisory | Dismissed: counting by UTF-8 length is this CR's choice. Text outside Latin-1 takes up to about twice as much heap as it counts. Class names and events are constants that the lines share |
+| 2 | development | all four, two reviewers | D2-1: round 1 verified, apart from tests without a case. Round 2 passed with no blocking findings | STD-003 | advisory | Fixed after the review: the tests cite their cases; TST-011 gets U-19 for failures inside `observability` |
+| 2 | development | reliability | D2-2: an `Error` in the log writer could join a torn line to the next; one in the trace sender ended it; a blocked standard error could hold a failed start; lines logged while closing after a failure could be lost; each request to the port left a timer of 2 s | DES-011 Logs, Traces, The monitoring port | advisory | Fixed after the review; the first two with a test |
+| 2 | development | requirement-fit | D2-3: the form of the node id was not checked; a host name with `_` in the trace endpoint was refused without saying why | UX-002 Settings; REQ-014 AC7 | advisory | Fixed after the review: both say the rule, each with a test |
 
 ## Approvals
 
@@ -219,18 +223,19 @@ smari, 2026-12-23: "yes to both, start building the observability module". Devel
 
 - `gradlew.bat build --rerun-tasks` ran three times before the review. The first failed in a new test here, which took a garbage collection's metric family for growth; it is fixed. The second failed in TST-003 U-17, the defect under Open questions. The third passed.
 - After the fixes of review round 1 it ran once more and passed: 168 tests, 70 in `observability` and 9 in `node`, none failing or skipped. Nine new or extended tests failed on the code before the fixes.
+- After the fixes of round 2 it ran again: 169 of 170 tests passed, with all 71 of `observability` and all 10 of `node`. **The build failed,** in TST-003 U-17: the defect in `math`'s kernels again, this time under `cosine`, which uses the kernel of `dot`. So 2 of 5 full builds hit it. CR-011 fixes it.
 - `gradlew.bat :observability:performanceTest`, each class in a fresh JVM:
 
 | Case | Budget | Measured at p95 |
 |---|---|---|
 | P-1 counter update | 50 ns | 9 ns |
-| P-1 gauge update | 50 ns | 8 ns |
-| P-1 histogram update | 200 ns | 36 ns |
-| P-1 log line on the caller | 2 µs | 284 ns |
-| P-1 request, not sampled | 5 µs | 444 ns |
-| P-1 request, sampled | 100 µs | 7.9 µs |
-| P-2 `/metrics`, 36,566 series | 110 ms | 52 ms |
-| P-2 `/health/ready` | 1 ms | 182 µs |
+| P-1 gauge update | 50 ns | 6 ns |
+| P-1 histogram update | 200 ns | 28 ns |
+| P-1 log line on the caller | 2 µs | 302 ns |
+| P-1 request, not sampled | 5 µs | 430 ns |
+| P-1 request, sampled | 100 µs | 8.0 µs |
+| P-2 `/metrics`, 36,566 series | 110 ms | 49 ms |
+| P-2 `/health/ready` | 1 ms | 168 µs |
 
   For P-1, a sample is the mean of 64 calls, because one call is shorter than the clock can measure. The table shows the 95th percentile of the samples.
 

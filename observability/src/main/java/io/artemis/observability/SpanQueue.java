@@ -99,12 +99,17 @@ final class SpanQueue implements SpanProcessor {
     private void send(long start) {
         long last = start;
         while (!closed) {
-            long now = clock.getAsLong();
-            if (now - last >= PERIOD.toNanos()) {
-                last = now;
-                sendBatch();
+            try {
+                long now = clock.getAsLong();
+                if (now - last >= PERIOD.toNanos()) {
+                    last = now;
+                    sendBatch();
+                }
+                reportDrops();
+            } catch (Throwable e) {
+                // Such as no memory. The batch is lost and counted; the sender goes on, or no span leaves again.
+                LOG.debug("The trace sender failed", e);
             }
-            reportDrops();
             LockSupport.parkNanos(LOOK_NANOS);
         }
     }
@@ -124,11 +129,12 @@ final class SpanQueue implements SpanProcessor {
             taken = result.join(TIMEOUT.toMillis(), TimeUnit.MILLISECONDS).isSuccess();
         } catch (RuntimeException e) {
             LOG.debug("The trace exporter failed", e);
+        } finally {
+            if (!taken) {
+                failed.add(batch.size());
+            }
+            waiting.addAndGet(-batch.size());
         }
-        if (!taken) {
-            failed.add(batch.size());
-        }
-        waiting.addAndGet(-batch.size());
     }
 
     /** Logs "Traces dropped" of UX-002, at most once a minute, with the drops of that minute. */

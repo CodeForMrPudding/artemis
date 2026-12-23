@@ -21,7 +21,8 @@ public record ObservabilityConfiguration(
         }
         if (!TraceEndpoint.isValid(traceEndpoint)) {
             throw new InvalidSettingException("artemis.observability.trace-endpoint",
-                    TraceEndpoint.withoutSecrets(traceEndpoint), "it must be empty, or an http or https URL");
+                    TraceEndpoint.withoutSecrets(traceEndpoint), "it must be empty, or an http or https URL "
+                            + "with a valid host name, which has no '_'");
         }
     }
 

@@ -57,7 +57,7 @@ class NodeTest implements TestPropertyProvider {
         assertEquals(Path.of("./data"), storageConfig.dataPath());
     }
 
-    // DES-011: the one HTTP server of the node is the monitoring port. CR-010: the default id, and no state yet.
+    // TST-011 U-14, U-17: the one HTTP server of the node is the monitoring port. CR-010: the default id, and no state yet.
     @Test
     void opensTheMonitoringPortAndIsNotReady() {
         assertEquals(port, server.getPort());

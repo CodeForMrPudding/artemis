@@ -1,5 +1,6 @@
 package io.artemis.node;
 
+import io.artemis.observability.InvalidSettingException;
 import io.micronaut.context.annotation.ConfigurationProperties;
 import io.micronaut.core.bind.annotation.Bindable;
 
@@ -11,4 +12,12 @@ import io.micronaut.core.bind.annotation.Bindable;
  */
 @ConfigurationProperties("artemis.cluster")
 record ClusterConfiguration(@Bindable(defaultValue = "node-1") String nodeId) {
+
+    /** @throws InvalidSettingException when the id is not of the form of UX-002 */
+    ClusterConfiguration {
+        if (!nodeId.matches("[A-Za-z][A-Za-z0-9_-]{0,63}")) {
+            throw new InvalidSettingException("artemis.cluster.node-id", nodeId,
+                    "it must be 1 to 64 ASCII letters, digits, '_' or '-', starting with a letter");
+        }
+    }
 }

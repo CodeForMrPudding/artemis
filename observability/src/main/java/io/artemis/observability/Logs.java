@@ -65,31 +65,32 @@ public final class Logs {
             Throwable error) {
         LogLine line = LogLine.own(System.currentTimeMillis(), Level.ERROR, Logs.class, event, message, Map.of(),
                 error);
-        if (queue == null || !queue.hasNode()) {
-            writeTo(standardError, line, null);
+        boolean written = false;
+        if (queue != null && queue.hasNode()) {
+            written = queue.add(line);
+            written &= queue.flush(END_LIMIT) == 0;
+        }
+        if (!written) {
+            writeTo(standardError, line, queue == null ? null : queue.node());
             if (queue != null) {
                 queue.flush(END_LIMIT);
-            }
-            return;
-        }
-        boolean taken = queue.add(line);
-        if (queue.flush(END_LIMIT) > 0 || !taken) {
-            // Standard error may be blocked too, so another thread writes, and the process ends without it.
-            Thread last = Thread.ofPlatform().name("log-last").daemon()
-                    .start(() -> writeTo(standardError, line, queue.node()));
-            try {
-                last.join(END_LIMIT);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
             }
         }
     }
 
+    /** Another thread writes: standard error may be blocked too, and then the process must end without it. */
     private static void writeTo(PrintStream standardError, LogLine line, String node) {
-        StringBuilder text = new StringBuilder();
-        line.writeTo(text, node);
-        standardError.writeBytes(text.toString().getBytes(StandardCharsets.UTF_8));
-        standardError.flush();
+        Thread last = Thread.ofPlatform().name("log-last").daemon().start(() -> {
+            StringBuilder text = new StringBuilder();
+            line.writeTo(text, node);
+            standardError.writeBytes(text.toString().getBytes(StandardCharsets.UTF_8));
+            standardError.flush();
+        });
+        try {
+            last.join(END_LIMIT);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /**

@@ -18,6 +18,7 @@ final class RecordedSpans implements AutoCloseable, SpanExporter {
     final Meters meters = new Meters();
     final Spans spans;
     volatile CompletableResultCode answer = CompletableResultCode.ofSuccess();
+    volatile Error failure;
 
     RecordedSpans(double rate, DoubleSupplier random) {
         spans = new Spans(rate, this, meters, "node-1", clock::get, random);
@@ -32,6 +33,9 @@ final class RecordedSpans implements AutoCloseable, SpanExporter {
 
     @Override
     public CompletableResultCode export(Collection<SpanData> batch) {
+        if (failure != null) {
+            throw failure;
+        }
         batches.add(List.copyOf(batch));
         return answer;
     }

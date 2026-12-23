@@ -53,11 +53,15 @@ final class LogQueue implements AutoCloseable {
     private volatile String node;
     private volatile boolean writeWithoutNode;
     private volatile boolean closed;
+    /** Whether the end of the process has waited its full time already. */
+    private volatile boolean gaveUp;
 
     // Used by the writer thread only.
     private long reported;
     private boolean reportDue;
     private long reportNanos;
+    /** Whether the output may end inside a line. */
+    private boolean torn;
 
     /** @param clock nanoseconds as {@link System#nanoTime()}, for the line "Log lines dropped" */
     LogQueue(OutputStream out, LongSupplier clock) {
@@ -167,12 +171,16 @@ final class LogQueue implements AutoCloseable {
 
     /**
      * Waits until every line is written, at most {@code limit}; for the end of the process. Lines that
-     * are still waiting then are counted as dropped, with the reason {@code lines}.
+     * are still waiting then are counted as dropped, with the reason {@code lines}. After that a second
+     * call does not wait again.
      *
      * @return how many lines were not written
      */
     int flush(Duration limit) {
         writeWithoutNode = true;
+        if (gaveUp) {
+            return waitingLines();
+        }
         long end = System.nanoTime() + limit.toNanos();
         LockSupport.unpark(writer);
         while (waitingLines() > 0 && System.nanoTime() - end < 0) {
@@ -180,6 +188,7 @@ final class LogQueue implements AutoCloseable {
         }
         int left = waitingLines();
         if (left > 0) {
+            gaveUp = true;
             for (int level = 0; level < LEVELS.length; level++) {
                 dropped[level][LINES].add(waitingByLevel.get(level));
             }
@@ -266,17 +275,18 @@ final class LogQueue implements AutoCloseable {
      * line may stand before them, and a line may come twice, but none is lost or joined to another.
      */
     private void write(byte[] bytes) {
-        boolean again = false;
         while (!closed) {
             try {
-                if (again) {
+                if (torn) {
                     out.write('\n');
                 }
+                // Stays set when anything but an IOException ends this, so the next batch starts a new line.
+                torn = true;
                 out.write(bytes);
                 out.flush();
+                torn = false;
                 return;
             } catch (IOException e) {
-                again = true;
                 LockSupport.parkNanos(RETRY_NANOS);
             }
         }

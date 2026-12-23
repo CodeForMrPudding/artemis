@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 
 class RareLogTest {
 
-    // DES-011 Parts: at most once in a period, with the number of events held back.
+    // TST-011 U-2, U-3: at most once in a period, with the number of events held back.
     @Test
     void logsOnceInAPeriodWithWhatItHeldBack() {
         // A clock that starts just before it wraps around, as System.nanoTime() may.
@@ -35,6 +35,7 @@ class RareLogTest {
         assertEquals(List.of(0L, 8L, 0L), lines);
     }
 
+    // TST-011 U-2: a broken precondition (STD-003 rule 3).
     @Test
     void refusesAPeriodThatIsNotLongerThanZero() {
         assertThrows(IllegalArgumentException.class, () -> RareLog.every(Duration.ZERO));

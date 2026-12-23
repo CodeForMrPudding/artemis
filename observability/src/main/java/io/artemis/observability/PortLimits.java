@@ -26,6 +26,7 @@ import io.netty.handler.codec.http.TooLongHttpHeaderException;
 import io.netty.handler.timeout.IdleStateEvent;
 import io.netty.handler.timeout.IdleStateHandler;
 import io.netty.util.ReferenceCountUtil;
+import io.netty.util.concurrent.ScheduledFuture;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -96,25 +97,31 @@ final class PortLimits {
      */
     private static final class Arrival extends ChannelInboundHandlerAdapter {
 
-        private boolean arriving;
-        private long request;
+        /** Closes the connection when the request now arriving takes too long; null between requests. */
+        private ScheduledFuture<?> limit;
 
         @Override
         public void channelRead(ChannelHandlerContext context, Object bytes) {
-            if (!arriving) {
-                arriving = true;
-                long current = ++request;
-                context.executor().schedule(() -> {
-                    if (arriving && request == current) {
-                        context.close();
-                    }
+            if (limit == null) {
+                limit = context.executor().schedule(() -> {
+                    context.close();
                 }, REQUEST_MILLIS, TimeUnit.MILLISECONDS);
             }
             context.fireChannelRead(bytes);
         }
 
+        /** Takes the limit off again, so many quick requests leave no timers behind. */
         void complete() {
-            arriving = false;
+            if (limit != null) {
+                limit.cancel(false);
+                limit = null;
+            }
+        }
+
+        @Override
+        public void channelInactive(ChannelHandlerContext context) {
+            complete();
+            context.fireChannelInactive();
         }
 
         /**

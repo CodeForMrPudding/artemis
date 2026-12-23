@@ -125,6 +125,7 @@ class MetersTest {
         assertThrows(NullPointerException.class, () -> meters.counter(null));
     }
 
+    // TST-011 U-1 and U-18: a replica that closes and opens again keeps its metrics.
     @Test
     void givesTheSameCounterEachTimeAndRefusesASecondGauge() {
         meters.counter("artemis_requests_total", "operation", "Search", "code", "OK").increment();
@@ -145,7 +146,7 @@ class MetersTest {
         assertEquals(5, Scrape.of(meters).value("artemis_math_fallbacks_total"));
     }
 
-    // TST-011 U-8, U-12, U-18; REQ-015 AC1: the registry alone would let the sources be collected.
+    // TST-011 U-8, U-12, U-18, U-19; REQ-015 AC1: the registry alone would let the sources be collected.
     @Test
     void readsEverySourceAfterACollection() throws InterruptedException {
         AtomicLong count = new AtomicLong(1);
@@ -165,7 +166,7 @@ class MetersTest {
         assertTrue(after.series().keySet().containsAll(before), "a series of the process is gone");
     }
 
-    // DES-011 Failure handling: a counter must not fall or vanish, so its last value stays.
+    // TST-011 U-19: a counter must not fall or vanish, so its last value stays.
     @Test
     void keepsTheLastValueOfACounterThatThrows() {
         AtomicLong count = new AtomicLong(7);
@@ -275,7 +276,7 @@ class MetersTest {
         return scrape.series().keySet().stream().filter(s -> s.startsWith(prefix)).count();
     }
 
-    // DES-011 Metrics: Micrometer's meters for the process, with the pauses of the Z collector.
+    // TST-011 U-1, REQ-015 AC1: Micrometer's meters for the process, with the pauses of the Z collector.
     @Test
     void showsTheProcessAndThePausesOfTheCollector() throws InterruptedException {
         Scrape scrape = null;

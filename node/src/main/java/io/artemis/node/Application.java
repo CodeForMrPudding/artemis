@@ -25,7 +25,6 @@ public class Application {
     private static final Logger LOG = LoggerFactory.getLogger(Application.class);
 
     private static volatile boolean started;
-    private static volatile boolean failed;
 
     public static void main(String[] args) {
         Thread.setDefaultUncaughtExceptionHandler((thread, e) ->
@@ -38,11 +37,11 @@ public class Application {
             start(context);
             started = true;
         } catch (Throwable e) {
-            failed = true;
             try {
                 reportFailure(e);
-                context.close();
+                close(context);
             } finally {
+                // The hook writes out what the closing logged.
                 System.exit(1);
             }
         }
@@ -74,18 +73,22 @@ public class Application {
 
     /** One ordered sequence in one hook: hooks run side by side, and the last lines must not be lost. */
     private static void stop(ApplicationContext context) {
-        if (failed) {
-            return;
-        }
         try {
-            if (!started) {
-                return;
+            if (started) {
+                context.getBean(NodeReadiness.class).publish(Readiness.Answer.notReady("shutting down"));
+                close(context);
+                LOG.info("The node has stopped");
             }
-            context.getBean(NodeReadiness.class).publish(Readiness.Answer.notReady("shutting down"));
-            context.close();
-            LOG.info("The node has stopped");
         } finally {
             Logs.flush();
+        }
+    }
+
+    private static void close(ApplicationContext context) {
+        try {
+            context.close();
+        } catch (Throwable e) {
+            LOG.error("A part of the node did not close. This is a fault in Artemis: report it with this line.", e);
         }
     }
 

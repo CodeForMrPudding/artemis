@@ -60,6 +60,21 @@ class SpanQueueTest {
         }
     }
 
+    // TST-011 U-19: an error in the sender costs its batch, counted, and never the sender.
+    @Test
+    void goesOnAfterAnErrorInTheSender() throws Exception {
+        try (RecordedSpans traces = new RecordedSpans(1, () -> 0)) {
+            traces.failure = new OutOfMemoryError("made up");
+            end(traces.spans, 10);
+            assertEquals(List.of(), traces.sent());
+            assertEquals(10, Scrape.of(traces.meters).value(DROPPED));
+            traces.failure = null;
+            end(traces.spans, 3);
+            assertEquals(3, traces.sent().size());
+            assertEquals(10, Scrape.of(traces.meters).value(DROPPED));
+        }
+    }
+
     // TST-011 U-12: an endpoint that is down and comes back; "Traces dropped" at most once a minute.
     @Test
     void countsAndReportsWhatTheEndpointDoesNotTake() throws Exception {

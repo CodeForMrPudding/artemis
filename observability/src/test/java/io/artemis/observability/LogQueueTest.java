@@ -238,6 +238,9 @@ class LogQueueTest {
             double seconds = (System.nanoTime() - start) / 1e9;
             assertTrue(seconds >= 2 && seconds < 2.5, seconds + " s");
             assertEquals(100, log.queue.dropped(INFO, LINES));
+            assertEquals(100, log.queue.flush(Logs.END_LIMIT));
+            assertTrue((System.nanoTime() - start) / 1e9 < 2.7, "waited twice");
+            assertEquals(100, log.queue.dropped(INFO, LINES), "counted twice");
         }
     }
 
@@ -279,7 +282,7 @@ class LogQueueTest {
         };
     }
 
-    // DES-011 Logs: a line never breaks another. The torn half stands alone, and the line comes whole.
+    // TST-011 U-19; DES-011 Logs: a line never breaks another. The torn half stands alone, and the line comes whole.
     @Test
     void writesAWholeLineAfterATornOne() throws Exception {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -293,7 +296,7 @@ class LogQueueTest {
         }
     }
 
-    // DES-011 Failure handling: an error in the writer costs the lines it held, counted, and never the writer.
+    // TST-011 U-19: an error in the writer costs the lines it held, counted, and never the writer.
     @Test
     void goesOnAfterAnErrorInTheWriter() throws Exception {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -304,11 +307,12 @@ class LogQueueTest {
             assertEquals(1, queue.dropped(INFO, LINES));
             queue.add(LogLine.own(0, Level.INFO, LogQueueTest.class, null, "next", java.util.Map.of(), null));
             await(() -> queue.waitingLines() == 0);
-            assertTrue(bytes.toString(StandardCharsets.UTF_8).contains("\"message\":\"next\""));
+            assertEquals("next", TestLog.JSON.readTree(bytes.toString(StandardCharsets.UTF_8).lines().toList()
+                    .getLast()).get("message").asString());
         }
     }
 
-    // DES-011 Failure handling: an output that fails keeps the lines waiting, and is tried again.
+    // TST-011 U-19: an output that fails keeps the lines waiting, and is tried again.
     @Test
     void triesAgainWhenTheOutputFails() throws Exception {
         AtomicBoolean broken = new AtomicBoolean(true);

@@ -138,7 +138,7 @@ class MonitoringPortTest {
         assertEquals(404, PortClient.send(port, PortClient.request("POST", "/other")).status());
     }
 
-    // TST-011 U-15; UX-002: each path has one format, whatever a client asks for.
+    // TST-011 U-15 and U-19; UX-002: each path has one format, whatever a client asks for.
     @Test
     void answersWhateverFormatAClientAccepts() throws IOException {
         for (String accept : List.of("text/plain", "text/plain;version=0.0.4", "text/html", "application/json",
@@ -356,7 +356,7 @@ class MonitoringPortTest {
         }
     }
 
-    // DES-011 Security: the port has no credential, so what a client does must not fill the log.
+    // TST-011 U-19 and S-2: the port has no credential, so what a client does must not fill the log.
     @Test
     void logsNothingWhenAClientBreaksTheConnection() throws Exception {
         try (CapturedLogs logs = new CapturedLogs(org.slf4j.Logger.ROOT_LOGGER_NAME, ch.qos.logback.classic.Level.INFO)) {
