@@ -56,7 +56,7 @@ The targets of REQ-021 are measured on three AWS `i4i.4xlarge` machines (AC8 to 
 5. **Zones.** Set `artemis.cluster.failure-domain` to each machine's zone. With one machine in each of three zones, the loss of a zone loses no acknowledged write (REQ-021 AC12). Searches are faster with all three in one zone (AC8) than spread (AC10), since leaders sit in other zones.
 6. **Network disks,** such as AWS EBS, are supported and durable, survive a stop, and load more slowly (AC11). Use the type with the lowest sync latency your budget allows.
 7. **Clients** reach a node in their own zone first, for example through a load balancer that prefers the zone.
-8. **Clocks and leases.** Keep `artemis.replication.lease-reads` at `auto`: on a virtual machine each strong read is confirmed with a majority, alongside the search, and so is the node's copy of the cluster records. The node logs whether it counts itself as virtual, and the vendors it knows. Set `on` only if your provider documents that a machine's clocks keep counting while it is paused for maintenance or moved. Run the provider's time service, such as Amazon Time Sync, through `chrony`.
+8. **Clocks and leases.** Keep `artemis.replication.lease-reads` at `auto`: on a virtual machine each strong read is confirmed with a majority, alongside the search, and so is the node's copy of the cluster records. The node logs at start whether it counts itself as virtual, and the list of vendors it knows; check that line on a new provider. Set `on` only if your provider documents that a machine's clocks keep counting while it is paused for maintenance or moved. Run your provider's time service, for example Amazon Time Sync through `chrony`.
 
 ### Make certificates
 

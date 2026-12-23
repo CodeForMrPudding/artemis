@@ -305,7 +305,7 @@ The simulator of ADR-006 and the crash simulator cover these during development,
 
 **A view too old for the index.** `index` answers `ViewTooOld` when no live graph of the shard is old enough for the view (DES-004). That happens only when a rebuild ended while the view was being taken. Replication then takes a new view and searches it, with every check above. The new view is past every graph's start, so it repeats only when another rebuild ends while that view is taken, which is far rarer still.
 
-Reads that arrive while a heartbeat is under way share the next one. An incomplete replica serves no reads, and its answer to a heartbeat does not count.
+Reads that need a confirmation share rounds as Leader lease says. An incomplete replica serves no reads, and its answer to a heartbeat does not count.
 
 ### Leader lease
 
@@ -313,7 +313,7 @@ Reads that arrive while a heartbeat is under way share the next one. An incomple
 
 | Value | Leases are used |
 |---|---|
-| `auto` (default) | On a physical machine only. A node is virtual when Linux lists the `hypervisor` flag in `/proc/cpuinfo`, or `/sys/hypervisor/type` names one, or `/sys/class/dmi/id/sys_vendor` names a provider of the node's list of cloud and hypervisor vendors, which GUIDE-002 prints. A node that cannot read these, runs in a container, or runs on another system than Linux counts as virtual |
+| `auto` (default) | On a physical machine only. A node is virtual when Linux lists the `hypervisor` flag in `/proc/cpuinfo`, or `/sys/hypervisor/type` names one, or `/sys/class/dmi/id/sys_vendor` names a provider of the node's list of cloud and hypervisor vendors, which the node logs at start. A node that cannot read these, runs in a container, or runs on another system than Linux counts as virtual |
 | `on` | Always: for machines whose clocks keep counting across a pause (GUIDE-002) |
 | `off` | Never |
 
@@ -322,7 +322,7 @@ The node logs its choice at start, and `GetClusterStatus` shows it for each node
 **The read index alongside the search.** A leader serves no read until the `Empty` entry of its term is committed and applied (Elections). Then, for each read without a lease:
 
 1. It notes its commit position C, waits until it has applied C, and takes its view.
-2. It searches that view, and meanwhile confirms that a majority still follows it in its term. The confirmation is a round of heartbeats started at once, not the next one of the 200 ms timer. Reads that arrive before a round is sent join it; a round already sent cannot confirm them, so they start the next round at once. Rounds may overlap, so a read waits for one round trip at most.
+2. It searches that view, and meanwhile confirms that a majority still follows it in its term. The confirmation is a round of heartbeats started at once, not the next one of the 200 ms timer. Reads that arrive before a round is sent join it; a round already sent cannot confirm them, so they start the next round at once. Rounds may overlap, at most 2 for each shard (proposed); a read beyond that joins the next unsent round, which starts when one ends. Each answer to a heartbeat echoes the round's number, so rounds are told apart. A read waits for one round trip, or two when the shard is busiest.
 3. It answers only when both are done. A failed confirmation, or a higher term seen meanwhile, discards the result and answers `NotLeader`. A confirmation not done by the request's deadline ends as `DeadlinePassed`. A follower that asks the leader for a position does the same: it searches its view meanwhile, and searches again when its view is older than the position the leader gives. Its second search checks the epoch again, as every read does.
 
 

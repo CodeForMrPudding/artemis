@@ -237,7 +237,7 @@ While data loads at half the rate of AC6, the shard search may take 3 ms, which 
 | Reserve | 0.3 ms | 0.2 ms |
 | Whole | 2.0 ms | 4.0 ms |
 
-All are proposed. Published tests put a round trip between AWS zones at about 0.5 to 1.6 ms, depending on the pair of zones; within a zone it is shorter than the search. The search message across zones gets 2.0 ms, since it carries the hits and their records (DES-010). The confirmation is a small heartbeat, 1.5 ms across zones; the node's confirmation of its cluster records (DES-009) runs in the same time. TST-014 measures them on the cloud reference cluster.
+All are proposed. Published tests put a round trip between AWS zones at about 0.5 to 1.6 ms, depending on the pair of zones; within a zone it is shorter than the search. The search message across zones gets 2.0 ms, since it carries the hits and their records (DES-010). The confirmation is a small heartbeat, 1.5 ms across zones. The node's confirmation of its cluster records (DES-009) takes two hops, to the records leader and from it to a majority: about 3 ms across zones (proposed). It starts with the request and runs beside the 3.5 ms of network and search, so it fits. TST-014 measures them on the cloud reference cluster.
 
 A put at the default sync policy has no latency requirement. Each shard leader takes at least 5,000 puts per second (REQ-021 AC3), and loading is compared per core with other systems (AC6). Loading is as fast as the leaders build graphs (ADR-022).
 
