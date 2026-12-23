@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: product
 entry_step:
-stage: pre-development
+stage: development
 handoff:
 links:
   requirements: [REQ-009, REQ-011, REQ-014, REQ-015, REQ-016, REQ-017, REQ-019, REQ-021, REQ-024, REQ-010, REQ-012, REQ-013, REQ-023, REQ-025]
@@ -102,6 +102,7 @@ Made by smari on 2026-12-22, in conversation, at the start of pre-development: "
 | The network across zones | 2.0 ms at p99 in ARCH-001's budget for AC10 (proposed) |
 | Measuring on AWS | Pre-development designs from published figures, and keeps the numbers proposed. TST-014 measures them once smari gives access |
 | A third review round at pre-development, 2026-12-23 | Allowed: "run another review round", limited to the fixes of round 2 |
+| TST-014, 2026-12-23 | In the backlog: "You can put TST 14 in the backlog for now. It requires some setup". Its cloud runs, P-12 to P-16, wait for the AWS setup and have no date. PLAN-001's milestone E asks for every case of TST-014, so it changes when the backlog is taken up |
 
 ## Design (pre-development)
 
@@ -154,7 +155,7 @@ After this stage merges, the CR is checked by the validator and moves to done, a
 
 smari answered the five questions of intake (Decisions), and the three of pre-development the same day. Still for smari:
 
-- (smari) An AWS account and a budget for TST-014 P-12 to P-16, when v1 is measured.
+- (smari, backlog) An AWS account and the setup for TST-014 P-12 to P-16. They wait in the backlog (Decisions).
 - (smari) The numbers marked proposed: the machine type, AC10's 4 ms, AC11's half rate, the cloud budgets of ARCH-001 and DES-010, about 3 ms for the records confirmation across zones, 2 rounds and 2 questions in flight, and 100 ms for a round. TST-014 measures them.
 - (smari) UX-002 and GUIDE-002 describe a node with an empty data directory rejoining with no command. That rests on DES-009's open question, whose proposed answer it is; if smari prefers the operator to remove the node first, both change.
 
@@ -198,6 +199,7 @@ smari answered the five questions of intake (Decisions), and the three of pre-de
 | Stage | Items | Approved by | Date | How |
 |---|---|---|---|---|
 | product | REQ-021, REQ-009, PRD-001 | smari | 2026-12-22 | in conversation: "I approve the product stage", answering the request that named these three, with the numbers marked proposed left open; round 2 passed with no blocking findings |
+| pre-development | ARCH-001, ADR-007, ADR-023, DES-001, DES-002, DES-005, DES-007, DES-009, DES-010, UX-002, GUIDE-002, TST-001, TST-002, TST-007, TST-009, TST-010, TST-014, with the numbers marked proposed left open | smari | 2026-12-23 | in conversation: "I approve of those 17 items", answering the request that named them; round 3 passed with no blocking findings |
 
 ## Hand-off
 

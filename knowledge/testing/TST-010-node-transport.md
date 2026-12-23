@@ -2,7 +2,7 @@
 id: TST-010
 type: test-spec
 title: Messages between nodes — test specification
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-18
 links:

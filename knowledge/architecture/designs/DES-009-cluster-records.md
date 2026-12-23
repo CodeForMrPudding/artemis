@@ -2,7 +2,7 @@
 id: DES-009
 type: design
 title: Cluster records
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-17
 links:

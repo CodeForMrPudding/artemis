@@ -2,7 +2,7 @@
 id: TST-009
 type: test-spec
 title: Cluster records — test specification
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-18
 links:

@@ -2,7 +2,7 @@
 id: ARCH-001
 type: design
 title: Artemis architecture
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-16
 links:
