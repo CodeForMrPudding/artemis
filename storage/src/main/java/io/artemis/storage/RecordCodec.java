@@ -284,9 +284,6 @@ public final class RecordCodec {
         if (kind == KIND_DELETE && hasPayload) {
             throw corrupt("flags bit 0 is set for a delete", OFFSET_FLAGS);
         }
-        if (kind == KIND_EVENT && !hasPayload) {
-            throw corrupt("flags bit 0 is not set for an event", OFFSET_FLAGS);
-        }
         int keySize = memory.get(U16, offset + OFFSET_KEY_SIZE) & 0xFFFF;
         if (keySize < 1 || keySize > Key.MAX_LENGTH) {
             throw corrupt("keySize is " + keySize + ", must be 1 to " + Key.MAX_LENGTH, OFFSET_KEY_SIZE);

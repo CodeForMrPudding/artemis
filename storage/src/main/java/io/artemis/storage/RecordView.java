@@ -172,7 +172,11 @@ public final class RecordView {
     /**
      * Copies a {@code put} into a {@link VectorRecord} that does not depend on this memory.
      *
-     * @throws CorruptRecordException when a part breaks a rule of the format
+     * <p>It checks only what it reads: that the fields fit their sizes, the text is UTF-8, the
+     * names are unique and the components finite. It does not compare the stored magnitude, the
+     * order of the names or the filler; {@link RecordCodec#check} is the full validation.
+     *
+     * @throws CorruptRecordException when a part it reads breaks a rule of the format
      * @throws IllegalStateException when the entry is not a {@code put}
      */
     public VectorRecord toRecord() throws CorruptRecordException {

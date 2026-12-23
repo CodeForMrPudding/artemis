@@ -127,7 +127,8 @@ class RecordCodecTest {
     void checkRefusesBytesThatAreNotStrictUtf8() {
         // TST-013 U-7, REQ-002 AC7
         int[][] bad = {{0xC0, 0x80}, {0xED, 0xA0, 0x80}, {0xC0, 0x41}, {0xFF, 0x41}, {0xE0, 0x80, 0x80},
-                {0xF4, 0x90, 0x80, 0x80}, {0xC3}};
+                {0xF4, 0x90, 0x80, 0x80}, {0xC3}, {0xF0, 0x80, 0x80, 0x80}, {0xED, 0xA0, 0xBD, 0xED, 0xB8, 0x80},
+                {0xF5, 0x80, 0x80, 0x80}, {0xF8, 0x80, 0x80, 0x80, 0x80}};
         for (int[] sequence : bad) {
             String filler = "z".repeat(sequence.length);
             byte[] bytes = encode(new VectorRecord(Key.of("k"), Vector.of(1f), Map.of("n", filler)));
@@ -288,6 +289,8 @@ class RecordCodecTest {
         refused(base, b -> b[1] = 1, "flags bit 0 is set for a delete", 1);
         refused(base, b -> b[1] = 4, "flags has bits 4", 1);
         refused(base, b -> setU16(b, 2, 0), "keySize is 0", 2);
+        refused(base, b -> setU16(b, 2, 1025), "keySize is 1025", 2);
+        refused(base, b -> setU32(b, 12, 1_048_577), "payloadSize is 1048577", 12);
         refused(base, b -> setU16(b, 4, 1), "dimension is 1, must be 0", 4);
         refused(base, b -> setU16(b, 6, 1), "fieldCount is 1, must be 0", 6);
         refused(base, b -> setU32(b, 8, 4), "metadataSize is 4, must be 0", 8);
@@ -302,7 +305,7 @@ class RecordCodecTest {
         // TST-013 U-12, REQ-009 AC3
         byte[] base = encodeEvent(Key.of("e"), 5, Payload.of(new byte[]{1, 2}));
         refused(base, b -> b[0] = (byte) 0xFF, "kind is 255", 0);
-        refused(base, b -> b[1] = 0, "flags bit 0 is not set for an event", 1);
+        refused(base, b -> setU16(b, 2, 0), "keySize is 0", 2);
         refused(base, b -> b[1] = 3, "flags has bits 2", 1);
         refused(base, b -> setU16(b, 2, 1025), "keySize is 1025", 2);
         refused(base, b -> setU16(b, 4, 2), "dimension is 2, must be 0", 4);
@@ -440,15 +443,23 @@ class RecordCodecTest {
         byte[] big = encode(new VectorRecord(Key.of("k"), Vector.of(1f), Map.of(),
                 Optional.of(Payload.of(new byte[4096]))));
         setU32(big, 12, 1_048_576);
-        for (int warm = 0; warm < 2_000; warm++) {
-            readsSafely(big, big.length);
+        byte[] metadata = encode(new VectorRecord(Key.of("k"), Vector.of(1f), Map.of("a", "b")));
+        setU32(metadata, 8, 73_984);
+        byte[] key = encode(new VectorRecord(Key.of("k"), Vector.of(1f)));
+        setU16(key, 2, 1_024);
+        for (byte[] bytes : new byte[][]{big, metadata, key}) {
+            for (int warm = 0; warm < 2_000; warm++) {
+                readsSafely(bytes, bytes.length);
+            }
+            long before = threads.getCurrentThreadAllocatedBytes();
+            for (int n = 0; n < 1_000; n++) {
+                readsSafely(bytes, bytes.length);
+            }
+            long perCall = (threads.getCurrentThreadAllocatedBytes() - before) / 1_000;
+            // Each call copies the entry once and builds one exception; a size used before
+            // its check would allocate it: 1 MiB for the payload, 72 KiB for the metadata.
+            assertTrue(perCall < bytes.length + 8_192, "allocated " + perCall + " bytes for each refused entry");
         }
-        long before = threads.getCurrentThreadAllocatedBytes();
-        for (int n = 0; n < 1_000; n++) {
-            readsSafely(big, big.length);
-        }
-        long perCall = (threads.getCurrentThreadAllocatedBytes() - before) / 1_000;
-        assertTrue(perCall < 16_384, "allocated " + perCall + " bytes for each refused entry");
     }
 
     // ---- Helpers ----
@@ -539,6 +550,9 @@ class RecordCodecTest {
         try {
             RecordView view = RecordCodec.open(exact, 0, length);
             view.metadataValue(new byte[]{'a'});
+            if (view.kind() == RecordCodec.KIND_PUT) {
+                view.toRecord();
+            }
         } catch (CorruptRecordException expected) {
             // refused, as it may be
         } catch (RuntimeException e) {
