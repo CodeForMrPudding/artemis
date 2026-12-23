@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: pre-development
 entry_step: design
-stage: pre-development
+stage: development
 handoff:
 links:
   requirements: [REQ-004, REQ-021]
@@ -60,7 +60,7 @@ The step runs at development, after smari approves this stage.
 
 ## Open questions
 
-- (smari) The budget of 100 ms at start (proposed), for everything `Kernels.start` does: about 40 ms measured.
+- ~~(smari) The budget of 100 ms at start.~~ Approved with the stage on 2026-12-23, for everything `Kernels.start` does: about 40 ms measured.
 
 ## Reviews
 
@@ -73,6 +73,7 @@ The step runs at development, after smari approves this stage.
 
 | Stage | Items | Approved by | Date | How |
 |---|---|---|---|---|
+| pre-development | DES-003, TST-003, with the 100 ms marked proposed | smari | 2026-12-23 | in conversation: "approved continue", answering the request that named both |
 
 ## Hand-off
 
