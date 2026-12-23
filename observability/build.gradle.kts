@@ -35,7 +35,9 @@ java {
 tasks.test {
     // ADR-001: production runs with the Z collector, whose pauses the metrics must show.
     jvmArgs("-XX:+UseZGC")
-    maxHeapSize = "1g"
+    // Three small JVMs side by side: some cases wait for real seconds (TST-011 U-9, U-12, U-16).
+    maxParallelForks = 3
+    maxHeapSize = "512m"
     useJUnitPlatform {
         excludeTags("performance")
     }
