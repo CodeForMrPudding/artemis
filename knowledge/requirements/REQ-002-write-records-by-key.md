@@ -17,7 +17,7 @@ links:
   standards: []
   plans: []
   pipelines: []
-  changes: [CR-002]
+  changes: [CR-002, CR-007]
   code: [storage/src/main/java/io/artemis/storage/Key.java, storage/src/main/java/io/artemis/storage/Vector.java, storage/src/main/java/io/artemis/storage/VectorRecord.java, storage/src/main/java/io/artemis/storage/StorageEngine.java]
   tests: [storage/src/test/java/io/artemis/storage/KeyTest.java, storage/src/test/java/io/artemis/storage/VectorTest.java, storage/src/test/java/io/artemis/storage/VectorRecordTest.java]
 acceptance:

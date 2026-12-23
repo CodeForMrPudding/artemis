@@ -17,7 +17,7 @@ links:
   standards: []
   plans: []
   pipelines: []
-  changes: [CR-002]
+  changes: [CR-002, CR-007]
   code: [storage/src/main/java/io/artemis/storage/StorageEngine.java, storage/src/main/java/io/artemis/storage/CloseableIterator.java]
   tests: []
 acceptance:
