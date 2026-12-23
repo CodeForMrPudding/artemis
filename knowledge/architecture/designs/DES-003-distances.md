@@ -2,7 +2,7 @@
 id: DES-003
 type: design
 title: Distances and exact top-k
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-17
 links:
@@ -259,7 +259,7 @@ Budgets for one comparison at 768 dimensions (proposed):
 | Code | 160 ns. DES-004 estimates with the 123 ns measured |
 | Plain version | 700 ns |
 | Fallback | 2 µs |
-| Comparison at start, in a cold JVM | 100 ms (proposed). The first use of the Vector API loads its classes and runs interpreted: CR-008 measured 32 ms, and 7.5 ms more to load the 64 pairs. It fits in start-up's 5 s (TST-001 P-2) |
+| `Kernels.start` in a cold JVM: reading the width, loading the 64 pairs, the choice and the check | 100 ms (proposed). The first use of the Vector API loads its classes and runs interpreted: CR-008 measured 32 ms for the choice and check, and 7.5 ms to load the pairs. It fits in start-up's 5 s (TST-001 P-2) |
 | Comparison while serving, every 10 minutes | 1 ms. CR-008 measured 39 µs |
 
 **Not measured:** ARM, 512-bit hardware, and a fallback that uses the Vector API in float64. CR-003 measured a native image, and ADR-001 no longer uses one.

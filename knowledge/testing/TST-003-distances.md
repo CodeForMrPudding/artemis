@@ -2,7 +2,7 @@
 id: TST-003
 type: test-spec
 title: Distances and exact top-k — test specification
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-18
 links:
@@ -89,7 +89,7 @@ Budgets of DES-003 (proposed), one thread, 768 dimensions.
 |---|---|---|---|
 | P-1 | A full vector from memory in 400 ns; in cache in 80 ns | 300,000 rows in order; 64 rows in cache | Within the budgets, on the virtual machine |
 | P-2 | A code in 160 ns; the plain version in 700 ns; a fallback in 2 µs | The same | Within the budgets |
-| P-3 | The check of known answers: 100 ms at start in a cold JVM; 1 ms while serving | At start, in a fresh JVM; while serving, every 10 minutes after the code is compiled | Within each budget |
+| P-3 | The check of known answers: `Kernels.start` within 100 ms in a cold JVM, with the width, the pairs, the choice and the check; each later check within 1 ms | At start: one `Kernels.start` timed whole, in a fresh JVM. While serving: 2,000 checks to warm up, then the 95th percentile of 200 checks | Within each budget |
 
 A poor result reopens ADR-014.
 

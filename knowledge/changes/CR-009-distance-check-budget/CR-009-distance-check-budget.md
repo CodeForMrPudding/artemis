@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: pre-development
 entry_step: design
-stage: intake
+stage: pre-development
 handoff:
 links:
   requirements: [REQ-004, REQ-021]
@@ -36,9 +36,9 @@ CR-008 built `math` and measured TST-003 P-3. DES-003 budgets 1 ms "in total" fo
 
 | Item | What changes |
 |---|---|
-| DES-003 | Performance: the comparison at start in a cold JVM within 100 ms (proposed); while serving within 1 ms, as now. The measured numbers of CR-008 recorded |
-| TST-003 | P-3 split into its two budgets |
-| `math/src/test/java/io/artemis/math/KnownAnswersBenchmark.java` | At development: asserts 100 ms at start, 1 ms while serving |
+| DES-003 | Performance: `Kernels.start` in a cold JVM within 100 ms (proposed), counting the width, the 64 pairs, the choice and the check; each later check within 1 ms, as now. The measured numbers of CR-008 recorded |
+| TST-003 | P-3 split into its two budgets, each with its method of measuring |
+| `math/src/test/java/io/artemis/math/KnownAnswersBenchmark.java` | At development: times one whole `Kernels.start` against 100 ms, the width read included, and keeps 1 ms while serving |
 | TST-001, REQ-021 | Checked, unchanged: start-up to ready stays within 5 s (TST-001 P-2), and 100 ms fits in it; search latency does not change |
 | REQ-004, ADR-014 | Checked, unchanged: the check and what it guards stay the same |
 
@@ -54,18 +54,20 @@ None: this CR branches from `master` after CR-008 merged (pull request #11).
 
 | Step | What changes | Files | Test cases | How to verify locally |
 |---|---|---|---|---|
-| 1 | The benchmark asserts DES-003's two budgets | `math/src/test/java/io/artemis/math/KnownAnswersBenchmark.java` | TST-003 P-3 | `gradlew.bat :math:performanceTest`, one class in a fresh JVM at a time |
+| 1 | The benchmark times one whole `Kernels.start(System.nanoTime())` in a fresh JVM against 100 ms, and the later checks as now against 1 ms | `math/src/test/java/io/artemis/math/KnownAnswersBenchmark.java` | TST-003 P-3 | `gradlew.bat :math:performanceTest`, one class in a fresh JVM at a time |
 
 The step runs at development, after smari approves this stage.
 
 ## Open questions
 
-- (smari) The budget of 100 ms at start (proposed).
+- (smari) The budget of 100 ms at start (proposed), for everything `Kernels.start` does: about 40 ms measured.
 
 ## Reviews
 
 | Round | Stage | Lens | Finding | Cites | Severity | Decision |
 |---|---|---|---|---|---|---|
+| 1 | intake | requirement-fit | I1-1: the plan did not say what the 100 ms covers | CR-008 Outcome | advisory | Fixed: everything `Kernels.start` does. Round 1 passed with no blocking findings, so the CR moves to pre-development |
+| 1 | pre-development | all four, one reviewer | PD1-1 to PD1-4: the scope of the 100 ms; P-3's method while serving; the width read fell outside the timed part; CR-008 did not name CR-009 | DES-003; TST-003 P-3; CR-008 | advisory | Fixed: the 100 ms counts the width, the pairs, the choice and the check; P-3 states both methods; the benchmark will time `Kernels.start` whole; CR-008 names CR-009. Round 1 passed with no blocking findings: DES-003 and TST-003 are proposed |
 
 ## Approvals
 

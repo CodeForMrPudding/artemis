@@ -100,7 +100,7 @@ None: this CR branches from `master`, and step 2 needs no other step (PLAN-001).
 
 ## Open questions
 
-- ~~(smari) TST-003 P-3, the check at start.~~ Answered by smari on 2026-12-22: "yes". A separate small CR changes DES-003 and TST-003: 100 ms (proposed) for the check at start in a cold JVM, and 1 ms kept while serving. It opens after this CR merges, since both touch DES-003. Until then the benchmark asserts 1 ms and fails, as measured: 32 ms cold.
+- ~~(smari) TST-003 P-3, the check at start.~~ Answered by smari on 2026-12-22: "yes". A separate small CR, now CR-009, changes DES-003 and TST-003: 100 ms (proposed) for the check at start in a cold JVM, and 1 ms kept while serving. It opens after this CR merges, since both touch DES-003. Until then the benchmark asserts 1 ms and fails, as measured: 32 ms cold.
 - (smari) **PLAN-001's table of moved cases** lacks "TST-003 S-2, its deadline, `index`, step 5". PLAN-001 is approved, so the row waits for smari. Recommended: add it in a small change after this CR.
 - ~~(smari) The 512-bit and ARM runs of I-1 and U-1.~~ Answered by smari on 2026-12-22: "yes". The x86 run, with 512 bits emulated, is accepted now; the hardware runs join CR-007's ARM run in one new CR if no such machine or CI exists by PLAN-001 step 4.
 
@@ -163,7 +163,7 @@ DES-003 keeps its own questions: scores as float64, the limit of 2⁻¹⁰⁰, t
 | P-2 fallback | 2 µs | 1,381 ns |
 | S-2 a fallback against a normal comparison, in cache | about 5 to 23 times (DES-003) | 21 times |
 | P-3 the check while serving | 1 ms | 39 µs |
-| P-3 the choice and check at start, cold | 1 ms | 32 ms: not met (Open questions) |
+| P-3 the choice and check at start, cold | 1 ms | 32 ms: not met; its budget changes in CR-009 |
 
 **CRs raised:** CR-009, the budget of P-3 at start (smari, 2026-12-22).
 
