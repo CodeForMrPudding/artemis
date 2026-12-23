@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: pre-development
 entry_step: architecture
-stage: testing
+stage: done
 handoff:
 links:
   requirements: [REQ-009, REQ-021, REQ-014]
@@ -199,3 +199,5 @@ The earlier hand-offs below are kept as the record.
 **For smari, outside this CR:** STD-002 names back-links, not code paths, as edits that keep an item approved. AGENTS.md asks for code paths in `links.code`. A line in STD-002 would join the two.
 
 No CRs raised.
+
+**Merged and tested, 2026-12-22.** smari merged the development branch as pull request #7. On `main` after the merge, `gradlew.bat build` passes. The step's test was the start check above; the rest of TST-001 U-20 waits for DES-001's check in PLAN-001, so no gap is raised. The CR is done; its `status` stays `draft` until smari approves it.
