@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-002
 entry_stage: development
 entry_step:
-stage: development
+stage: testing
 handoff:
 links:
   requirements: [REQ-008, REQ-014, REQ-015, REQ-016, REQ-020, REQ-021]
@@ -203,7 +203,7 @@ smari, 2026-12-23: "yes to both, start building the observability module". Devel
 
 ## Outcome
 
-**Development,** on branch `cr-010-observability`. PLAN-001 step 3 is built.
+**Development,** on branch `cr-010-observability`, pull request #14. PLAN-001 step 3 is built.
 
 | Path | What changed |
 |---|---|
