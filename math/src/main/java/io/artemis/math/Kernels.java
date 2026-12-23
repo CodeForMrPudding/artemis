@@ -5,6 +5,7 @@ import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.LongAdder;
 
+import io.artemis.observability.Meters;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -148,6 +149,20 @@ public final class Kernels {
     /** How many scores fell back to float64; for {@code artemis_math_fallbacks_total} (DES-011). */
     public long fallbacks() {
         return fallbacks.sum();
+    }
+
+    /**
+     * Shows the kernel in use and the fallbacks in the metrics (DES-011); called once, at start. The
+     * metrics follow a later switch to the plain version.
+     *
+     * @throws IllegalStateException when kernels are published in {@code meters} already
+     */
+    public void publish(Meters meters) {
+        Objects.requireNonNull(meters, "meters");
+        for (String width : new String[] {"512", "256", "128", "plain"}) {
+            meters.gauge("artemis_math_kernel", () -> width.equals(kernelName()) ? 1 : 0, "width", width);
+        }
+        meters.counterFrom("artemis_math_fallbacks_total", this::fallbacks);
     }
 
     /**

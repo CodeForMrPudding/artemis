@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: pre-development
 entry_step: design
-stage: testing
+stage: done
 handoff:
 links:
   requirements: [REQ-004, REQ-021]
@@ -21,7 +21,7 @@ links:
   standards: []
   plans: []
   pipelines: []
-  changes: [CR-008]
+  changes: [CR-008, CR-010]
   code: []
   tests: [math/src/test/java/io/artemis/math/KnownAnswersBenchmark.java, math/src/test/java/io/artemis/math/Bench.java]
 ---
@@ -95,6 +95,9 @@ The step runs at development, after smari approves this stage.
 
 - Before D1-1 was fixed: four cold runs gave `Kernels.start` 39 to 55 ms, and a later check 15 to 23 µs at p95. The 200 sampled calls did run checks; only the warm-up was shortened, to about 870 checks.
 - After the fix, three cold runs: `Kernels.start` 79 to 94 ms against 100 ms, and a later check 339 to 431 µs at p95 against 1 ms. The reviewer's run gave 91.6 ms and 448 µs. P-3 is met, but the start is near its budget.
-- Both numbers rose together, by about 1.7 and 20 times, while the machine also ran a game and other programs. The fix changed only the timing of the later checks, not the start, so load is the likely cause; it is not proven. A run on a quiet machine would settle it.
+- Both numbers rose together, by about 1.7 and 20 times, while the machine also ran a game and other programs. The fix changed only the timing of the later checks, not the start, so load was the likely cause.
+- smari then closed the game, and three more cold runs of the fixed benchmark on `main` gave `Kernels.start` 41 to 44 ms and a later check 14 to 23 µs at p95. Load was the cause. P-3 is met, with more than half its start budget to spare on a quiet machine.
 
 No CRs raised.
+
+**Merged and tested, 2026-12-23.** smari merged the development branch as pull request #13. The CR is done; its `status` stays `draft` until smari approves it.

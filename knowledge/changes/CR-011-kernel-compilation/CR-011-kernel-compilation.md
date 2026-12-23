@@ -34,7 +34,7 @@ smari, 2026-12-23: "yes, fix the kernel defect in its own CR next". The defect w
 
 **What goes wrong.** A distance kernel can become about 60 to 100 times slower, and stay so. `l2` at 768 dimensions then takes 5,000 to 5,400 ns in cache instead of about 50, and makes 37 KB of garbage for each comparison. The budget is 80 ns, and a comparison may allocate nothing (DES-003).
 
-**When.** Under a mixed load, today's kernels were slow in 8 of 8 runs. A busy node would meet it, not only an unlucky start. A plain start can bring it too, so `gradlew.bat build` sometimes fails in TST-003 U-17: 2 of 5 full builds in CR-010 (its Outcome, on its own branch).
+**When.** Under a mixed load, today's kernels were slow in 8 of 8 runs. A busy node would meet it, not only an unlucky start. A plain start can bring it too, so `gradlew.bat build` sometimes fails in TST-003 U-17: 2 of 5 full builds in CR-010 (its Outcome).
 
 **Why.** The kernels load the components after the last group of 32 with masks. Kernels without masked loads were never slow, with the rest of the code alike. Two mechanisms were seen:
 
@@ -81,7 +81,7 @@ The higher values at 799 dimensions pass: `dot` was slow for one of six rounds, 
 
 ## Dependencies
 
-None: this CR branches from `main`. CR-010 is not merged, and it also edits the links of CR-008, DES-003, TST-003 and REQ-021. Whichever merges second takes both sides of those lines.
+None: this CR branches from `main`. CR-010 merged first, on 2026-12-23, and also edited the links of CR-008, DES-003, TST-003 and REQ-021. This branch took in `main` and keeps both sides of those lines.
 
 ## Implementation plan
 

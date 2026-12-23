@@ -9,7 +9,7 @@ lens: architecture-standards
 links:
   decisions: [ADR-001]
   designs: [ARCH-001, DES-001, DES-002, DES-003, DES-004, DES-005, DES-006, DES-007, DES-008, DES-009, DES-010, DES-011, DES-012, DES-013]
-  changes: [CR-001, CR-002, CR-007, CR-008]
+  changes: [CR-001, CR-002, CR-007, CR-008, CR-010]
 ---
 
 ## Rule

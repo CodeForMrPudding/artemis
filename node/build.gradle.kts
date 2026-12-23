@@ -5,11 +5,13 @@ plugins {
 
 dependencies {
     implementation(project(":storage"))
+    implementation(project(":observability"))
     annotationProcessor("io.micronaut.serde:micronaut-serde-processor")
     implementation("io.micronaut.serde:micronaut-serde-jackson")
-    runtimeOnly("ch.qos.logback:logback-classic")
     runtimeOnly("org.yaml:snakeyaml")
     testImplementation("io.micronaut:micronaut-http-client")
+    // DES-011 keeps Logback inside `observability`; this test reads what `node` logs.
+    testImplementation("ch.qos.logback:logback-classic")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -36,6 +38,7 @@ micronaut {
     aot {
         optimizeClassLoading = true
         optimizeNetty = true
-        replaceLogbackXml = true
+        // Off: it would turn logback.xml into generated code, and DES-011 needs its appender and queue (CR-010).
+        replaceLogbackXml = false
     }
 }
