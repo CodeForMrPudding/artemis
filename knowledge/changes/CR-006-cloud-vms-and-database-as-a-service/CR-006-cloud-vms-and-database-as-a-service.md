@@ -101,8 +101,8 @@ Made by smari on 2026-12-22, in conversation, at the start of pre-development: "
 | Leases on virtual machines | Safe by default: `artemis.replication.lease-reads` at `auto` uses the read index on a virtual machine. An operator who knows the clocks keep counting across a pause sets `on`. A signal from the hypervisor (`vmclock`) is kept for later |
 | The network across zones | 2.0 ms at p99 in ARCH-001's budget for AC10 (proposed) |
 | Measuring on AWS | Pre-development designs from published figures, and keeps the numbers proposed. TST-014 measures them once smari gives access |
-| A third review round at pre-development, 2026-12-23 | Allowed: "run another review round", limited to the fixes of round 2 |
-| TST-014, 2026-12-23 | In the backlog: "You can put TST 14 in the backlog for now. It requires some setup". Its cloud runs, P-12 to P-16, wait for the AWS setup and have no date. PLAN-001's milestone E asks for every case of TST-014, so it changes when the backlog is taken up |
+| A third review round at pre-development, 2026-12-22 | Allowed: "run another review round", limited to the fixes of round 2 |
+| TST-014, 2026-12-22 | In the backlog: "You can put TST 14 in the backlog for now. It requires some setup". Its cloud runs, P-12 to P-16, wait for the AWS setup and have no date. PLAN-001's milestone E asks for every case of TST-014, so it changes when the backlog is taken up |
 
 ## Design (pre-development)
 
@@ -198,16 +198,16 @@ smari answered the five questions of intake (Decisions), and the three of pre-de
 | Stage | Items | Approved by | Date | How |
 |---|---|---|---|---|
 | product | REQ-021, REQ-009, PRD-001 | smari | 2026-12-22 | in conversation: "I approve the product stage", answering the request that named these three, with the numbers marked proposed left open; round 2 passed with no blocking findings |
-| pre-development | ARCH-001, ADR-007, ADR-023, DES-001, DES-002, DES-005, DES-007, DES-009, DES-010, UX-002, GUIDE-002, TST-001, TST-002, TST-007, TST-009, TST-010, TST-014, with the numbers marked proposed left open | smari | 2026-12-23 | in conversation: "I approve of those 17 items", answering the request that named them; round 3 passed with no blocking findings |
-| after merge | DES-009, with its rejoin decided | smari | 2026-12-23 | in conversation: "I approve des 9" |
+| pre-development | ARCH-001, ADR-007, ADR-023, DES-001, DES-002, DES-005, DES-007, DES-009, DES-010, UX-002, GUIDE-002, TST-001, TST-002, TST-007, TST-009, TST-010, TST-014, with the numbers marked proposed left open | smari | 2026-12-22 | in conversation: "I approve of those 17 items", answering the request that named them; round 3 passed with no blocking findings |
+| after merge | DES-009, with its rejoin decided | smari | 2026-12-22 | in conversation: "I approve des 9" |
 
 ## Hand-off
 
-**2026-12-23, closed: the stage passed.** Round 3, which smari allowed, passed with no blocking findings. Its advisory findings are fixed, and not reviewed. Every item the stage changed is now `proposed`, for smari's approval.
+**2026-12-22, closed: the stage passed.** Round 3, which smari allowed, passed with no blocking findings. Its advisory findings are fixed, and not reviewed. Every item the stage changed is now `proposed`, for smari's approval.
 
 The earlier hand-off below is kept as the record.
 
-**2026-12-23, to smari, after pre-development round 2.** Round 2 verified PDA1-1, PDA1-2 and PDB1-1 to PDB1-3, and raised three blocking findings, PDA2-1, PDA2-2 and PDB2-1. Each is fixed, but no reviewer has seen the fixes, so the stage stops here as AGENTS.md requires.
+**2026-12-22, to smari, after pre-development round 2.** Round 2 verified PDA1-1, PDA1-2 and PDB1-1 to PDB1-3, and raised three blocking findings, PDA2-1, PDA2-2 and PDB2-1. Each is fixed, but no reviewer has seen the fixes, so the stage stops here as AGENTS.md requires.
 
 - **What was tried:** two rounds with two reviewers each, all four lenses. Round 1 found 6 blocking findings; round 2 verified them and found 3.
 - **What is open:** the three fixes, not reviewed. They touch DES-009 (Serving lease, step 2 and step 5), DES-001 (Settings) and TST-009 U-22.
@@ -216,10 +216,10 @@ The earlier hand-off below is kept as the record.
 
 ## Outcome
 
-**Pre-development,** approved by smari on 2026-12-23 and merged as pull request #8. The product stage merged as pull request #6.
+**Pre-development,** approved by smari on 2026-12-22 and merged as pull request #8. The product stage merged as pull request #6.
 
 - Changed and approved: REQ-021, REQ-009, PRD-001; ARCH-001, ADR-007, ADR-023, DES-001, DES-002, DES-005, DES-007, DES-009, DES-010, UX-002, GUIDE-002, TST-001, TST-002, TST-007, TST-009, TST-010, TST-014.
 - No code. PLAN-001 steps 8, 9, 12, 13 and 14 build these behaviours.
 - In the backlog: TST-014 P-12 to P-16, waiting for the AWS setup.
 
-**After the merge, 2026-12-23.** smari answered DES-009's open question: a member that lost its data directory rejoins on its own, with no operator action, as UX-002 and GUIDE-002 already say. smari approved DES-009 with that change the same day. The validator passes, and the CR is done. No CRs raised.
+**After the merge, 2026-12-22.** smari answered DES-009's open question: a member that lost its data directory rejoins on its own, with no operator action, as UX-002 and GUIDE-002 already say. smari approved DES-009 with that change the same day. The validator passes, and the CR is done. No CRs raised.

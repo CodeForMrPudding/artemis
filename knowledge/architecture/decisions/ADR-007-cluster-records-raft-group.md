@@ -5,7 +5,7 @@ title: Keep the cluster's own records in one dedicated Raft group
 status: approved
 owner: smari
 created: 2026-12-16
-decided: 2026-12-23
+decided: 2026-12-22
 links:
   requirements: [REQ-001, REQ-011, REQ-012, REQ-014, REQ-016, REQ-017]
   decisions: [ADR-002, ADR-005, ADR-008, ADR-011, ADR-012, ADR-013, ADR-016, ADR-018, ADR-019, ADR-023]
