@@ -138,6 +138,19 @@ class MonitoringPortTest {
         assertEquals(404, PortClient.send(port, PortClient.request("POST", "/other")).status());
     }
 
+    // TST-011 U-15; UX-002: each path has one format, whatever a client asks for.
+    @Test
+    void answersWhateverFormatAClientAccepts() throws IOException {
+        for (String accept : List.of("text/plain", "text/plain;version=0.0.4", "text/html", "application/json",
+                "application/openmetrics-text;version=1.0.0,text/plain;q=0.5", "*/*", "nonsense")) {
+            for (String path : List.of("/metrics", "/health/live", "/health/ready")) {
+                assertEquals(PortClient.get(port, path).status(),
+                        PortClient.send(port, "GET " + path + " HTTP/1.1\r\nHost: node\r\nAccept: " + accept
+                                + "\r\n\r\n").status(), path + " for " + accept);
+            }
+        }
+    }
+
     // TST-011 U-15 and S-2: a body is refused, and nothing of a request reaches the log.
     @Test
     void refusesABodyAndLogsNothingOfARequest() throws Exception {

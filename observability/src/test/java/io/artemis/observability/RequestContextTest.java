@@ -78,6 +78,7 @@ class RequestContextTest {
         }
     }
 
+    // TST-011 U-6, REQ-015 AC2: a pooled thread keeps nothing of the request before.
     @Test
     void givesTheThreadBackItsContext() {
         RequestContext outer = new RequestContext("outer", "t", "s", true);

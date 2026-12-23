@@ -199,6 +199,7 @@ class LogLineTest {
         }
     }
 
+    // TST-011 U-7, REQ-015 AC2: a cause that leads back to itself ends.
     @Test
     void writesAnExceptionThatCausesItself() {
         Exception a = new Exception("a");
@@ -211,6 +212,7 @@ class LogLineTest {
         }
     }
 
+    // TST-011 U-5, REQ-015 AC2: a log call never fails its caller.
     @Test
     void logsAValueThatCannotBeShown() {
         Object broken = new Object() {

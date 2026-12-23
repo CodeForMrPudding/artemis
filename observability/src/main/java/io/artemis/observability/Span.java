@@ -2,8 +2,9 @@ package io.artemis.observability;
 
 /**
  * One span of a trace, from its start to {@link #end}. For a request that is not sampled it is an object
- * that does nothing and is shared. Its attributes are the fixed ones of DES-011, so no key, vector or
- * statement gets into a trace. A thread other than the one that started it may use it.
+ * that does nothing and is shared. The names of its attributes are the fixed ones of DES-011. Their text
+ * is the caller's: give only ids and codes, never a key, a vector or part of a statement. A thread other
+ * than the one that started it may use it.
  */
 public interface Span {
 

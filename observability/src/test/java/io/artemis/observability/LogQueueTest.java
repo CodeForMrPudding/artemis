@@ -241,6 +241,73 @@ class LogQueueTest {
         }
     }
 
+    // TST-011 U-9: the reason is never lost, also when standard output is blocked.
+    @Test
+    void writesAFailedStartToStandardErrorWhenTheOutputIsBlocked() {
+        ByteArrayOutputStream error = new ByteArrayOutputStream();
+        try (TestLog log = TestLog.withNode(Level.INFO)) {
+            log.out.block();
+            Logs.startFailed(log.queue, new PrintStream(error, true, StandardCharsets.UTF_8), null, "the reason",
+                    null);
+            JsonNode line = TestLog.JSON.readTree(error.toString(StandardCharsets.UTF_8));
+            assertEquals("the reason", line.get("message").asString());
+            assertEquals("node-1", line.get("node").asString());
+        }
+    }
+
+    /** Writes half of the first bytes it gets and then throws {@code failure}; after that it works. */
+    private static OutputStream failingOnce(ByteArrayOutputStream bytes, Throwable failure) {
+        AtomicBoolean failed = new AtomicBoolean();
+        return new OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                write(new byte[] {(byte) b}, 0, 1);
+            }
+
+            @Override
+            public void write(byte[] b, int off, int len) throws IOException {
+                boolean fails = failed.compareAndSet(false, true);
+                synchronized (bytes) {
+                    bytes.write(b, off, fails ? len / 2 : len);
+                }
+                if (fails && failure instanceof IOException e) {
+                    throw e;
+                } else if (fails) {
+                    throw (Error) failure;
+                }
+            }
+        };
+    }
+
+    // DES-011 Logs: a line never breaks another. The torn half stands alone, and the line comes whole.
+    @Test
+    void writesAWholeLineAfterATornOne() throws Exception {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (LogQueue queue = new LogQueue(failingOnce(bytes, new IOException("no space")), System::nanoTime)) {
+            queue.node("n");
+            queue.add(LogLine.own(0, Level.INFO, LogQueueTest.class, null, "kept", java.util.Map.of(), null));
+            await(() -> queue.waitingLines() == 0);
+            List<String> lines = bytes.toString(StandardCharsets.UTF_8).lines().toList();
+            assertEquals(2, lines.size(), lines.toString());
+            assertEquals("kept", TestLog.JSON.readTree(lines.getLast()).get("message").asString());
+        }
+    }
+
+    // DES-011 Failure handling: an error in the writer costs the lines it held, counted, and never the writer.
+    @Test
+    void goesOnAfterAnErrorInTheWriter() throws Exception {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (LogQueue queue = new LogQueue(failingOnce(bytes, new OutOfMemoryError("made up")), System::nanoTime)) {
+            queue.node("n");
+            queue.add(LogLine.own(0, Level.INFO, LogQueueTest.class, null, "lost", java.util.Map.of(), null));
+            await(() -> queue.waitingLines() == 0);
+            assertEquals(1, queue.dropped(INFO, LINES));
+            queue.add(LogLine.own(0, Level.INFO, LogQueueTest.class, null, "next", java.util.Map.of(), null));
+            await(() -> queue.waitingLines() == 0);
+            assertTrue(bytes.toString(StandardCharsets.UTF_8).contains("\"message\":\"next\""));
+        }
+    }
+
     // DES-011 Failure handling: an output that fails keeps the lines waiting, and is tried again.
     @Test
     void triesAgainWhenTheOutputFails() throws Exception {

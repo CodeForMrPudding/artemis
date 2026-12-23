@@ -184,6 +184,7 @@ class SpansTest {
         return metadata;
     }
 
+    // TST-011 U-11, REQ-008 AC2: the form of a request id, and the operations of the catalogue.
     @Test
     void refusesARequestThatIsNotOfItsForm() {
         try (RecordedSpans traces = new RecordedSpans(1, () -> 0.5)) {
@@ -194,6 +195,7 @@ class SpansTest {
         }
     }
 
+    // TST-011 U-10, REQ-015 AC3: a span belongs to a request.
     @Test
     void startsNothingOutsideARequest() {
         try (RecordedSpans traces = new RecordedSpans(1, () -> 0.5)) {

@@ -17,23 +17,35 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Starts the node: settings, log and metrics, then the monitoring port (DES-001 Start-up, as far as it is
- * built). A start that fails writes why and ends the process with status 1. At the end the node closes
- * first, and the log is written out last (DES-011 Logs).
+ * built). A start that fails, for whatever reason, writes why and ends the process with status 1. At the
+ * end the node closes first, and the log is written out last (DES-011 Logs).
  */
 public class Application {
 
     private static final Logger LOG = LoggerFactory.getLogger(Application.class);
 
+    private static volatile boolean started;
+    private static volatile boolean failed;
+
     public static void main(String[] args) {
+        Thread.setDefaultUncaughtExceptionHandler((thread, e) ->
+                LOG.error("A thread ended because nothing caught an error. This is a fault in Artemis: report it "
+                        + "with this line.", e));
         ApplicationContext context = Micronaut.build(args).mainClass(Application.class).build();
+        // Before the start, so a stop signal during it does not lose the lines that wait.
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> stop(context), "shutdown"));
         try {
             start(context);
-        } catch (RuntimeException e) {
-            reportFailure(e);
-            context.close();
-            System.exit(1);
+            started = true;
+        } catch (Throwable e) {
+            failed = true;
+            try {
+                reportFailure(e);
+                context.close();
+            } finally {
+                System.exit(1);
+            }
         }
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> stop(context), "shutdown"));
     }
 
     private static void start(ApplicationContext context) {
@@ -50,18 +62,25 @@ public class Application {
         LOG.info("The monitoring port {} is open", monitoring.portNumber());
     }
 
-    private static void reportFailure(RuntimeException e) {
+    private static void reportFailure(Throwable e) {
         InvalidSettingException setting = causeOf(e, InvalidSettingException.class);
         if (setting != null) {
             Logs.startFailed("Invalid setting value", setting.getMessage(), null);
         } else {
-            Logs.startFailed(null, "The node could not start", e);
+            Logs.startFailed(null, "The node could not start. The field 'error' shows where it failed; "
+                    + "fix the cause, then restart.", e);
         }
     }
 
     /** One ordered sequence in one hook: hooks run side by side, and the last lines must not be lost. */
     private static void stop(ApplicationContext context) {
+        if (failed) {
+            return;
+        }
         try {
+            if (!started) {
+                return;
+            }
             context.getBean(NodeReadiness.class).publish(Readiness.Answer.notReady("shutting down"));
             context.close();
             LOG.info("The node has stopped");

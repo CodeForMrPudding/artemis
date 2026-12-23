@@ -209,8 +209,17 @@ class SpanQueueTest {
         }
     }
 
+    // TST-011 U-12, REQ-016 AC3: no user name, password or query, also where the password holds ? or #.
     @Test
     void showsAnEndpointWithoutItsSecrets() {
+        assertEquals("http://…", TraceEndpoint.withoutSecrets("http://user:pa?ss@host:4318"));
+        assertEquals("http://…", TraceEndpoint.withoutSecrets("http://user:pa#ss@host:4318"));
+        assertEquals("http://…", TraceEndpoint.withoutSecrets("http://user:12?x@host"));
+        assertEquals("http://…", TraceEndpoint.withoutSecrets("http://user:p\n?\nss@host"));
+        assertEquals("…", TraceEndpoint.withoutSecrets("user:pa?ss@host"));
+        assertEquals("host", TraceEndpoint.withoutSecrets("user:pa://ss@host"));
+        assertEquals("http://host", TraceEndpoint.withoutSecrets("http://user:pa/ss@host"));
+        assertEquals("https://host/p", TraceEndpoint.withoutSecrets("https://host/p?\nkey=x"));
         assertEquals("https://host:4318/p", TraceEndpoint.withoutSecrets("https://host:4318/p?key=x#y"));
         assertEquals("https://host/p", TraceEndpoint.withoutSecrets("https://u:p@host/p?a=b"));
         assertEquals("ftp://host", TraceEndpoint.withoutSecrets("ftp://u:p@w@host"));

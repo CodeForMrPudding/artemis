@@ -96,12 +96,13 @@ public final class Spans implements AutoCloseable {
     }
 
     static SpanExporter exporter(String endpoint) {
-        URI uri = URI.create(endpoint);
+        String url = TraceEndpoint.withLowerCaseScheme(endpoint);
+        URI uri = URI.create(url);
         String path = uri.getRawPath();
         String target = path == null || path.isEmpty() || path.equals("/")
                 ? uri.getScheme() + "://" + uri.getRawAuthority() + "/v1/traces"
                         + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery())
-                : endpoint;
+                : url;
         // No retry: a batch gets 10 s in all, and what fails is counted (DES-011).
         return OtlpHttpSpanExporter.builder().setEndpoint(target).setTimeout(SpanQueue.TIMEOUT)
                 .setConnectTimeout(SpanQueue.TIMEOUT).setRetryPolicy(null).build();

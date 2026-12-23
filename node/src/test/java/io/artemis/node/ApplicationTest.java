@@ -130,6 +130,41 @@ class ApplicationTest {
         }
     }
 
+    // DES-011 Logs, REQ-015 AC2: an exception that nothing catches is a line of JSON, without its message.
+    @Test
+    void logsAThreadThatEndsWithAnException() throws Exception {
+        Process node = start(Map.of("ARTEMIS_MONITORING_PORT", String.valueOf(NodeTest.freePort())));
+        try {
+            send(node, "crash");
+            String out = read(node.getInputStream());
+            assertEquals("", read(node.getErrorStream()));
+            assertEquals(0, node.waitFor());
+            assertEquals(1, out.lines().filter(l -> "ERROR".equals(member(l, "level"))
+                    && "crashing".equals(member(l, "thread")) && l.contains("IllegalStateException")).count(), out);
+            assertFalse(out.contains("marker"));
+        } finally {
+            node.destroyForcibly();
+        }
+    }
+
+    // TST-011 U-9: an error that is not an exception also ends the start, with its reason in the log.
+    @Test
+    void stopsOnAnErrorAtStart() throws Exception {
+        Process node = start(Map.of("ARTEMIS_MONITORING_PORT", String.valueOf(NodeTest.freePort())),
+                "-test.start-error=true");
+        try {
+            assertTrue(node.waitFor(20, TimeUnit.SECONDS), "the process goes on");
+            String out = read(node.getInputStream());
+            assertEquals(1, node.exitValue());
+            assertEquals(1, out.lines().filter(l -> "ERROR".equals(member(l, "level"))
+                    && l.contains("NoClassDefFoundError")).count(), out);
+            assertEquals("", read(node.getErrorStream()));
+            assertFalse(out.contains("marker"));
+        } finally {
+            node.destroyForcibly();
+        }
+    }
+
     private static void assertRefused(Process node, String message, boolean hasNode) throws Exception {
         try {
             // Read both ends at once; neither may fill while the other is read.

@@ -87,7 +87,7 @@ A case runs at the earliest step where every module it uses exists, and that ste
 | TST-009 F-1 to F-3 | the client API | 13 |
 | TST-012 I-1, F-1, F-2 | `api`, `metadata` | 13 |
 | TST-011 I-1, I-3, F-1 to F-3 | every module, and requests across nodes | 13 |
-| TST-011 S-1, UC-1; P-1 under load; S-2 and S-4 with requests; U-11 on the two ports | `api`, `query` | 13 |
+| TST-011 S-1, UC-1; P-1 under load; S-2 and S-4 with requests; U-10 and U-11 on the two ports | `api`, `query` | 13 |
 | TST-011 U-14, the certificate that ends; U-15, joining and shutdown | `security`, `metadata`, `api` | 13 |
 | TST-002 I-1 | the history checker of TST-014 | 14 |
 

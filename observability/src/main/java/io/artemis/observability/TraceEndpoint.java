@@ -29,14 +29,29 @@ final class TraceEndpoint {
         return value.toLowerCase(Locale.ROOT).startsWith("https:");
     }
 
-    /** The endpoint for a log line: without user name, password, query and fragment, also when it is not valid. */
+    /** The endpoint as the exporter takes it, which knows the scheme in lower case only. */
+    static String withLowerCaseScheme(String value) {
+        int end = value.indexOf(':');
+        return value.substring(0, end).toLowerCase(Locale.ROOT) + value.substring(end);
+    }
+
+    /**
+     * The endpoint for a log line: without user name, password, query and fragment, also when it is not
+     * valid. An {@code @} after a {@code ?} or {@code #} may end a password that holds one, so then
+     * nothing after the scheme is shown.
+     */
     static String withoutSecrets(String value) {
-        String shown = value.replaceFirst("[?#].*$", "");
-        int at = shown.lastIndexOf('@');
-        if (at < 0) {
-            return shown;
+        int scheme = value.indexOf("://");
+        String start = scheme >= 0 && value.substring(0, scheme).matches("[A-Za-z][A-Za-z0-9+.-]*")
+                ? value.substring(0, scheme + 3) : "";
+        String rest = value.substring(start.length());
+        int end = 0;
+        while (end < rest.length() && rest.charAt(end) != '?' && rest.charAt(end) != '#') {
+            end++;
         }
-        int scheme = shown.indexOf("://");
-        return (scheme >= 0 && scheme < at ? shown.substring(0, scheme + 3) : "") + shown.substring(at + 1);
+        if (rest.indexOf('@', end) >= 0) {
+            return start + "…";
+        }
+        return start + rest.substring(rest.lastIndexOf('@') + 1, end);
     }
 }

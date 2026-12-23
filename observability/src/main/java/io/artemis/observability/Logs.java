@@ -51,7 +51,8 @@ public final class Logs {
 
     /**
      * Writes why the node did not start, and everything that waits. Before {@link #bind} the line goes to
-     * standard error at once; after it, through the queue.
+     * standard error at once; after it, through the queue, and to standard error when the queue cannot
+     * write it in time.
      *
      * @param event the event of UX-002 "Log messages", or null when it is none of them
      * @param error the exception, whose class and stack are written but not its message; or null
@@ -64,17 +65,31 @@ public final class Logs {
             Throwable error) {
         LogLine line = LogLine.own(System.currentTimeMillis(), Level.ERROR, Logs.class, event, message, Map.of(),
                 error);
-        if (queue != null && queue.hasNode()) {
-            queue.add(line);
-        } else {
-            StringBuilder text = new StringBuilder();
-            line.writeTo(text, null);
-            standardError.writeBytes(text.toString().getBytes(StandardCharsets.UTF_8));
-            standardError.flush();
+        if (queue == null || !queue.hasNode()) {
+            writeTo(standardError, line, null);
+            if (queue != null) {
+                queue.flush(END_LIMIT);
+            }
+            return;
         }
-        if (queue != null) {
-            queue.flush(END_LIMIT);
+        boolean taken = queue.add(line);
+        if (queue.flush(END_LIMIT) > 0 || !taken) {
+            // Standard error may be blocked too, so another thread writes, and the process ends without it.
+            Thread last = Thread.ofPlatform().name("log-last").daemon()
+                    .start(() -> writeTo(standardError, line, queue.node()));
+            try {
+                last.join(END_LIMIT);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
+    }
+
+    private static void writeTo(PrintStream standardError, LogLine line, String node) {
+        StringBuilder text = new StringBuilder();
+        line.writeTo(text, node);
+        standardError.writeBytes(text.toString().getBytes(StandardCharsets.UTF_8));
+        standardError.flush();
     }
 
     /**

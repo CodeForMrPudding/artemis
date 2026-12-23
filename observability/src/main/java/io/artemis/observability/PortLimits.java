@@ -89,7 +89,11 @@ final class PortLimits {
         pipeline.addAfter(codec, null, new Requests(arrival));
     }
 
-    /** Sees the raw bytes: closes the connection when a request does not end in time, or nothing moves. */
+    /**
+     * Sees the raw bytes: closes the connection when a request does not end in time, or nothing moves.
+     * When a client sends the start of a request together with the end of the one before, its time runs
+     * from its next bytes. The limit of a quiet connection then keeps it under 4 s in all.
+     */
     private static final class Arrival extends ChannelInboundHandlerAdapter {
 
         private boolean arriving;
@@ -157,6 +161,8 @@ final class PortLimits {
                     refuse(context, refusal);
                     return;
                 }
+                // Each path has one format (UX-002). Micronaut would answer 406 to a client that names another.
+                request.headers().remove(HttpHeaderNames.ACCEPT);
             }
             if (message instanceof LastHttpContent) {
                 arrival.complete();

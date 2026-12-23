@@ -145,6 +145,41 @@ class MetersTest {
         assertEquals(5, Scrape.of(meters).value("artemis_math_fallbacks_total"));
     }
 
+    // TST-011 U-8, U-12, U-18; REQ-015 AC1: the registry alone would let the sources be collected.
+    @Test
+    void readsEverySourceAfterACollection() throws InterruptedException {
+        AtomicLong count = new AtomicLong(1);
+        meters.counterFrom("artemis_math_fallbacks_total", () -> count.get());
+        meters.gauge("artemis_replica_rows", () -> count.get(), "shard", "1");
+        var before = Scrape.of(meters).series().keySet();
+        var canary = new java.lang.ref.WeakReference<>(new Object());
+        for (int i = 0; i < 100 && canary.get() != null; i++) {
+            System.gc();
+            Thread.sleep(10);
+        }
+        assertEquals(null, canary.get(), "no collection ran");
+        count.set(101);
+        Scrape after = Scrape.of(meters);
+        assertEquals(101, after.value("artemis_math_fallbacks_total"));
+        assertEquals(101, after.value("artemis_replica_rows{shard=\"1\"}"));
+        assertTrue(after.series().keySet().containsAll(before), "a series of the process is gone");
+    }
+
+    // DES-011 Failure handling: a counter must not fall or vanish, so its last value stays.
+    @Test
+    void keepsTheLastValueOfACounterThatThrows() {
+        AtomicLong count = new AtomicLong(7);
+        meters.counterFrom("artemis_math_fallbacks_total", () -> {
+            if (count.get() < 0) {
+                throw new IllegalStateException("marker-key-9");
+            }
+            return count.get();
+        });
+        assertEquals(7, Scrape.of(meters).value("artemis_math_fallbacks_total"));
+        count.set(-1);
+        assertEquals(7, Scrape.of(meters).value("artemis_math_fallbacks_total"));
+    }
+
     // TST-011 U-2; DES-011 Failure handling: the series is left out, and logged once an hour.
     @Test
     void leavesOutAGaugeThatThrows() {

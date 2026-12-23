@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,8 +43,9 @@ final class LogLine {
     private record Value(String text, boolean plain) {
     }
 
-    /** One exception of the error: how it hangs on the one before it, its class, and its own frames. */
-    private record Part(String prefix, String indent, String className, StackTraceElementProxy[] frames, int own) {
+    /** One exception of the error: how it hangs on the one before it, its class, its own frames, and how many
+     * more it shares with the one it caused. The shared ones are not kept, so the queue's limit counts all. */
+    private record Part(String prefix, String indent, String className, StackTraceElementProxy[] frames, int shared) {
     }
 
     private final long timeMillis;
@@ -77,7 +79,7 @@ final class LogLine {
             sum += Utf8Cut.length(field.getKey()) + Utf8Cut.length(field.getValue().text());
         }
         for (Part part : error) {
-            sum += (long) FRAME_BYTES * part.own();
+            sum += (long) FRAME_BYTES * part.frames().length;
         }
         this.bytes = sum;
     }
@@ -185,7 +187,7 @@ final class LogLine {
         while (current != null) {
             StackTraceElementProxy[] frames = current.getStackTraceElementProxyArray();
             int own = frames.length - Math.min(frames.length, Math.max(0, current.getCommonFrames()));
-            parts.add(new Part(hangs, indent, current.getClassName(), frames, own));
+            parts.add(new Part(hangs, indent, current.getClassName(), Arrays.copyOf(frames, own), frames.length - own));
             for (IThrowableProxy suppressed : current.getSuppressed()) {
                 addParts(parts, suppressed, "Suppressed: ", indent + "\t");
             }
@@ -250,13 +252,11 @@ final class LogLine {
         for (Part part : error) {
             text.append(text.isEmpty() ? "" : "\n").append(part.indent()).append(part.prefix())
                     .append(part.className());
-            for (int i = 0; i < part.own(); i++) {
-                text.append('\n').append(part.indent()).append("\tat ")
-                        .append(part.frames()[i].getStackTraceElement());
+            for (StackTraceElementProxy frame : part.frames()) {
+                text.append('\n').append(part.indent()).append("\tat ").append(frame.getStackTraceElement());
             }
-            if (part.own() < part.frames().length) {
-                text.append('\n').append(part.indent()).append("\t... ")
-                        .append(part.frames().length - part.own()).append(" more");
+            if (part.shared() > 0) {
+                text.append('\n').append(part.indent()).append("\t... ").append(part.shared()).append(" more");
             }
         }
         return text.toString();

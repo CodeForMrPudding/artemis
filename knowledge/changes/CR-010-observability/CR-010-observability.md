@@ -22,8 +22,8 @@ links:
   plans: [PLAN-001]
   pipelines: []
   changes: [CR-008, CR-009]
-  code: []
-  tests: []
+  code: [math/build.gradle.kts, math/src/main/java/io/artemis/math/Kernels.java, node/build.gradle.kts, node/src/main/java/io/artemis/node/Application.java, node/src/main/java/io/artemis/node/ClusterConfiguration.java, node/src/main/java/io/artemis/node/NodeFactory.java, node/src/main/java/io/artemis/node/NodeReadiness.java, node/src/main/resources/logback.xml, observability/build.gradle.kts, observability/src/main/java/io/artemis/observability/Counter.java, observability/src/main/java/io/artemis/observability/EmptyErrorBody.java, observability/src/main/java/io/artemis/observability/Histogram.java, observability/src/main/java/io/artemis/observability/InvalidSettingException.java, observability/src/main/java/io/artemis/observability/LogAppender.java, observability/src/main/java/io/artemis/observability/LogLine.java, observability/src/main/java/io/artemis/observability/LogQueue.java, observability/src/main/java/io/artemis/observability/Logs.java, observability/src/main/java/io/artemis/observability/Meters.java, observability/src/main/java/io/artemis/observability/MetricCatalogue.java, observability/src/main/java/io/artemis/observability/MetricsPage.java, observability/src/main/java/io/artemis/observability/MetricsText.java, observability/src/main/java/io/artemis/observability/MonitoringConfiguration.java, observability/src/main/java/io/artemis/observability/MonitoringController.java, observability/src/main/java/io/artemis/observability/MonitoringServer.java, observability/src/main/java/io/artemis/observability/NodeIdentity.java, observability/src/main/java/io/artemis/observability/ObservabilityConfiguration.java, observability/src/main/java/io/artemis/observability/ObservabilityFactory.java, observability/src/main/java/io/artemis/observability/PortLimits.java, observability/src/main/java/io/artemis/observability/RareLog.java, observability/src/main/java/io/artemis/observability/Readiness.java, observability/src/main/java/io/artemis/observability/Registration.java, observability/src/main/java/io/artemis/observability/RequestContext.java, observability/src/main/java/io/artemis/observability/Span.java, observability/src/main/java/io/artemis/observability/SpanAttribute.java, observability/src/main/java/io/artemis/observability/SpanKind.java, observability/src/main/java/io/artemis/observability/SpanQueue.java, observability/src/main/java/io/artemis/observability/Spans.java, observability/src/main/java/io/artemis/observability/TraceEndpoint.java, observability/src/main/java/io/artemis/observability/Utf8Cut.java, settings.gradle.kts]
+  tests: [math/src/test/java/io/artemis/math/KernelsMetricsTest.java, node/src/test/java/io/artemis/node/ApplicationTest.java, node/src/test/java/io/artemis/node/NodeForTest.java, node/src/test/java/io/artemis/node/NodeReadinessTest.java, node/src/test/java/io/artemis/node/NodeTest.java, node/src/test/resources/logback-test.xml, observability/src/test/java/io/artemis/observability/Bench.java, observability/src/test/java/io/artemis/observability/CapturedLogs.java, observability/src/test/java/io/artemis/observability/LogLineTest.java, observability/src/test/java/io/artemis/observability/LogQueueTest.java, observability/src/test/java/io/artemis/observability/MetersTest.java, observability/src/test/java/io/artemis/observability/MonitoringPortTest.java, observability/src/test/java/io/artemis/observability/PortBenchmark.java, observability/src/test/java/io/artemis/observability/PortClient.java, observability/src/test/java/io/artemis/observability/RareLogTest.java, observability/src/test/java/io/artemis/observability/RecordedSpans.java, observability/src/test/java/io/artemis/observability/RequestBenchmark.java, observability/src/test/java/io/artemis/observability/RequestContextTest.java, observability/src/test/java/io/artemis/observability/Scrape.java, observability/src/test/java/io/artemis/observability/SettingsTest.java, observability/src/test/java/io/artemis/observability/SpanQueueTest.java, observability/src/test/java/io/artemis/observability/SpansTest.java, observability/src/test/java/io/artemis/observability/TestLog.java, observability/src/test/resources/logback-test.xml]
 ---
 
 ## Request
@@ -110,7 +110,11 @@ Files are under `observability/src/main/java/io/artemis/observability/` unless n
 - **Label values that no design lists.** The `reason` of `artemis_peer_messages_refused_total` names the checks of DES-010 and DES-007: `wrong_cluster`, `not_member`, `old_start`, `bad_start`, `old_records`, `too_large`, `queue_full`, `wrong_sender`, `wrong_epoch`, `bad_message`. Its `kind` is the kind of connection. Steps 7 and 8 may change the list.
 - **Log lines wait for the node id,** since every line must carry it. A start that fails writes them out without it.
 - **A failing output:** the lines stay in the queue and are tried again each second, so drops keep the design's three reasons. Lines not written after the 2 s at the end count as `lines`.
-- **Spans have fixed names and attributes** (`SpanKind`, `SpanAttribute`), so no key, vector or statement can become one.
+- **After a failed write** the queue starts a new line and writes its batch again, since the output does not say how much it took. A torn line may stand before it, and a line may come twice. None is lost or joined to another.
+- **Spans have fixed names, and attributes with fixed names** (`SpanKind`, `SpanAttribute`). An attribute's text is the caller's, so callers give only ids and codes. The reviews of steps 7 to 13 check it.
+- **A trace endpoint with `@` after a `?` or `#`** is logged as `http://…`: that may be a password that holds one of the two. The value itself is a legal URL, so it is accepted.
+- **The monitoring port ignores `Accept`,** since each path has one format (UX-002).
+- **A client that sends two requests in one piece** gets up to 4 s for the second instead of 2 s. The limit on quiet connections bounds it.
 - **The trace endpoint** without a path gets OTLP's standard path `/v1/traces`. A failed batch is not sent again; it is dropped and counted.
 - **A request id** may use base32 letters of either case. DES-001 does not say which; step 13 decides.
 - **Errors of the monitoring port** have no body. Micronaut's own page repeats the path that the client sent. A body gets 413, headers above the limit 431, and what is not HTTP 400.
@@ -122,6 +126,7 @@ Files are under `observability/src/main/java/io/artemis/observability/` unless n
 |---|---|---|
 | F-1 to F-3, I-1, I-3 | PLAN-001 moves them | 13 |
 | U-6 and U-11, their part between nodes | They need calls between nodes and the two ports. Here: threads, and reading and writing the metadata | 7 and 13 |
+| U-10, a client's `traceparent` with the sampled flag; U-11, keys from a client or a node that is no member | They need the ports. Here: `startRequest` takes no such value, and `readFromMember` is the only way in | 7 and 13 |
 | U-14, the certificate that ends | Needs `security` and the timer of `node`. Here: each answer is served and logged once | 13 |
 | U-15, the port opens before the node joins and closes last | Needs joining | 13 |
 | U-18, values from real inserts and searches | Needs `index`, `replication` and `query`. Here: values the test publishes | 5, 8 and 12 |
@@ -133,14 +138,14 @@ Files are under `observability/src/main/java/io/artemis/observability/` unless n
 **Carried to later steps:**
 
 - **Step 5** (`index`): U-18 with real inserts, a full tail, index memory and vectors on disk.
-- **Step 7** (`transport`): U-6 and U-11, the request id and `traceparent` on every call between nodes, read only from members.
+- **Step 7** (`transport`): U-6 and U-11, the request id and `traceparent` on every call between nodes, read only from members. gRPC and Netty log through `java.util.logging` and SLF4J: this step decides how the first reaches the JSON log (Open questions).
 - **Step 8** (`replication`): U-18 with held writes and reads without a lease.
 - **Step 12** (`query`): U-18 with hedged searches.
-- **Step 13** (`api` and the node): the real states of `Readiness`, the certificate timer, the port's order at start and shutdown, the node id's rule (`node-1` only for a one-node cluster in development mode, else "Node id missing"), F-1 to F-3, I-1, I-3, S-1, UC-1, P-1 under load, and the rest of U-6, U-11, U-14, U-15, S-2 and S-4.
+- **Step 13** (`api` and the node): the real states of `Readiness`, the certificate timer, the port's order at start and shutdown, `Kernels.publish(Meters)`, called when `node` makes `Kernels`, so the two metrics of `math` have values; the node id's rule (`node-1` only for a one-node cluster in development mode, else "Node id missing"), F-1 to F-3, I-1, I-3, S-1, UC-1, P-1 under load, and the rest of U-6, U-10, U-11, U-14, U-15, S-2 and S-4.
 
 **Traces to:** REQ-015 AC1 to AC6, REQ-008 AC2, REQ-014 AC7, REQ-016 AC3, REQ-020 AC2 and REQ-021 AC2, through DES-011.
 
-**Risk and rollback.** `node` changes how it logs and which port it opens; nothing else runs in it yet. Rolling back removes the module and restores the two files of `node`.
+**Risk and rollback.** `node` changes how it logs and which port it opens; nothing else runs in it yet. Rolling back reverts the commits of this branch: the module, `Kernels.publish` with its test and build file, and the changes to `node`.
 
 ## Open questions
 
@@ -155,7 +160,9 @@ Files are under `observability/src/main/java/io/artemis/observability/` unless n
   - **Why.** The first-stage compiler of Java gives up on `Kernel256`'s methods: "out of virtual registers". They then seem to miss the profile that the optimizing compiler needs. Timing at start decides who is hit.
   - **Evidence.** A probe in U-17's order was slow in 8 of 8 runs, and the 4 that recorded compiler failures all had them. With `-XX:-TieredCompilation`, 3 of 3 runs were fast, at 52 to 69 ns.
   - **Until it is fixed,** `gradlew.bat build` can fail in U-17. The test is right and stays as it is. This CR's change to `math` does not touch the kernels.
-  - **Recommended:** a bug-fix CR next, before step 4. It would split each kernel into smaller methods, so that the first stage can compile them.
+  - **Answered by smari on 2026-12-23:** "yes, fix the kernel defect in its own CR next". That is CR-011, before step 4.
+
+- (smari) **Lines of `java.util.logging`** go to standard error as plain text, not as JSON. The JDK and OpenTelemetry use it, and gRPC will from step 7. OpenTelemetry's exporter is silenced here, since "Traces dropped" says the same. Recommended: allow SLF4J's bridge `jul-to-slf4j` in ADR-015, in the small CR for DES-011.
 
 DES-011 keeps its own questions: its proposed numbers and budgets, the client's `traceparent`, and a setting for the port's address.
 
@@ -168,6 +175,16 @@ DES-011 keeps its own questions: its proposed numbers and budgets, the client's 
 | 1 | intake | requirement-fit | I1-3 to I1-7: the server on 8080 today; what stands in for a request in P-1; nothing told later steps what they owe; `math`'s benchmarks not rerun; TST-011's own P-2 point dropped | DES-011; TST-011; TST-003; PLAN-001 | advisory | Fixed: one server on the monitoring port; a made-up request; Carried to later steps; the benchmarks rerun; both points measured |
 | 2 | intake | requirement-fit | I2-1: `node-1` was called the default of any one-node cluster, and the node id required everywhere from step 13; UX-002 gives the default in development mode only | UX-002 Settings; DES-001 Development mode | blocking | Fixed, not reviewed: Duties of `node` and Carried to later steps |
 | 2 | intake | requirement-fit | I2-2 to I2-6: `_max` of the process timers; the order of the shutdown; `replaceLogbackXml`; P-1's sampled and log-line budgets; vectors on disk not carried | DES-011; TST-011 | advisory | Fixed, not reviewed |
+| 1 | development | reliability, requirement-fit | D1-1: a counter read from its owner froze after a garbage collection, since Micrometer holds the source weakly | DES-011 Metrics; TST-011 U-8, U-12, U-18 | blocking | Fixed, not reviewed: `Meters` holds the source; a test forces a collection |
+| 1 | development | requirement-fit | D1-2: the three paths answered 406 to `Accept: text/plain` and others | UX-002; DES-011 The monitoring port | blocking | Fixed, not reviewed: the header is ignored; a test with seven values |
+| 1 | development | security | D1-3: a password with `?` or `#` in the trace endpoint reached the log | DES-011 Traces; REQ-016 AC3 | blocking | Fixed, not reviewed: only the scheme is shown. Such a value is not refused, because it can be a legal URL |
+| 1 | development | requirement-fit | D1-4: `HTTP://` passed the rule and then failed in the exporter | TST-011 U-17 | blocking | Fixed, not reviewed: the exporter gets the scheme in lower case |
+| 1 | development | reliability | D1-5: an `Error` at start was not reported, and the process went on running | DES-011 Logs; REQ-015 AC2 | blocking | Fixed, not reviewed: everything is caught, reported, and ends with status 1; a test on a real process |
+| 1 | development | reliability | D1-6: a counter's source that throws failed the whole render; a failed start could be lost with a blocked output; a retry joined a torn line to the next; an `Error` ended the log writer; shared frames were kept and not counted; a stop signal during start lost lines | DES-011 Logs, Failure handling | advisory | Fixed, not reviewed, each but the last two with a test |
+| 1 | development | requirement-fit | D1-7: uncaught exceptions were plain text with their message; two messages named no fix; `java.util.logging` is not bridged | DES-011 Logs; UX-002 | advisory | The first two fixed; the bridge is a new library, so it is a question for smari |
+| 1 | development | architecture-standards, requirement-fit | D1-8: the node id was not read through a settings record; tests without their case; this CR's links, rollback, claims on spans and on p95, and cases of U-10 and U-11 not listed; nothing told step 13 to call `Kernels.publish` | STD-003; AGENTS.md; TST-011 | advisory | Fixed, not reviewed |
+| 1 | development | security | D1-9: the time of a second request sent in one piece with the first starts late | DES-011 Limits | advisory | Kept, and stated under Choices: bounded at 4 s |
+| 1 | development | reliability | D1-10: texts in memory are counted by their UTF-8 length, and class names and `event` not at all | DES-011 Logs | advisory | Dismissed: DES-011 counts texts so; class names and events are constants that the lines share |
 
 ## Approvals
 
@@ -200,19 +217,22 @@ smari, 2026-12-23: "yes to both, start building the observability module". Devel
 
 **Checks, 2026-12-23,** on an Intel i5-13600K under Windows 11.
 
-- `gradlew.bat build --rerun-tasks` ran three times; the last passed: 160 tests, 64 in `observability`, none failing or skipped. The first failed in a new test here, which took a garbage collection's metric family for growth; it is fixed. The second failed in TST-003 U-17, the defect under Open questions.
+- `gradlew.bat build --rerun-tasks` ran three times before the review. The first failed in a new test here, which took a garbage collection's metric family for growth; it is fixed. The second failed in TST-003 U-17, the defect under Open questions. The third passed.
+- After the fixes of review round 1 it ran once more and passed: 168 tests, 70 in `observability` and 9 in `node`, none failing or skipped. Nine new or extended tests failed on the code before the fixes.
 - `gradlew.bat :observability:performanceTest`, each class in a fresh JVM:
 
 | Case | Budget | Measured at p95 |
 |---|---|---|
 | P-1 counter update | 50 ns | 9 ns |
-| P-1 gauge update | 50 ns | 6 ns |
-| P-1 histogram update | 200 ns | 28 ns |
-| P-1 log line on the caller | 2 µs | 280 ns |
-| P-1 request, not sampled | 5 µs | 398 ns |
-| P-1 request, sampled | 100 µs | 8.9 µs |
-| P-2 `/metrics`, 36,566 series | 110 ms | 54 ms |
-| P-2 `/health/ready` | 1 ms | 202 µs |
+| P-1 gauge update | 50 ns | 8 ns |
+| P-1 histogram update | 200 ns | 36 ns |
+| P-1 log line on the caller | 2 µs | 284 ns |
+| P-1 request, not sampled | 5 µs | 444 ns |
+| P-1 request, sampled | 100 µs | 7.9 µs |
+| P-2 `/metrics`, 36,566 series | 110 ms | 52 ms |
+| P-2 `/health/ready` | 1 ms | 182 µs |
+
+  For P-1, a sample is the mean of 64 calls, because one call is shorter than the clock can measure. The table shows the 95th percentile of the samples.
 
 - `gradlew.bat :math:performanceTest` still meets every budget of TST-003.
 

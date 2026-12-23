@@ -44,7 +44,7 @@ public final class Meters implements AutoCloseable {
     private final PrometheusMeterRegistry registry = new PrometheusMeterRegistry(PrometheusConfig.DEFAULT);
     private final Map<Series, Registered> registered = new ConcurrentHashMap<>();
     private final Map<String, Integer> shards = new ConcurrentHashMap<>();
-    private final Map<String, RareLog> failingGauges = new ConcurrentHashMap<>();
+    private final Map<String, RareLog> failingSources = new ConcurrentHashMap<>();
     private final RareLog tooManyReplicas;
     private final LongSupplier clock;
     private final JvmGcMetrics collector = new JvmGcMetrics();
@@ -56,9 +56,12 @@ public final class Meters implements AutoCloseable {
     private static final class Registered {
 
         private final Meter meter;
+        /** Held here because Micrometer holds the source of a counter weakly: a collection would end it. */
+        private final Object source;
 
-        Registered(Meter meter) {
+        Registered(Meter meter, Object source) {
             this.meter = meter;
+            this.source = source;
         }
     }
 
@@ -103,7 +106,7 @@ public final class Meters implements AutoCloseable {
 
     /**
      * A counter whose owner counts for itself, such as in a {@code LongAdder}. {@code total} gives the
-     * count since the start, never falls, and never blocks.
+     * count since the start, never falls, and never blocks. When it throws, the last value is shown.
      *
      * @throws IllegalArgumentException when the catalogue has no such counter or label value
      * @throws IllegalStateException when the series is registered already
@@ -114,8 +117,9 @@ public final class Meters implements AutoCloseable {
         List<Tag> tags = tags(family, labels);
         registered.compute(new Series(name, tags), (series, old) -> {
             refuseSecond(series, old);
-            return new Registered(FunctionCounter.builder(name, total, LongSupplier::getAsLong)
-                    .description(family.help()).tags(tags).register(registry));
+            Total source = new Total(name, total);
+            return new Registered(FunctionCounter.builder(name, source, Total::read)
+                    .description(family.help()).tags(tags).register(registry), source);
         });
     }
 
@@ -153,7 +157,7 @@ public final class Meters implements AutoCloseable {
         Registered gauge = registered.compute(series, (key, old) -> {
             refuseSecond(key, old);
             return new Registered(Gauge.builder(name, () -> read(name, source)).description(family.help())
-                    .tags(tags).register(registry));
+                    .tags(tags).register(registry), source);
         });
         String shard = family.perShard() ? tags.getFirst().getValue() : null;
         if (shard != null) {
@@ -182,10 +186,36 @@ public final class Meters implements AutoCloseable {
         try {
             return source.getAsDouble();
         } catch (RuntimeException | LinkageError e) {
-            failingGauges.computeIfAbsent(name, n -> RareLog.every(Duration.ofHours(1), clock))
-                    .log(heldBack -> LOG.atWarn().addKeyValue("metric", name).addKeyValue("held_back", heldBack)
-                            .setCause(e).log("The source of a gauge failed; its series is left out"));
+            logFailure(name, e, "The source of a gauge failed; its series is left out");
             return Double.NaN;
+        }
+    }
+
+    private void logFailure(String name, Throwable error, String message) {
+        failingSources.computeIfAbsent(name, n -> RareLog.every(Duration.ofHours(1), clock))
+                .log(heldBack -> LOG.atWarn().addKeyValue("metric", name).addKeyValue("held_back", heldBack)
+                        .setCause(error).log(message));
+    }
+
+    /** The source of a counter; when it throws, the last value stays, since a counter never falls. */
+    private final class Total {
+
+        private final String name;
+        private final LongSupplier source;
+        private volatile long last;
+
+        Total(String name, LongSupplier source) {
+            this.name = name;
+            this.source = source;
+        }
+
+        double read() {
+            try {
+                last = source.getAsLong();
+            } catch (RuntimeException | LinkageError e) {
+                logFailure(name, e, "The source of a counter failed; its last value is shown");
+            }
+            return last;
         }
     }
 

@@ -76,7 +76,13 @@ class SettingsTest {
         for (String url : List.of("", "http://collector:4318", "https://collector/v1/traces?x=1", "HTTPS://[::1]:1/")) {
             assertEquals(url, bind(ObservabilityConfiguration.class, Map.of(name, url)).traceEndpoint());
         }
-        for (String url : List.of("ftp://marker:marker@host/x?k=marker", "collector:4318", "//host", "http://",
+        // The exporter takes every endpoint that the rule takes.
+        for (String url : List.of("HTTP://collector:4318/x", "Https://collector:4318", "https://collector?x=1")) {
+            assertEquals(url, bind(ObservabilityConfiguration.class, Map.of(name, url)).traceEndpoint());
+            Spans.exporter(url).close();
+        }
+        for (String url : List.of("http://user:marker?marker@host:4318", "http://user:marker#marker@host:4318",
+                "http://user:marker?\nmarker@host", "user:marker?marker@host", "ftp://marker:marker@host/x?k=marker", "collector:4318", "//host", "http://",
                 "http:///path", "https://marker:marker@ho st", "http://host:0", "http://host:65536", "grpc://host")) {
             String message = refusal(ObservabilityConfiguration.class, name, url);
             assertTrue(message.startsWith("Setting '" + name + "' has invalid value '"), message);

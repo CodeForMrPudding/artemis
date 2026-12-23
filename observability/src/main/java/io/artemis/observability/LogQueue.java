@@ -76,6 +76,10 @@ final class LogQueue implements AutoCloseable {
         node = Objects.requireNonNull(id, "id");
     }
 
+    String node() {
+        return node;
+    }
+
     boolean hasNode() {
         return node != null;
     }
@@ -95,8 +99,12 @@ final class LogQueue implements AutoCloseable {
         dropped[index(level)][PRESSURE].increment();
     }
 
-    /** Takes the line, or drops and counts it. Never waits. */
-    void add(LogLine line) {
+    /**
+     * Takes the line, or drops and counts it. Never waits.
+     *
+     * @return whether the queue took it
+     */
+    boolean add(LogLine line) {
         int level = index(line.level());
         while (true) {
             long old = waiting.get();
@@ -116,12 +124,12 @@ final class LogQueue implements AutoCloseable {
                     if (count + 1 == WAKE_LINES) {
                         LockSupport.unpark(writer);
                     }
-                    return;
+                    return true;
                 }
                 continue;
             }
             dropped[level][reason].increment();
-            return;
+            return false;
         }
     }
 
@@ -189,19 +197,27 @@ final class LogQueue implements AutoCloseable {
             }
             int count = 0;
             long bytes = 0;
-            LogLine line;
-            while (text.length() < BATCH_CHARS && (line = lines.poll()) != null) {
-                append(text, line);
-                levels[index(line.level())]++;
-                bytes += line.bytes();
-                count++;
-            }
-            reportDrops(text);
-            if (text.isEmpty()) {
+            try {
+                LogLine line;
+                while (text.length() < BATCH_CHARS && (line = lines.poll()) != null) {
+                    levels[index(line.level())]++;
+                    bytes += line.bytes();
+                    count++;
+                    append(text, line);
+                }
+                reportDrops(text);
+                if (text.isEmpty()) {
+                    LockSupport.parkNanos(LOOK_NANOS);
+                } else {
+                    write(text.toString().getBytes(StandardCharsets.UTF_8));
+                }
+            } catch (Throwable e) {
+                // Such as no memory. These lines are lost and counted; the writer goes on, or no line comes again.
+                for (int level = 0; level < levels.length; level++) {
+                    dropped[level][LINES].add(levels[level]);
+                }
                 LockSupport.parkNanos(LOOK_NANOS);
-                continue;
             }
-            write(text.toString().getBytes(StandardCharsets.UTF_8));
             for (int level = 0; level < levels.length; level++) {
                 waitingByLevel.addAndGet(level, -levels[level]);
                 levels[level] = 0;
@@ -219,7 +235,8 @@ final class LogQueue implements AutoCloseable {
             // One line that cannot be written must not end the writer.
             text.setLength(start);
             LogLine.own(System.currentTimeMillis(), Level.ERROR, LogQueue.class, null,
-                    "A log line could not be written as JSON", Map.of(), e).writeTo(text, node);
+                    "A log line could not be written as JSON and is left out. This is a fault in Artemis: "
+                            + "report it with this line.", Map.of(), e).writeTo(text, node);
         }
     }
 
@@ -243,14 +260,23 @@ final class LogQueue implements AutoCloseable {
         }
     }
 
-    /** Writes the bytes, and tries again each second when the output fails: the lines go on waiting. */
+    /**
+     * Writes the bytes, and tries again each second when the output fails: the lines go on waiting. The
+     * output does not say how much it took, so a new try starts a new line and repeats them all: a torn
+     * line may stand before them, and a line may come twice, but none is lost or joined to another.
+     */
     private void write(byte[] bytes) {
+        boolean again = false;
         while (!closed) {
             try {
+                if (again) {
+                    out.write('\n');
+                }
                 out.write(bytes);
                 out.flush();
                 return;
             } catch (IOException e) {
+                again = true;
                 LockSupport.parkNanos(RETRY_NANOS);
             }
         }
