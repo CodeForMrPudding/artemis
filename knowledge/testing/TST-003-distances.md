@@ -10,7 +10,7 @@ links:
   requirements: [REQ-001, REQ-004, REQ-005, REQ-021]
   designs: [DES-003]
   ux: [UX-002]
-  changes: [CR-002, CR-004, CR-008]
+  changes: [CR-002, CR-004, CR-008, CR-009]
   tests: [math/src/test/java/io/artemis/math/Bench.java, math/src/test/java/io/artemis/math/CodesBenchmark.java, math/src/test/java/io/artemis/math/CodesTest.java, math/src/test/java/io/artemis/math/KernelsBenchmark.java, math/src/test/java/io/artemis/math/KernelsTest.java, math/src/test/java/io/artemis/math/KernelsWithoutVectorApiTest.java, math/src/test/java/io/artemis/math/KnownAnswersBenchmark.java, math/src/test/java/io/artemis/math/KnownAnswersTest.java, math/src/test/java/io/artemis/math/MagnitudeTest.java, math/src/test/java/io/artemis/math/MetricTest.java, math/src/test/java/io/artemis/math/RecordingLogs.java, math/src/test/java/io/artemis/math/TestData.java, math/src/test/java/io/artemis/math/TopKTest.java]
 ---
 
@@ -89,7 +89,7 @@ Budgets of DES-003 (proposed), one thread, 768 dimensions.
 |---|---|---|---|
 | P-1 | A full vector from memory in 400 ns; in cache in 80 ns | 300,000 rows in order; 64 rows in cache | Within the budgets, on the virtual machine |
 | P-2 | A code in 160 ns; the plain version in 700 ns; a fallback in 2 µs | The same | Within the budgets |
-| P-3 | The check of known answers in 1 ms | At start, and while serving every 10 minutes | Within the budget both times |
+| P-3 | The check of known answers: `Kernels.start` within 100 ms in a cold JVM, with the width, the pairs, the choice and the check; each later check within 1 ms | At start: one `Kernels.start` timed whole, in a fresh JVM. While serving: 2,000 checks to warm up, then the 95th percentile of 200 checks | Within each budget |
 
 A poor result reopens ADR-014.
 

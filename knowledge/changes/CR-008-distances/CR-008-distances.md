@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-002
 entry_stage: development
 entry_step:
-stage: testing
+stage: done
 handoff:
 links:
   requirements: [REQ-001, REQ-004, REQ-005, REQ-021]
@@ -21,7 +21,7 @@ links:
   standards: [STD-003]
   plans: [PLAN-001]
   pipelines: []
-  changes: [CR-007]
+  changes: [CR-007, CR-009]
   code: [math/src/main/java/io/artemis/math/Codes.java, math/src/main/java/io/artemis/math/CodesVector.java, math/src/main/java/io/artemis/math/DistanceCheckFailedException.java, math/src/main/java/io/artemis/math/DoubleKernel.java, math/src/main/java/io/artemis/math/Kernel.java, math/src/main/java/io/artemis/math/Kernel128.java, math/src/main/java/io/artemis/math/Kernel256.java, math/src/main/java/io/artemis/math/Kernel512.java, math/src/main/java/io/artemis/math/Kernels.java, math/src/main/java/io/artemis/math/KnownAnswers.java, math/src/main/java/io/artemis/math/Layouts.java, math/src/main/java/io/artemis/math/Magnitude.java, math/src/main/java/io/artemis/math/Metric.java, math/src/main/java/io/artemis/math/PlainKernel.java, math/src/main/java/io/artemis/math/PreparedQuery.java, math/src/main/java/io/artemis/math/Scratch.java, math/src/main/java/io/artemis/math/TopK.java, math/src/main/java/io/artemis/math/VectorSupport.java, math/src/main/resources/io/artemis/math/known-answers.txt, math/build.gradle.kts, settings.gradle.kts, tools/math-kernels/generate.py]
   tests: [math/src/test/java/io/artemis/math/Bench.java, math/src/test/java/io/artemis/math/CodesBenchmark.java, math/src/test/java/io/artemis/math/CodesTest.java, math/src/test/java/io/artemis/math/KernelsBenchmark.java, math/src/test/java/io/artemis/math/KernelsTest.java, math/src/test/java/io/artemis/math/KernelsWithoutVectorApiTest.java, math/src/test/java/io/artemis/math/KnownAnswersBenchmark.java, math/src/test/java/io/artemis/math/KnownAnswersTest.java, math/src/test/java/io/artemis/math/MagnitudeTest.java, math/src/test/java/io/artemis/math/MetricTest.java, math/src/test/java/io/artemis/math/RecordingLogs.java, math/src/test/java/io/artemis/math/TestData.java, math/src/test/java/io/artemis/math/TopKTest.java, math/src/test/resources/META-INF/services/org.slf4j.spi.SLF4JServiceProvider]
 ---
@@ -100,7 +100,7 @@ None: this CR branches from `master`, and step 2 needs no other step (PLAN-001).
 
 ## Open questions
 
-- ~~(smari) TST-003 P-3, the check at start.~~ Answered by smari on 2026-12-22: "yes". A separate small CR changes DES-003 and TST-003: 100 ms (proposed) for the check at start in a cold JVM, and 1 ms kept while serving. It opens after this CR merges, since both touch DES-003. Until then the benchmark asserts 1 ms and fails, as measured: 32 ms cold.
+- ~~(smari) TST-003 P-3, the check at start.~~ Answered by smari on 2026-12-22: "yes". A separate small CR, now CR-009, changes DES-003 and TST-003: 100 ms (proposed) for the check at start in a cold JVM, and 1 ms kept while serving. It opens after this CR merges, since both touch DES-003. Until then the benchmark asserts 1 ms and fails, as measured: 32 ms cold.
 - (smari) **PLAN-001's table of moved cases** lacks "TST-003 S-2, its deadline, `index`, step 5". PLAN-001 is approved, so the row waits for smari. Recommended: add it in a small change after this CR.
 - ~~(smari) The 512-bit and ARM runs of I-1 and U-1.~~ Answered by smari on 2026-12-22: "yes". The x86 run, with 512 bits emulated, is accepted now; the hardware runs join CR-007's ARM run in one new CR if no such machine or CI exists by PLAN-001 step 4.
 
@@ -163,6 +163,8 @@ DES-003 keeps its own questions: scores as float64, the limit of 2⁻¹⁰⁰, t
 | P-2 fallback | 2 µs | 1,381 ns |
 | S-2 a fallback against a normal comparison, in cache | about 5 to 23 times (DES-003) | 21 times |
 | P-3 the check while serving | 1 ms | 39 µs |
-| P-3 the choice and check at start, cold | 1 ms | 32 ms: not met (Open questions) |
+| P-3 the choice and check at start, cold | 1 ms | 32 ms: not met; its budget changes in CR-009 |
 
-**CRs to raise:** the budget of P-3 at start, after this CR merges (smari, 2026-12-22).
+**CRs raised:** CR-009, the budget of P-3 at start (smari, 2026-12-22).
+
+**Merged and tested, 2026-12-23.** smari merged the branch as pull request #11. On `main` after the merge, `gradlew.bat build` passes: 89 tests, none failing or skipped. P-3 at start stays not met until CR-009 changes its budget. The CR is done; its `status` stays `draft` until smari approves it.
