@@ -28,7 +28,8 @@ class MixedLoadBenchmark {
                 for (String result : results) {
                     String[] parts = result.split(" ");
                     String line = "P-4 after a mixed load, " + bits + " bits, " + dimension + " dimensions, " + parts[1]
-                            + ": " + parts[4] + " ns at p95, " + (bits == 256 ? "budget " + budget + " ns" : "no budget");
+                            + ": " + parts[4] + " ns at p95, the median of rounds "
+                            + String.join(" ", List.of(parts).subList(5, parts.length)) + ", " + (bits == 256 ? "budget " + budget + " ns" : "no budget");
                     System.out.println(line);
                     if (bits == 256 && Long.parseLong(parts[4]) > budget) {
                         over.add(line);

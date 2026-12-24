@@ -104,8 +104,8 @@ For development, on a new branch from `main` after this stage merges.
 - (smari) Confirmed on 2026-12-23: the two budgets of DES-003 in cache after a mixed load, 120 ns at 768 dimensions and 200 ns at 799. Both are for 256 bits.
 - Processors with 128 bits, among them many ARM ones, have no budget in cache yet. They need a run on such hardware, with the 512-bit run below.
 - The 512-bit kernel runs emulated on this machine, so its speed and its allocations are measured only that way, which says nothing of real hardware. It joins the hardware runs that CR-008 left for a CR of their own.
-- (smari) TST-003 U-20 and P-4 do not name the number of processors, though it decides whether U-20 finds the fault. Recommended: add "with `-XX:ActiveProcessorCount=6`" to both. The tests do so already; the line in TST-003 waits for smari, since it is approved.
-- (smari) P-4 can pass its 200 ns by chance, in 1 of 16 runs. Recommended: measure five rounds of 200 samples and compare the median of their 95th percentiles. The budget stays. This changes TST-003 P-4, so it waits for smari too.
+- (smari) Decided on 2026-12-24: TST-003 U-20 and P-4 name 6 processors, and P-4 compares the median of five rounds. The budgets stay.
+- Products too small for float32 are slow in the processor itself, up to 130 µs for 800 components. DES-003 gives 2 µs for a fallback and builds its Cost line on it. This needs a CR of its own (Outcome).
 - A later Java version may compile the kernels differently. U-19 and U-20 then fail in the build, which is their purpose.
 
 ## Reviews
@@ -134,6 +134,7 @@ For development, on a new branch from `main` after this stage merges.
 | Stage | Items | Approved by | Date | How |
 |---|---|---|---|---|
 | pre-development | DES-003, TST-003, with the budgets of 120 ns and 200 ns | smari | 2026-12-23 | in conversation: "I approve DES-003 and TST-003, push and open the PR", answering the request that named both and the budgets |
+| development | TST-003: 6 processors in U-20 and P-4; the median of five rounds in P-4 | smari | 2026-12-24 | in conversation: "I approve both changes to TST-003, add them to #16", answering the request that named both |
 
 ## Hand-off
 
@@ -206,6 +207,34 @@ smari, 2026-12-23: "move CR-011 to design". Done.
 | P-4 128 bits, 799 dimensions | none | 132 to 214 ns |
 
 **P-4 can miss its budget at 799 dimensions.** Sixteen more runs gave 64 values: the median is 79 ns, and the three highest are 110, 116 and 205 ns. So about 1 run in 16 passes 200 ns. These are the short slow phases of the design stage; no comparison allocates.
+
+**P-4 with five rounds,** on 2026-12-24, with the machine at its normal speed:
+
+| Case, 256 bits | Budget | Measured |
+|---|---|---|
+| P-4, 768 dimensions, in `performanceTest` | 120 ns | 45 to 52 ns |
+| P-4, 799 dimensions, in `performanceTest` | 200 ns | 65 to 81 ns |
+| P-4, 799 dimensions, 8 more runs | 200 ns | 32 medians from 71 to 84 ns; the highest of their 160 single rounds is 131 ns |
+
+The old kernels took 7,400 to 18,800 ns in P-4, in 3 runs on the same day, so the median still finds the fault. P-1 in cache took 94 ns in that `performanceTest`, over its 80 ns. Run alone five times more, it took 47 to 53 ns.
+
+**Earlier that day the machine was slow for everything.** P-1 from memory took 431 ns and the plain version 877 ns, and P-4 missed its budgets. P-4 as it was before the change was as slow.
+
+- Windows ran the benchmark on the slow cores of the processor, at about 3.9 GHz, in both runs that were watched. Why it chose them is not known.
+- Bound to the fast cores, 14 runs at 799 dimensions gave 9 of 56 medians over 200 ns. So the median does not help when the whole machine is unsteady.
+- A timing on this machine counts only when P-1 and P-2 are at their usual values too.
+
+**U-20 ran into its time limit.** One full build failed on 2026-12-24: the JVM of the plain version was stopped after 60 s. Every value it had printed was 0 bytes. Alone, a JVM of U-20 took 13 to 47 s on any core, and 8 s on the fast ones. The limit is now 180 s; what U-20 checks is unchanged.
+
+**Why U-20 is slow there.** Its tiny components give products too small for float32, and the processor handles those slowly. A plain loop over 800 components, in a probe outside the repository:
+
+| Components of about | Fast core | Slow core |
+|---|---|---|
+| 1 | 0.17 µs | 0.27 µs |
+| 10⁻²⁰ | 20 µs | 130 µs |
+| 10⁻³⁰ | 0.13 µs | 65 µs |
+
+So a query with tiny components can cost far more than the 2 µs of DES-003 for a fallback. For `dot` and `cosine` the magnitudes are known first, so a kernel could go to float64 at once. That is a change of the design, and not part of this CR.
 
 **A race in a test of `observability`.** With the new tests beside it, `closesConnectionsAboveTheLimits` failed in 2 of 3 full builds, and in 2 of 7 more with a diagnosis added. The ninth connection was served and the eighth was closed. The server counts connections on several threads, so it kept to its limit of 8 each time. The test now waits for an answer on each connection before it opens the next.
 

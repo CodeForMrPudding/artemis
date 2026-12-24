@@ -12,7 +12,7 @@ import java.util.Random;
  *
  * <p>Arguments: the kernel ("512", "256", "128" or "plain"), what to measure ("bytes" for U-20,
  * "time" for P-4), and the dimensions. Each result is a line: "result", metric, dimension, kind of
- * query, value.
+ * query, value; for "time" also the values of the single rounds, fastest first.
  */
 final class MixedLoad {
 
@@ -20,6 +20,7 @@ final class MixedLoad {
     private static final int THREADS = 5;
     private static final long LOAD_NANOS = 2_000_000_000L;
     private static final int ROWS = 64;
+    private static final int ROUNDS = 5;
 
     private MixedLoad() {
     }
@@ -148,17 +149,27 @@ final class MixedLoad {
         double[] results = new double[ROWS];
         PreparedQuery query = PreparedQuery.of(metric, rows.query());
         rows.score(kernels, query, results, 32_000);
-        long[] samples = new long[200];
-        for (int s = 0; s < samples.length; s++) {
-            long start = System.nanoTime();
-            rows.score(kernels, query, results, 10);
-            samples[s] = System.nanoTime() - start;
+        // The median of the rounds: a short slow phase does not decide, a kernel that stays slow does.
+        long[] rounds = new long[ROUNDS];
+        for (int r = 0; r < ROUNDS; r++) {
+            long[] samples = new long[200];
+            for (int s = 0; s < samples.length; s++) {
+                long start = System.nanoTime();
+                rows.score(kernels, query, results, 10);
+                samples[s] = System.nanoTime() - start;
+            }
+            Arrays.sort(samples);
+            rounds[r] = samples[(int) (samples.length * 0.95)] / (10L * ROWS);
         }
-        Arrays.sort(samples);
-        print(metric, rows, "normal", samples[(int) (samples.length * 0.95)] / (10L * ROWS));
+        Arrays.sort(rounds);
+        print(metric, rows, "normal", rounds[ROUNDS / 2], rounds);
     }
 
-    private static void print(Metric metric, Rows rows, String kind, long value) {
-        System.out.println("result " + metric + " " + rows.query().length + " " + kind + " " + value);
+    private static void print(Metric metric, Rows rows, String kind, long value, long... rounds) {
+        StringBuilder line = new StringBuilder("result " + metric + " " + rows.query().length + " " + kind + " " + value);
+        for (long round : rounds) {
+            line.append(' ').append(round);
+        }
+        System.out.println(line);
     }
 }

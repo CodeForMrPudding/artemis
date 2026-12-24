@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /**
  * Runs a main class of the tests in a virtual machine of its own, since what a compiler makes of a
  * kernel depends on everything that ran before it (TST-003 U-19, U-20 and P-4). It gets 512 MB, and
- * is stopped after 60 s, which fails the test.
+ * is stopped after 180 s, which fails the test: U-20 took 47 s alone when Windows chose slow cores.
  *
  * <p>It always gets 6 processors, as in the trials of CR-011: their number sets how many threads
  * compile, and so what the compilers see. With all 20 of the reference machine, the kernels of
@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  */
 final class FreshJvm {
 
-    private static final long LIMIT_SECONDS = 60;
+    private static final long LIMIT_SECONDS = 180;
 
     private FreshJvm() {
     }
