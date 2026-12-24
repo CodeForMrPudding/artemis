@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-002
 entry_stage: development
 entry_step:
-stage: testing
+stage: done
 handoff:
 links:
   requirements: [REQ-008, REQ-014, REQ-015, REQ-016, REQ-020, REQ-021]
@@ -243,3 +243,4 @@ smari, 2026-12-23: "yes to both, start building the observability module". Devel
 
 - `gradlew.bat :math:performanceTest` still meets every budget of TST-003.
 
+**Merged and tested, 2026-12-23.** smari merged the branch as pull request #14. `gradlew.bat build --rerun-tasks` then passed on `main`: 170 tests, none failing or skipped. The CR is done; its `status` stays `draft` until smari approves it. CR-011 fixes the defect in `math`'s kernels.
