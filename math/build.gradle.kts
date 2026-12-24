@@ -46,7 +46,7 @@ val testWithoutVectorApi by tasks.registering(Test::class) {
 }
 tasks.check { dependsOn(testWithoutVectorApi) }
 
-// TST-003 P-1 to P-3: the benchmarks run alone, outside `build` (CR-008).
+// TST-003 P-1 to P-4: the benchmarks run alone, outside `build` (CR-008).
 val performanceTest by tasks.registering(Test::class) {
     description = "Runs the benchmarks of the test specifications, one at a time."
     group = "verification"

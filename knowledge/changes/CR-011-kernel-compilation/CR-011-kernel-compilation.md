@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: pre-development
 entry_step: design
-stage: development
+stage: testing
 handoff:
 links:
   requirements: [REQ-001, REQ-004, REQ-005, REQ-021]
@@ -22,8 +22,8 @@ links:
   plans: []
   pipelines: []
   changes: [CR-008]
-  code: []
-  tests: []
+  code: [math/src/main/java/io/artemis/math/Kernel512.java, math/src/main/java/io/artemis/math/Kernel256.java, math/src/main/java/io/artemis/math/Kernel128.java, math/src/main/java/io/artemis/math/Scratch.java, tools/math-kernels/generate.py]
+  tests: [math/src/test/java/io/artemis/math/KernelCompilationTest.java, math/src/test/java/io/artemis/math/FirstCompiler.java, math/src/test/java/io/artemis/math/MixedLoad.java, math/src/test/java/io/artemis/math/FreshJvm.java, math/src/test/java/io/artemis/math/MixedLoadBenchmark.java, math/src/test/java/io/artemis/math/KernelsTest.java, observability/src/test/java/io/artemis/observability/MonitoringPortTest.java]
 ---
 
 ## Request
@@ -103,7 +103,9 @@ For development, on a new branch from `main` after this stage merges.
 
 - (smari) Confirmed on 2026-12-23: the two budgets of DES-003 in cache after a mixed load, 120 ns at 768 dimensions and 200 ns at 799. Both are for 256 bits.
 - Processors with 128 bits, among them many ARM ones, have no budget in cache yet. They need a run on such hardware, with the 512-bit run below.
-- The 512-bit kernel runs emulated on this machine, so its speed and its allocations are not measured. It joins the hardware runs that CR-008 left for a CR of their own.
+- The 512-bit kernel runs emulated on this machine, so its speed and its allocations are measured only that way, which says nothing of real hardware. It joins the hardware runs that CR-008 left for a CR of their own.
+- (smari) Decided on 2026-12-24: TST-003 U-20 and P-4 name 6 processors, and P-4 compares the median of five rounds. The budgets stay.
+- Products too small for float32 are slow in the processor itself, up to 130 µs for 800 components. DES-003 gives 2 µs for a fallback and builds its Cost line on it. This needs a CR of its own (Outcome).
 - A later Java version may compile the kernels differently. U-19 and U-20 then fail in the build, which is their purpose.
 
 ## Reviews
@@ -123,12 +125,16 @@ For development, on a new branch from `main` after this stage merges.
 | 1 | pre-development | all | D1-8 to D1-13: the mixed load not fully named; "no byte" unclear; no limits on the started JVMs; P-4 sharing a JVM with P-1; the methods and the copy of the rest not named; no case for a rest outside the segment | STD-001; AGENTS.md | advisory | Fixed in DES-003, TST-003 and the plan. Three more runs showed that U-20 needs no check of known answers |
 | 2 | pre-development | all | Passed, no blocking finding. D1-1 to D1-13 verified, D1-8 in part | | | DES-003 and TST-003 are `proposed` |
 | 2 | pre-development | requirement-fit, architecture-standards | D2-1 to D2-6: the mixed load, P-4's settling and U-15b's metrics not fully named; no P-1 figure for the new shape; the rows for 799 dimensions; the tree with a rest | STD-001; REQ-021 AC2 | advisory | Fixed after the round, not reviewed. Measuring for D2-4 raised the budget at 799 dimensions from 120 to 200 ns |
+| 1 | development | reliability | V1-1: the tiny query of U-20 never reached the fallback, so its allocations were not counted | DES-003 Threads and memory; TST-003 U-20 | advisory | Fixed after the round, not reviewed: tiny rows, huge ones for `manhattan`, and a check of the count of fallbacks |
+| 1 | development | requirement-fit, architecture-standards | V1-2, V1-3: the claims on 512 bits; a comment not wrapped | STD-001 | advisory | Fixed |
+| 1 | development | all | Passed, no blocking finding. The three kernels equal the generator's output, and 0 of 5,400 bits differed, also with −0.0, NaN and infinities | | | |
 
 ## Approvals
 
 | Stage | Items | Approved by | Date | How |
 |---|---|---|---|---|
 | pre-development | DES-003, TST-003, with the budgets of 120 ns and 200 ns | smari | 2026-12-23 | in conversation: "I approve DES-003 and TST-003, push and open the PR", answering the request that named both and the budgets |
+| development | TST-003: 6 processors in U-20 and P-4; the median of five rounds in P-4 | smari | 2026-12-24 | in conversation: "I approve both changes to TST-003, add them to #16", answering the request that named both |
 
 ## Hand-off
 
@@ -162,3 +168,74 @@ smari, 2026-12-23: "move CR-011 to design". Done.
 **What changed after that.** A mixed load showed that the warm-up does not hold either: the kernels were slow again in most runs. The search for the cause then led to the masked loads. Kernels without them need no warm-up, so the start stays as it is.
 
 ## Outcome
+
+**Development,** on branch `cr-011-kernel-compilation-development`. The plan is built as written.
+
+| Path | What changed |
+|---|---|
+| `tools/math-kernels/generate.py`; `Kernel512`, `Kernel256`, `Kernel128` | No masked loads. Each metric has three small methods: whole groups to the result, whole groups to the array of lanes, and the rest |
+| `Scratch` | Only its comment: the kernels for registers use its lanes and its copy too. Both arrays were there already |
+| `FreshJvm`, `FirstCompiler`, `MixedLoad`, `KernelCompilationTest` | U-19 and U-20, in virtual machines of their own |
+| `MixedLoadBenchmark` | P-4 |
+| `KernelsTest` | U-15b with each width, each metric, a rest and each thread's own vectors; S-1 with a rest outside the segment; the count of allocated bytes left U-17 |
+| `MonitoringPortTest` in `observability` | A race in the test of TST-011 U-16, see below |
+| Links | Test paths on DES-003, TST-003 and REQ-021, code paths on REQ-021. They stay approved (AGENTS.md) |
+
+**The tests on the old kernels.** U-19 named the 6 methods. U-20 failed for 128 bits, and for 256 bits in 3 of 3 runs with 6 processors. U-15b and S-1 passed, as planned.
+
+**U-20 after the review.** Its tiny query met rows of normal size, so no score fell back to float64. The rows are now tiny too, and `manhattan` also gets components near 5 × 10³⁷, since it falls back only on overflow. The case checks that every counted score fell back. The old 256-bit kernels fail it in 6 of 6 runs, and the new ones pass.
+
+**The number of processors matters.** It sets how many threads compile. With all 20 of this machine, the old 256-bit kernels passed U-20 in 5 of 5 runs, while the load of the trials still made them slow in 2 of 2, under one metric each. `FreshJvm` therefore always gives 6, as the trials had.
+
+**The new kernels,** on an Intel i5-13600K under Windows 11:
+
+- No comparison allocated in 13 runs of the load of U-20: 256 bits with 2, 4, 6, 8, 12 and 20 processors, both orders of the dimensions, and ZGC; 128 bits with 2, 6 and 20.
+- With 512 bits, which this processor does not have, the kernel allocates about 19 to 28 KB for each comparison. The likely cause is the emulation; that is inferred, and says nothing of such hardware.
+- With one `Scratch` shared by all threads, planted for the check, U-15b fails.
+
+`gradlew.bat :math:performanceTest`, two runs, and P-4 a third time after the review's fixes, at p95:
+
+| Case | Budget | Measured |
+|---|---|---|
+| P-1 full vector from memory | 400 ns | 163 and 170 ns |
+| P-1 full vector in cache | 80 ns | 50 and 53 ns |
+| P-2 code; plain version; fallback | 160 ns; 700 ns; 2 µs | 52; 430; 1,427 ns at most |
+| P-3 `Kernels.start`; a later check | 100 ms; 1 ms | 43 ms; 17 µs at most |
+| P-4 256 bits, 768 dimensions | 120 ns | 43 to 62 ns |
+| P-4 256 bits, 799 dimensions | 200 ns | 71 to 85 ns, and once 178 ns |
+| P-4 128 bits, 768 dimensions | none | 101 to 129 ns, and once each 193 and 298 ns |
+| P-4 128 bits, 799 dimensions | none | 132 to 214 ns |
+
+**P-4 can miss its budget at 799 dimensions.** Sixteen more runs gave 64 values: the median is 79 ns, and the three highest are 110, 116 and 205 ns. So about 1 run in 16 passes 200 ns. These are the short slow phases of the design stage; no comparison allocates.
+
+**P-4 with five rounds,** on 2026-12-24, with the machine at its normal speed:
+
+| Case, 256 bits | Budget | Measured |
+|---|---|---|
+| P-4, 768 dimensions, in `performanceTest` | 120 ns | 45 to 52 ns |
+| P-4, 799 dimensions, in `performanceTest` | 200 ns | 65 to 81 ns |
+| P-4, 799 dimensions, 8 more runs | 200 ns | 32 medians from 71 to 84 ns; the highest of their 160 single rounds is 131 ns |
+
+The old kernels took 7,400 to 18,800 ns in P-4, in 3 runs on the same day, so the median still finds the fault. P-1 in cache took 94 ns in that `performanceTest`, over its 80 ns. Run alone five times more, it took 47 to 53 ns.
+
+**Earlier that day the machine was slow for everything.** P-1 from memory took 431 ns and the plain version 877 ns, and P-4 missed its budgets. P-4 as it was before the change was as slow.
+
+- Windows ran the benchmark on the slow cores of the processor, at about 3.9 GHz, in both runs that were watched. Why it chose them is not known.
+- Bound to the fast cores, 14 runs at 799 dimensions gave 9 of 56 medians over 200 ns. So the median does not help when the whole machine is unsteady.
+- A timing on this machine counts only when P-1 and P-2 are at their usual values too.
+
+**U-20 ran into its time limit.** One full build failed on 2026-12-24: the JVM of the plain version was stopped after 60 s. Every value it had printed was 0 bytes. Alone, a JVM of U-20 took 13 to 47 s on any core, and 8 s on the fast ones. The limit is now 180 s; what U-20 checks is unchanged.
+
+**Why U-20 is slow there.** Its tiny components give products too small for float32, and the processor handles those slowly. A plain loop over 800 components, in a probe outside the repository:
+
+| Components of about | Fast core | Slow core |
+|---|---|---|
+| 1 | 0.17 µs | 0.27 µs |
+| 10⁻²⁰ | 20 µs | 130 µs |
+| 10⁻³⁰ | 0.13 µs | 65 µs |
+
+So a query with tiny components can cost far more than the 2 µs of DES-003 for a fallback. For `dot` and `cosine` the magnitudes are known first, so a kernel could go to float64 at once. That is a change of the design, and not part of this CR.
+
+**A race in a test of `observability`.** With the new tests beside it, `closesConnectionsAboveTheLimits` failed in 2 of 3 full builds, and in 2 of 7 more with a diagnosis added. The ninth connection was served and the eighth was closed. The server counts connections on several threads, so it kept to its limit of 8 each time. The test now waits for an answer on each connection before it opens the next.
+
+**Full builds.** `gradlew.bat build --rerun-tasks` then passed 9 times of 9, with 172 tests, none skipped. After the review's fixes it passed 3 times of 3. It takes 31 s; U-19 and U-20 take about 25 s of that, beside the other modules.
