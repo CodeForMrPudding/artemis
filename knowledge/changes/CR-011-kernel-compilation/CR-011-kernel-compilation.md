@@ -22,8 +22,8 @@ links:
   plans: []
   pipelines: []
   changes: [CR-008]
-  code: []
-  tests: []
+  code: [math/src/main/java/io/artemis/math/Kernel512.java, math/src/main/java/io/artemis/math/Kernel256.java, math/src/main/java/io/artemis/math/Kernel128.java, math/src/main/java/io/artemis/math/Scratch.java, tools/math-kernels/generate.py]
+  tests: [math/src/test/java/io/artemis/math/KernelCompilationTest.java, math/src/test/java/io/artemis/math/FirstCompiler.java, math/src/test/java/io/artemis/math/MixedLoad.java, math/src/test/java/io/artemis/math/FreshJvm.java, math/src/test/java/io/artemis/math/MixedLoadBenchmark.java, math/src/test/java/io/artemis/math/KernelsTest.java, observability/src/test/java/io/artemis/observability/MonitoringPortTest.java]
 ---
 
 ## Request
@@ -104,6 +104,7 @@ For development, on a new branch from `main` after this stage merges.
 - (smari) Confirmed on 2026-12-23: the two budgets of DES-003 in cache after a mixed load, 120 ns at 768 dimensions and 200 ns at 799. Both are for 256 bits.
 - Processors with 128 bits, among them many ARM ones, have no budget in cache yet. They need a run on such hardware, with the 512-bit run below.
 - The 512-bit kernel runs emulated on this machine, so its speed and its allocations are not measured. It joins the hardware runs that CR-008 left for a CR of their own.
+- (smari) TST-003 U-20 and P-4 do not name the number of processors, though it decides whether U-20 finds the fault. Recommended: add "with `-XX:ActiveProcessorCount=6`" to both. The tests do so already; the line in TST-003 waits for smari, since it is approved.
 - A later Java version may compile the kernels differently. U-19 and U-20 then fail in the build, which is their purpose.
 
 ## Reviews
@@ -162,3 +163,42 @@ smari, 2026-12-23: "move CR-011 to design". Done.
 **What changed after that.** A mixed load showed that the warm-up does not hold either: the kernels were slow again in most runs. The search for the cause then led to the masked loads. Kernels without them need no warm-up, so the start stays as it is.
 
 ## Outcome
+
+**Development,** on branch `cr-011-kernel-compilation-development`. The plan is built as written.
+
+| Path | What changed |
+|---|---|
+| `tools/math-kernels/generate.py`; `Kernel512`, `Kernel256`, `Kernel128` | No masked loads. Each metric has three small methods: whole groups to the result, whole groups to the array of lanes, and the rest |
+| `Scratch` | Only its comment: the kernels for registers use its lanes and its copy too. Both arrays were there already |
+| `FreshJvm`, `FirstCompiler`, `MixedLoad`, `KernelCompilationTest` | U-19 and U-20, in virtual machines of their own |
+| `MixedLoadBenchmark` | P-4 |
+| `KernelsTest` | U-15b with each width, each metric, a rest and each thread's own vectors; S-1 with a rest outside the segment; the count of allocated bytes left U-17 |
+| `MonitoringPortTest` in `observability` | A race in the test of TST-011 U-16, see below |
+| Links | Test paths on DES-003, TST-003 and REQ-021, code paths on REQ-021. They stay approved (AGENTS.md) |
+
+**The tests on the old kernels.** U-19 named the 6 methods. U-20 failed for 128 bits, and for 256 bits in 3 of 3 runs with 6 processors. U-15b and S-1 passed, as planned.
+
+**The number of processors matters.** It sets how many threads compile. With all 20 of this machine, the old 256-bit kernels passed U-20 in 5 of 5 runs, while the load of the trials still made them slow in 2 of 2, under one metric each. `FreshJvm` therefore always gives 6, as the trials had.
+
+**The new kernels,** on an Intel i5-13600K under Windows 11:
+
+- No comparison allocated in 13 runs of the load of U-20: 256 bits with 2, 4, 6, 8, 12 and 20 processors, both orders of the dimensions, and ZGC; 128 bits with 2, 6 and 20.
+- With 512 bits, which this processor does not have, the kernel allocates about 19 to 28 KB for each comparison. That is the emulation, not a result for such hardware.
+- With one `Scratch` shared by all threads, planted for the check, U-15b fails.
+
+`gradlew.bat :math:performanceTest`, two runs, at p95:
+
+| Case | Budget | Measured |
+|---|---|---|
+| P-1 full vector from memory | 400 ns | 163 and 170 ns |
+| P-1 full vector in cache | 80 ns | 50 and 53 ns |
+| P-2 code; plain version; fallback | 160 ns; 700 ns; 2 µs | 52; 430; 1,427 ns at most |
+| P-3 `Kernels.start`; a later check | 100 ms; 1 ms | 43 ms; 17 µs at most |
+| P-4 256 bits, 768 dimensions | 120 ns | 43 to 62 ns |
+| P-4 256 bits, 799 dimensions | 200 ns | 71 to 85 ns |
+| P-4 128 bits, 768 dimensions | none | 102 to 129 ns, and once 298 ns |
+| P-4 128 bits, 799 dimensions | none | 132 to 214 ns |
+
+**A race in a test of `observability`.** With the new tests beside it, `closesConnectionsAboveTheLimits` failed in 2 of 3 full builds, and in 2 of 7 more with a diagnosis added. The ninth connection was served and the eighth was closed. The server counts connections on several threads, so it kept to its limit of 8 each time. The test now waits for an answer on each connection before it opens the next.
+
+**Full builds.** `gradlew.bat build --rerun-tasks` then passed 9 times of 9, with 172 tests, none skipped. It takes 29 s.
