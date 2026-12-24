@@ -28,16 +28,28 @@ final class MixedLoad {
     private record Rows(float[] query, MemorySegment segment, long[] offsets, double[] magnitudes) {
 
         static Rows of(Arena arena, int rows, int n, Random random) {
+            return of(arena, rows, n, random, 1f);
+        }
+
+        /** Rows and a query of normal components times {@code scale}. */
+        static Rows of(Arena arena, int rows, int n, Random random, float scale) {
             MemorySegment segment = arena.allocate(4L * rows * n, 64);
             long[] offsets = new long[rows];
             double[] magnitudes = new double[rows];
             for (int r = 0; r < rows; r++) {
-                float[] v = TestData.vector(0, n, random);
+                float[] v = scaled(TestData.vector(0, n, random), scale);
                 offsets[r] = 4L * r * n;
                 magnitudes[r] = Magnitude.of(v);
                 MemorySegment.copy(v, 0, segment, Layouts.F32, offsets[r], n);
             }
-            return new Rows(TestData.vector(0, n, random), segment, offsets, magnitudes);
+            return new Rows(scaled(TestData.vector(0, n, random), scale), segment, offsets, magnitudes);
+        }
+
+        private static float[] scaled(float[] v, float scale) {
+            for (int i = 0; i < v.length; i++) {
+                v[i] *= scale;
+            }
+            return v;
         }
 
         void score(Kernels kernels, PreparedQuery query, double[] results, int calls) {
@@ -58,14 +70,23 @@ final class MixedLoad {
         try (Arena arena = Arena.ofShared()) {
             load(kernels, arena, random);
             for (int a = 2; a < args.length; a++) {
-                Rows rows = Rows.of(arena, ROWS, Integer.parseInt(args[a]), random);
-                for (Metric metric : Metric.values()) {
-                    if (args[1].equals("time")) {
+                int n = Integer.parseInt(args[a]);
+                Rows rows = Rows.of(arena, ROWS, n, random);
+                if (args[1].equals("time")) {
+                    for (Metric metric : Metric.values()) {
                         time(kernels, rows, metric);
-                    } else {
-                        bytes(kernels, rows, metric);
                     }
+                    continue;
                 }
+                // Tiny components fall back to float64, except under manhattan, whose sums fall back
+                // only when they overflow (DES-003).
+                Rows tiny = Rows.of(arena, ROWS, n, random, 1e-30f);
+                Rows huge = Rows.of(arena, ROWS, n, random, 5e37f);
+                for (Metric metric : Metric.values()) {
+                    bytes(kernels, rows, metric, "normal", false);
+                    bytes(kernels, tiny, metric, "tiny", metric != Metric.MANHATTAN);
+                }
+                bytes(kernels, huge, Metric.MANHATTAN, "huge", true);
             }
         }
     }
@@ -107,22 +128,20 @@ final class MixedLoad {
         }
     }
 
-    private static void bytes(Kernels kernels, Rows rows, Metric metric) {
+    private static void bytes(Kernels kernels, Rows rows, Metric metric, String kind, boolean fallsBack) {
         com.sun.management.ThreadMXBean threads =
                 (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
         double[] results = new double[ROWS];
-        float[] tiny = rows.query().clone();
-        for (int i = 0; i < tiny.length; i++) {
-            tiny[i] *= 1e-30f;
+        PreparedQuery query = PreparedQuery.of(metric, rows.query());
+        rows.score(kernels, query, results, 4_000);
+        long fallbacks = kernels.fallbacks();
+        long before = threads.getCurrentThreadAllocatedBytes();
+        rows.score(kernels, query, results, 500);
+        long each = (threads.getCurrentThreadAllocatedBytes() - before) / (500L * ROWS);
+        if (kernels.fallbacks() - fallbacks != (fallsBack ? 500L * ROWS : 0)) {
+            throw new IllegalStateException(metric + " " + kind + ": " + (kernels.fallbacks() - fallbacks) + " fallbacks");
         }
-        for (float[] vector : new float[][]{rows.query(), tiny}) {
-            PreparedQuery query = PreparedQuery.of(metric, vector);
-            rows.score(kernels, query, results, 4_000);
-            long before = threads.getCurrentThreadAllocatedBytes();
-            rows.score(kernels, query, results, 500);
-            long each = (threads.getCurrentThreadAllocatedBytes() - before) / (500L * ROWS);
-            print(metric, rows, vector == tiny ? "tiny" : "normal", each);
-        }
+        print(metric, rows, kind, each);
     }
 
     private static void time(Kernels kernels, Rows rows, Metric metric) {

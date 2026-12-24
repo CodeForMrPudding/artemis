@@ -44,7 +44,8 @@ class KernelCompilationTest {
         for (String kernel : kernels) {
             List<String> results = FreshJvm.run(List.of(), MixedLoad.class, kernel, "bytes", "768", "799").stream()
                     .filter(l -> l.startsWith("result ")).toList();
-            assertEquals(Metric.values().length * 4, results.size(), kernel + ": each metric, dimension and query");
+            // Each metric with normal and tiny components, and manhattan with huge ones, at both dimensions.
+            assertEquals((Metric.values().length * 2 + 1) * 2, results.size(), kernel);
             results.stream().filter(l -> !l.endsWith(" 0")).forEach(l -> allocating.add(kernel + ": " + l));
         }
         assertEquals(List.of(), allocating, "bytes for each comparison");

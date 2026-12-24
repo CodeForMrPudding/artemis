@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: pre-development
 entry_step: design
-stage: development
+stage: testing
 handoff:
 links:
   requirements: [REQ-001, REQ-004, REQ-005, REQ-021]
@@ -103,8 +103,9 @@ For development, on a new branch from `main` after this stage merges.
 
 - (smari) Confirmed on 2026-12-23: the two budgets of DES-003 in cache after a mixed load, 120 ns at 768 dimensions and 200 ns at 799. Both are for 256 bits.
 - Processors with 128 bits, among them many ARM ones, have no budget in cache yet. They need a run on such hardware, with the 512-bit run below.
-- The 512-bit kernel runs emulated on this machine, so its speed and its allocations are not measured. It joins the hardware runs that CR-008 left for a CR of their own.
+- The 512-bit kernel runs emulated on this machine, so its speed and its allocations are measured only that way, which says nothing of real hardware. It joins the hardware runs that CR-008 left for a CR of their own.
 - (smari) TST-003 U-20 and P-4 do not name the number of processors, though it decides whether U-20 finds the fault. Recommended: add "with `-XX:ActiveProcessorCount=6`" to both. The tests do so already; the line in TST-003 waits for smari, since it is approved.
+- (smari) P-4 can pass its 200 ns by chance, in 1 of 16 runs. Recommended: measure five rounds of 200 samples and compare the median of their 95th percentiles. The budget stays. This changes TST-003 P-4, so it waits for smari too.
 - A later Java version may compile the kernels differently. U-19 and U-20 then fail in the build, which is their purpose.
 
 ## Reviews
@@ -124,6 +125,9 @@ For development, on a new branch from `main` after this stage merges.
 | 1 | pre-development | all | D1-8 to D1-13: the mixed load not fully named; "no byte" unclear; no limits on the started JVMs; P-4 sharing a JVM with P-1; the methods and the copy of the rest not named; no case for a rest outside the segment | STD-001; AGENTS.md | advisory | Fixed in DES-003, TST-003 and the plan. Three more runs showed that U-20 needs no check of known answers |
 | 2 | pre-development | all | Passed, no blocking finding. D1-1 to D1-13 verified, D1-8 in part | | | DES-003 and TST-003 are `proposed` |
 | 2 | pre-development | requirement-fit, architecture-standards | D2-1 to D2-6: the mixed load, P-4's settling and U-15b's metrics not fully named; no P-1 figure for the new shape; the rows for 799 dimensions; the tree with a rest | STD-001; REQ-021 AC2 | advisory | Fixed after the round, not reviewed. Measuring for D2-4 raised the budget at 799 dimensions from 120 to 200 ns |
+| 1 | development | reliability | V1-1: the tiny query of U-20 never reached the fallback, so its allocations were not counted | DES-003 Threads and memory; TST-003 U-20 | advisory | Fixed after the round, not reviewed: tiny rows, huge ones for `manhattan`, and a check of the count of fallbacks |
+| 1 | development | requirement-fit, architecture-standards | V1-2, V1-3: the claims on 512 bits; a comment not wrapped | STD-001 | advisory | Fixed |
+| 1 | development | all | Passed, no blocking finding. The three kernels equal the generator's output, and 0 of 5,400 bits differed, also with −0.0, NaN and infinities | | | |
 
 ## Approvals
 
@@ -178,15 +182,17 @@ smari, 2026-12-23: "move CR-011 to design". Done.
 
 **The tests on the old kernels.** U-19 named the 6 methods. U-20 failed for 128 bits, and for 256 bits in 3 of 3 runs with 6 processors. U-15b and S-1 passed, as planned.
 
+**U-20 after the review.** Its tiny query met rows of normal size, so no score fell back to float64. The rows are now tiny too, and `manhattan` also gets components near 5 × 10³⁷, since it falls back only on overflow. The case checks that every counted score fell back. The old 256-bit kernels fail it in 6 of 6 runs, and the new ones pass.
+
 **The number of processors matters.** It sets how many threads compile. With all 20 of this machine, the old 256-bit kernels passed U-20 in 5 of 5 runs, while the load of the trials still made them slow in 2 of 2, under one metric each. `FreshJvm` therefore always gives 6, as the trials had.
 
 **The new kernels,** on an Intel i5-13600K under Windows 11:
 
 - No comparison allocated in 13 runs of the load of U-20: 256 bits with 2, 4, 6, 8, 12 and 20 processors, both orders of the dimensions, and ZGC; 128 bits with 2, 6 and 20.
-- With 512 bits, which this processor does not have, the kernel allocates about 19 to 28 KB for each comparison. That is the emulation, not a result for such hardware.
+- With 512 bits, which this processor does not have, the kernel allocates about 19 to 28 KB for each comparison. The likely cause is the emulation; that is inferred, and says nothing of such hardware.
 - With one `Scratch` shared by all threads, planted for the check, U-15b fails.
 
-`gradlew.bat :math:performanceTest`, two runs, at p95:
+`gradlew.bat :math:performanceTest`, two runs, and P-4 a third time after the review's fixes, at p95:
 
 | Case | Budget | Measured |
 |---|---|---|
@@ -195,10 +201,12 @@ smari, 2026-12-23: "move CR-011 to design". Done.
 | P-2 code; plain version; fallback | 160 ns; 700 ns; 2 µs | 52; 430; 1,427 ns at most |
 | P-3 `Kernels.start`; a later check | 100 ms; 1 ms | 43 ms; 17 µs at most |
 | P-4 256 bits, 768 dimensions | 120 ns | 43 to 62 ns |
-| P-4 256 bits, 799 dimensions | 200 ns | 71 to 85 ns |
-| P-4 128 bits, 768 dimensions | none | 102 to 129 ns, and once 298 ns |
+| P-4 256 bits, 799 dimensions | 200 ns | 71 to 85 ns, and once 178 ns |
+| P-4 128 bits, 768 dimensions | none | 101 to 129 ns, and once each 193 and 298 ns |
 | P-4 128 bits, 799 dimensions | none | 132 to 214 ns |
+
+**P-4 can miss its budget at 799 dimensions.** Sixteen more runs gave 64 values: the median is 79 ns, and the three highest are 110, 116 and 205 ns. So about 1 run in 16 passes 200 ns. These are the short slow phases of the design stage; no comparison allocates.
 
 **A race in a test of `observability`.** With the new tests beside it, `closesConnectionsAboveTheLimits` failed in 2 of 3 full builds, and in 2 of 7 more with a diagnosis added. The ninth connection was served and the eighth was closed. The server counts connections on several threads, so it kept to its limit of 8 each time. The test now waits for an answer on each connection before it opens the next.
 
-**Full builds.** `gradlew.bat build --rerun-tasks` then passed 9 times of 9, with 172 tests, none skipped. It takes 29 s.
+**Full builds.** `gradlew.bat build --rerun-tasks` then passed 9 times of 9, with 172 tests, none skipped. After the review's fixes it passed 3 times of 3. It takes 31 s; U-19 and U-20 take about 25 s of that, beside the other modules.
