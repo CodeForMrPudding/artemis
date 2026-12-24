@@ -13,7 +13,7 @@ links:
   standards: [STD-003]
   plans: [PLAN-001]
   test_specs: [TST-003]
-  changes: [CR-002, CR-004, CR-005, CR-008, CR-009, CR-010]
+  changes: [CR-002, CR-004, CR-005, CR-008, CR-009, CR-010, CR-011]
   code: [tools/math-trial/MathTrial.java, math/src/main/java/io/artemis/math/Codes.java, math/src/main/java/io/artemis/math/CodesVector.java, math/src/main/java/io/artemis/math/DistanceCheckFailedException.java, math/src/main/java/io/artemis/math/DoubleKernel.java, math/src/main/java/io/artemis/math/Kernel.java, math/src/main/java/io/artemis/math/Kernel128.java, math/src/main/java/io/artemis/math/Kernel256.java, math/src/main/java/io/artemis/math/Kernel512.java, math/src/main/java/io/artemis/math/Kernels.java, math/src/main/java/io/artemis/math/KnownAnswers.java, math/src/main/java/io/artemis/math/Layouts.java, math/src/main/java/io/artemis/math/Magnitude.java, math/src/main/java/io/artemis/math/Metric.java, math/src/main/java/io/artemis/math/PlainKernel.java, math/src/main/java/io/artemis/math/PreparedQuery.java, math/src/main/java/io/artemis/math/Scratch.java, math/src/main/java/io/artemis/math/TopK.java, math/src/main/java/io/artemis/math/VectorSupport.java, math/src/main/resources/io/artemis/math/known-answers.txt, tools/math-kernels/generate.py]
   tests: [math/src/test/java/io/artemis/math/Bench.java, math/src/test/java/io/artemis/math/CodesBenchmark.java, math/src/test/java/io/artemis/math/CodesTest.java, math/src/test/java/io/artemis/math/KernelsBenchmark.java, math/src/test/java/io/artemis/math/KernelsTest.java, math/src/test/java/io/artemis/math/KernelsWithoutVectorApiTest.java, math/src/test/java/io/artemis/math/KnownAnswersBenchmark.java, math/src/test/java/io/artemis/math/KnownAnswersTest.java, math/src/test/java/io/artemis/math/MagnitudeTest.java, math/src/test/java/io/artemis/math/MetricTest.java, math/src/test/java/io/artemis/math/RecordingLogs.java, math/src/test/java/io/artemis/math/TestData.java, math/src/test/java/io/artemis/math/TopKTest.java, math/src/test/java/io/artemis/math/KernelsMetricsTest.java]
 ---
@@ -65,7 +65,7 @@ Every operation has expected input only, so none throws a checked exception. A b
 - a magnitude of 0 under cosine;
 - a distance that is not a number, offered to `TopK`.
 
-A read outside the segment throws `IndexOutOfBoundsException`, because the Vector API checks the bounds of every load. `api` answers each of these with `INTERNAL` and the request id (DES-001).
+A read outside the segment throws `IndexOutOfBoundsException`, because every load of the Vector API and the copy of the rest check their bounds. `api` answers each of these with `INTERNAL` and the request id (DES-001).
 
 `math` does not check that components are finite. `query` checks the query vector (DES-002), and `storage` every stored vector (DES-013 `check`).
 
@@ -105,7 +105,12 @@ There is one implementation for each register width, and the plain one:
 | 128 bits | 8 | 4 |
 | Plain Java | none | 32 single values |
 
-Register k of width W holds lanes k·W to k·W + W − 1. The steps of the tree that join whole registers run on registers; the rest run on single values. Components after the last full group of 32 are added to their lanes one by one, as in the plain version.
+Register k of width W holds lanes k·W to k·W + W − 1. What follows the whole groups of 32 depends on the number of components:
+
+- **A multiple of 32.** The steps of the tree that join whole registers run on registers; the others run on single values.
+- **With a rest after the last full group of 32.** The registers go to an array of 32 lanes, and the rest of the stored vector is copied to a second array. The rest is added to its lanes one by one, as in the plain version, and the tree runs on the array of lanes.
+
+**No masked loads.** A kernel never loads or stores a vector with a mask. With them, a comparison took 60 to 100 times as long under a mixed load and allocated memory. Without them it did not (CR-011). That the masks are the cause is inferred from those runs.
 
 `tools/math-trial/MathTrial.java bits` compared 90,000 calculations on 2026-12-17. They covered 15 dimensions from 1 to 4,096 and six kinds of data, and every width gave the same bits as the plain version. The processor has 256-bit registers, so the Java virtual machine emulated 512 bits. The test specification repeats the test on 512-bit hardware and on ARM.
 
@@ -205,7 +210,10 @@ The code of a query follows the same rules. Under `manhattan` it uses the scale 
 
 - `math` has no threads. Its callers run it on the fixed pools for distance calculations (ARCH-001). Every operation is safe from several threads; a `PreparedQuery` never changes, and a `TopK` belongs to one task.
 - Stored vectors are read from memory segments, little-endian (ADR-004), from the block cache (ADR-020). A query vector stays a Java array, so no arena is needed.
-- A comparison allocates nothing. The lanes stay in registers, and `scoreRows` writes into the caller's array.
+- Once compiled, a comparison allocates nothing, whatever dimensions, metrics and threads came before it. This is measured for 256 and 128 bits, not for 512. `scoreRows` writes into the caller's array.
+- For whole groups of 32 the lanes stay in registers. For a rest, each thread keeps two arrays of its own, one for the lanes and one for the rest. They are allocated once for each thread and never shared, so threads cannot mix their scores.
+- The Vector API is fast only when the compiler turns each operation into an instruction. An operation it leaves as a call gives an object, so allocated bytes show a slow kernel. Two tests look for slow kernels (TST-003 U-19, U-20).
+- Each metric has three small methods in a kernel: whole groups to the result, whole groups to the array of lanes, and the rest. Java's first compiler gives up on methods that are too large.
 
 ### Later: custom metrics
 
@@ -222,7 +230,7 @@ The code of a query follows the same rules. Under `manhattan` it uses the scale 
 ## Security
 
 - **Data:** vectors pass through memory only. `math` logs no vector, component, code or score; it logs only its choice at start.
-- **Input:** dimensions and finite components are checked before `math` sees them (DES-002, DES-013). The Vector API checks the bounds of every load, so a wrong offset fails instead of reading other memory.
+- **Input:** dimensions and finite components are checked before `math` sees them (DES-002, DES-013). Every load of the Vector API and the copy of the rest check their bounds, so a wrong offset fails instead of reading other memory.
 - **Cost:** one comparison reads at most 4,096 components. Callers bound the number of comparisons and check the deadline (DES-004). A client can make every score fall back: with stored vectors of huge components, or with a query as Fallback says. A fallback is about five times slower from memory, and up to 23 times in cache. An exact search over 1 million rows that all fall back then takes about 1.6 s of thread time instead of 0.32 s. The deadline, the limits of DES-004 and the limits for each credential (DES-001) still hold.
 - Access checks and audit happen in `api`.
 
@@ -248,14 +256,16 @@ The code of a query follows the same rules. Under `manhattan` it uses the scale 
 | Fallback in float64, plain | 1,642 ns | 1,578 ns |
 | Codes, whole numbers | 103 ns | 127 ns |
 
-Reading memory sets the speed: a vector of 768 components is 3 KiB, so 319 ns is 9.6 GB per second. On 256 bits, a version written for the width is 20% faster in cache, so Artemis has one for each width. The other widths are not measured.
+Reading memory sets the speed: a vector of 768 components is 3 KiB, so 319 ns is 9.6 GB per second. On 256 bits, a version written for the width is 20% faster in cache, so Artemis has one for each width. CR-011 measured 128 bits on the same processor, in cache: 113 to 139 ns at 768 dimensions, and 205 to 214 ns at 799. The 512-bit version is not measured.
 
-Budgets for one comparison at 768 dimensions (proposed):
+Budgets for one comparison at 768 dimensions, or at 799 where a row says so (proposed). Those in cache are for 256 bits; 128 bits is slower and has no budget yet, and 512 bits is to be measured:
 
 | Calculation | Budget |
 |---|---|
 | Full vector, from memory | 400 ns. DES-004 estimates with the 318 ns that the trials measured |
 | Full vector, in cache | 80 ns |
+| Full vector, in cache, after a mixed load, 768 dimensions | 120 ns, confirmed by smari on 2026-12-23. CR-011 measured 42 to 83 ns in trials; the kernels of CR-008 took up to 5,400 ns |
+| The same, 799 dimensions: with a rest after the last group of 32 | 200 ns, confirmed by smari on 2026-12-23. CR-011 measured 70 to 94 ns in trials, and once 130 ns; the kernels of CR-008 took up to 6,400 ns |
 | Code | 160 ns. DES-004 estimates with the 123 ns measured |
 | Plain version | 700 ns |
 | Fallback | 2 µs |
@@ -278,6 +288,7 @@ Budgets for one comparison at 768 dimensions (proposed):
 | `TopK` | REQ-004 AC6, AC10 | Against sorting all entries: many ties at the k-th place, the limit of ties, and merges in every order |
 | Choice at start | ADR-014 | Without the module, and with the chosen implementation made to differ: the plain version, the log and the metric. With the plain version made to differ: start-up stops. The same at a later check, after the code is compiled |
 | Names of metrics | REQ-005 AC1; UX-001 | `Metric.parse` in any case; an unknown name gives empty |
+| Kernels stay fast | REQ-021 AC2 | The first compiler compiles every kernel, in a virtual machine of its own. After a mixed load a comparison allocates nothing, in a virtual machine of its own for each width |
 | Broken preconditions | STD-003 rule 3 | Different dimensions, magnitude 0 under cosine, a distance that is not a number: `IllegalArgumentException`; an offset past the segment: `IndexOutOfBoundsException` |
 | Estimates | DES-004 | Each formula of `Codes.estimate`, also the added component of `dot`, against the same distance from vectors whose components are whole multiples of the scale |
 | Budgets | REQ-021 AC2, AC3 | The table above, on the virtual machine |
@@ -286,5 +297,5 @@ Budgets for one comparison at 768 dimensions (proposed):
 
 - (smari) Confirm scores as float64 to clients and between nodes (proposed). With float32, a score too large for it would be infinite.
 - (smari) Confirm the limit of 2⁻¹⁰⁰ for the fallback, the 64 pairs of known answers, and their check every 10 minutes (proposed).
-- (smari) Confirm the performance budgets (proposed), among them 100 ms for the comparison at start (CR-009).
+- (smari) Confirm the performance budgets (proposed), among them 100 ms for the comparison at start (CR-009). The two after a mixed load are confirmed (CR-011).
 - (smari) Where do the tests run on 512-bit hardware and on ARM? It is related to the open question of ARCH-001 on the reference cluster.
