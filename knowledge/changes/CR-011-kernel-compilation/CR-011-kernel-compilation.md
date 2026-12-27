@@ -105,7 +105,8 @@ For development, on a new branch from `main` after this stage merges.
 - Processors with 128 bits, among them many ARM ones, have no budget in cache yet. They need a run on such hardware, with the 512-bit run below.
 - The 512-bit kernel runs emulated on this machine, so its speed and its allocations are measured only that way, which says nothing of real hardware. It joins the hardware runs that CR-008 left for a CR of their own.
 - (smari) Decided on 2026-12-24: TST-003 U-20 and P-4 name 6 processors, and P-4 compares the median of five rounds. The budgets stay.
-- Products too small for float32 are slow in the processor itself, up to 130 µs for 800 components. DES-003 gives 2 µs for a fallback and builds its Cost line on it. This needs a CR of its own (Outcome).
+- Products too small for float32 are slow in the processor itself: up to 5 µs for a comparison on a fast core, and 36 µs on a slow one. DES-003 gives 2 µs for a fallback and builds its Cost line on it. This needs a CR of its own (Outcome).
+- (smari) P-1 and P-2 miss their budgets by chance, since each takes one sample of the 95th percentile. Recommended: five rounds, as in P-4, in the same later CR. This changes TST-003 (Outcome).
 - A later Java version may compile the kernels differently. U-19 and U-20 then fail in the build, which is their purpose.
 
 ## Reviews
@@ -222,7 +223,18 @@ The old kernels took 7,400 to 18,800 ns in P-4, in 3 runs on the same day, so th
 
 - Windows ran the benchmark on the slow cores of the processor, at about 3.9 GHz, in both runs that were watched. Why it chose them is not known.
 - Bound to the fast cores, 14 runs at 799 dimensions gave 9 of 56 medians over 200 ns. So the median does not help when the whole machine is unsteady.
-- A timing on this machine counts only when P-1 and P-2 are at their usual values too.
+
+**P-1 and P-2 on a quiet machine,** on 2026-12-26. P-4 passed in 2 of 2 runs of `performanceTest`. In 8 more runs at 799 dimensions its 32 medians were 68 to 88 ns. P-1 and P-2 each missed a budget in both runs:
+
+| Case | Budget | All runs of the day |
+|---|---|---|
+| P-1, full vector in cache | 80 ns | 48 to 52 ns in 4 runs; 83 to 97 ns in 4 |
+| P-2, plain version | 700 ns | 411 and 417 ns in 2 runs; 778 to 878 ns in 6 |
+
+- The cores do not explain it: both speeds came with any core and with the fast cores only.
+- It does not last. A probe outside the repository repeated the measurement six times in each of 16 JVMs. Every JVM came back to the normal speed. Why the slow phases come is not known.
+- The code of the plain version and both benchmarks are unchanged by this CR.
+- Five rounds would help, not cure: for 1 of the 8 JVMs of the kernel, the median of the first five values is still 92 ns.
 
 **U-20 ran into its time limit.** One full build failed on 2026-12-24: the JVM of the plain version was stopped after 60 s. Every value it had printed was 0 bytes. Alone, a JVM of U-20 took 13 to 47 s on any core, and 8 s on the fast ones. The limit is now 180 s; what U-20 checks is unchanged.
 
@@ -234,7 +246,18 @@ The old kernels took 7,400 to 18,800 ns in P-4, in 3 runs on the same day, so th
 | 10⁻²⁰ | 20 µs | 130 µs |
 | 10⁻³⁰ | 0.13 µs | 65 µs |
 
-So a query with tiny components can cost far more than the 2 µs of DES-003 for a fallback. For `dot` and `cosine` the magnitudes are known first, so a kernel could go to float64 at once. That is a change of the design, and not part of this CR.
+The plain loop overstates it for a node. The 256-bit kernel through `Kernels.score`, at 768 dimensions, measured on 2026-12-26 in µs, for `dot`, `cosine` and `l2`:
+
+| Vectors | Counted as a fallback | Fast core | Slow core |
+|---|---|---|---|
+| Normal | no | 0.06 to 0.15 | 0.14 to 0.15 |
+| All components about 10⁻²⁰ | yes | 3.7 to 4.9 | 35 to 36 |
+| One normal component, the rest about 10⁻²⁰ | **no** | 2.4 to 3.3 | 33 to 34 |
+| The float64 version alone, for any of them | | 1.2 to 1.8 | 1.5 to 2.1, once 3.1 |
+
+- A comparison can therefore cost more than the 2 µs of DES-003, and `artemis_math_fallbacks_total` does not always show it.
+- Going to float64 at once when both magnitudes are tiny covers the second row only. The third row has a normal magnitude and needs another test.
+- That is a change of the design, and not part of this CR.
 
 **A race in a test of `observability`.** With the new tests beside it, `closesConnectionsAboveTheLimits` failed in 2 of 3 full builds, and in 2 of 7 more with a diagnosis added. The ninth connection was served and the eighth was closed. The server counts connections on several threads, so it kept to its limit of 8 each time. The test now waits for an answer on each connection before it opens the next.
 
