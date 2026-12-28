@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: pre-development
 entry_step: design
-stage: testing
+stage: done
 handoff:
 links:
   requirements: [REQ-001, REQ-004, REQ-005, REQ-021]
@@ -262,3 +262,5 @@ The plain loop overstates it for a node. The 256-bit kernel through `Kernels.sco
 **A race in a test of `observability`.** With the new tests beside it, `closesConnectionsAboveTheLimits` failed in 2 of 3 full builds, and in 2 of 7 more with a diagnosis added. The ninth connection was served and the eighth was closed. The server counts connections on several threads, so it kept to its limit of 8 each time. The test now waits for an answer on each connection before it opens the next.
 
 **Full builds.** `gradlew.bat build --rerun-tasks` then passed 9 times of 9, with 172 tests, none skipped. After the review's fixes it passed 3 times of 3. It takes 31 s; U-19 and U-20 take about 25 s of that, beside the other modules.
+
+**Merged and tested, 2026-12-27.** smari merged the branch as pull request #16. `gradlew.bat build --rerun-tasks` then passed on `main`: 172 tests, none failing or skipped. The CR is done; its `status` stays `draft` until smari approves it. CR-012 takes up the two open points on tiny components and on P-1 and P-2.
