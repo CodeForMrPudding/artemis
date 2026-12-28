@@ -2,7 +2,7 @@
 id: DES-011
 type: design
 title: Metrics, logs, traces and health endpoints
-status: approved
+status: draft
 owner: smari
 created: 2026-12-18
 links:
@@ -129,7 +129,7 @@ Names follow Prometheus: the prefix `artemis_`, units in the name, `_total` for 
 | `artemis_audit_events_counted_total` | counter | `reason` | Failures counted instead of written: `combined` (REQ-020 AC4), `storage_unavailable` (AC6), `file_unwritable` (AC10) | REQ-020 |
 | `artemis_certificate_expiry_timestamp_seconds` | gauge | — | When the node's certificate ends, in Unix seconds (DES-012) | DES-012 |
 | `artemis_math_kernel` | gauge | `width` | 1 for the implementation in use: `512`, `256`, `128` or `plain` (DES-003) | DES-003 |
-| `artemis_math_fallbacks_total` | counter | — | Scores computed again in float64 (DES-003) | DES-003 |
+| `artemis_math_fallbacks_total` | counter | — | Scores computed in float64 instead of float32 (DES-003) | DES-003 |
 | `artemis_log_lines_dropped_total` | counter | `level`, `reason` | Log lines dropped; reason `pressure`, `lines` or `bytes` (Logs) | This design |
 | `artemis_trace_spans_dropped_total` | counter | — | Spans dropped because the queue was full or the endpoint failed | This design |
 

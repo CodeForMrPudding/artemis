@@ -2,7 +2,7 @@
 id: DES-003
 type: design
 title: Distances and exact top-k
-status: approved
+status: draft
 owner: smari
 created: 2026-12-17
 links:
@@ -41,7 +41,8 @@ REQ-005 AC3, an unknown metric, is checked in DES-002, and AC6, exact mode, in D
 | Distance | A number that is smaller for more similar vectors, for every metric, as in DES-004 |
 | Lane | One of 32 running sums of a calculation |
 | Code | A copy of a vector with one byte for each component (DES-004) |
-| Fallback | Computing a score again in float64, when float32 would overflow or lose precision |
+| Fallback | Computing a score in float64, when float32 would overflow or lose precision |
+| Tiny | So small that a product of two such numbers falls below the smallest normal float32, 2⁻¹²⁶ |
 
 ## Design
 
@@ -51,7 +52,7 @@ REQ-005 AC3, an unknown metric, is checked in DES-002, and AC6, exact mode, in D
 |---|---|---|
 | `Metric.parse` | A name, in any case | The metric, or empty when the name is unknown |
 | `Magnitude.of` | Vector | Its length in float64, as DES-013 defines it |
-| `PreparedQuery.of` | Metric, query vector | The query with its magnitude, and its code for the codes of each file |
+| `PreparedQuery.of` | Metric, query vector | The query with its magnitude, a scaled copy for `dot` and `cosine`, and its code for the codes of each file |
 | `Kernels.score` | Prepared query, memory segment, offset, stored magnitude | The score, float64 |
 | `Kernels.scoreRows` | Prepared query, segment, offsets of rows, their magnitudes, an array for results | One score for each row, written into the array |
 | `Codes.scale`, `Codes.encode` | Vector, or a histogram for manhattan | A scale; a code |
@@ -135,19 +136,37 @@ The metric `artemis_math_kernel` names the choice (DES-011). The check is a samp
 
 The build of `node` turns on both options (ADR-014). Only `math` uses `jdk.incubator.vector`.
 
+### The scaled query of `dot` and `cosine`
+
+A product below 2⁻¹²⁶ loses precision, and many of them make a comparison far slower (CR-012; Security, Cost). `PreparedQuery.of` therefore makes a scaled copy of the query, once, so that no product of `dot` or `cosine` is that small:
+
+1. k = 64 − ⌊log₂ ‖q‖⌋. The scaled query then has a magnitude from 2⁶⁴ to below 2⁶⁵. A query of zeros under `dot` keeps k = 0.
+2. A component below 2⁻⁴⁰ · ‖q‖ becomes +0.0.
+3. Every other component is multiplied by 2ᵏ. The result is at least 2²⁴, so it is a normal float32 and exact.
+
+The kernel runs on this copy, and its sum is multiplied by 2⁻ᵏ in float64, which is exact. The fallback, the codes, `l2` and `manhattan` use the query as given.
+
+- **No product is too small.** The smallest is 2²⁴ · 2⁻¹⁴⁹ = 2⁻¹²⁵, with the smallest float32 there is.
+- **Overflow is rare.** No sum can overflow while the stored magnitude is below 2⁶², about 4.6 × 10¹⁸.
+- **Ordinary scores keep their bits,** since a power of two changes no rounding. The bits change only where a component is dropped, or where a product was too small or a sum overflowed before. Every node does the same, so every node still gets the same bits (REQ-004 AC6).
+
+A stored component below 2⁻¹²⁶ is itself slow to use, whatever the query. This is accepted: see Security, Cost.
+
 ### Fallback to double precision
 
-A float32 sum can overflow, and products below the smallest normal float32 lose precision. Then the score is computed again in float64, in the same shape. Products and sums of float32 numbers can neither overflow nor underflow in float64: the largest sum is 4,096 × (3.4 × 10³⁸)², about 4.7 × 10⁸⁰.
+A float32 sum can overflow, and the small squares of `l2` can lose precision. Then the score is computed in float64, in the same shape. Products and sums of float32 numbers can neither overflow nor underflow in float64: the largest sum is 4,096 × (3.4 × 10³⁸)², about 4.7 × 10⁸⁰.
 
-| Metric | The float32 result is computed again when |
-|---|---|
-| `dot`, `cosine` | It is not finite, or ‖a‖ · ‖b‖ is below 2⁻¹⁰⁰ (proposed) |
-| `l2` | The sum of squares is not finite, or below 2⁻¹⁰⁰ (proposed) |
-| `manhattan` | It is not finite |
+| Metric | Float64 at once, without float32 | Float64 after float32, when the result is |
+|---|---|---|
+| `dot`, `cosine` | Never | Not finite |
+| `l2` | (‖a‖ + ‖b‖)² is below 2⁻¹⁰⁰ (proposed) | Not finite, or a sum of squares below 2⁻¹⁰⁰ (proposed) |
+| `manhattan` | Never | Not finite |
 
-**Why 2⁻¹⁰⁰.** A product or square below the smallest float32 loses at most 2⁻¹⁵⁰. Over 4,096 components that is at most 2⁻¹³⁸, which is 3.6 × 10⁻¹² of a reference at 2⁻¹⁰⁰. A difference of two float32 numbers that is that small is exact, so `manhattan` needs no lower limit.
+(‖a‖ + ‖b‖)² is an upper limit of the sum of squares. When it is that small, the float32 result would be thrown away, so it is not computed.
 
-The fallback is rare for embeddings: the trial found none in Gaussian and uniform data. Equal vectors under `l2` always fall back, because their sum is 0. A query can cause it too: one with tiny components makes every product of magnitudes small, and one equal to many stored rows makes their `l2` sums 0. `artemis_math_fallbacks_total` counts fallbacks (DES-011).
+**Why 2⁻¹⁰⁰.** A square below the smallest float32 loses at most 2⁻¹⁵⁰. Over 4,096 components that is at most 2⁻¹³⁸, which is 3.6 × 10⁻¹² of a reference at 2⁻¹⁰⁰. A difference of two float32 numbers that is that small is exact, so `manhattan` needs no lower limit.
+
+The fallback is rare for embeddings: the trial found none in Gaussian and uniform data. Equal vectors under `l2` always fall back, because their sum is 0. A query equal to many stored rows causes it too. `artemis_math_fallbacks_total` counts every score computed in float64, at once or after float32 (DES-011).
 
 ### Error bound
 
@@ -162,7 +181,7 @@ With n components, each lane adds m = ⌈n ÷ 32⌉ terms. Each term passes thro
 | `l2` | Every term is at least 0, so the sum has γ₍ₘ₊₇₎. The square root halves it, and is rounded once in float64. Relative | 9.24e-7 | 4.02e-6 |
 | `manhattan` | γ₍ₘ₊₅₎, every term at least 0; relative | 1.73e-6 | 7.93e-6 |
 
-The reference adds in float64, in order, with an error below 4,096 × 2⁻⁵³ ≈ 4.5 × 10⁻¹³. The magnitudes add less than 10⁻¹². The fallback has the same shape in float64, so its bound is about 1.5 × 10⁻¹⁴. Every bound is therefore below 1e-5 for every dimension up to 4,096 (REQ-001 AC4).
+The reference adds in float64, in order, with an error below 4,096 × 2⁻⁵³ ≈ 4.5 × 10⁻¹³. The magnitudes add less than 10⁻¹². The fallback has the same shape in float64, so its bound is about 1.5 × 10⁻¹⁴. The components that the scaled query drops have a magnitude of at most √4,096 · 2⁻⁴⁰ · ‖q‖. They add at most 2⁻³⁴, about 5.8 × 10⁻¹¹, to `dot` and `cosine`, which changes no figure in the table. Every bound is therefore below 1e-5 for every dimension up to 4,096 (REQ-001 AC4).
 
 `MathTrial.java error` measured the worst errors on 2026-12-17, with 10,000 pairs at 768 dimensions and 3,000 at 4,096 for each kind of data:
 
@@ -174,6 +193,8 @@ The reference adds in float64, in order, with an error below 4,096 × 2⁻⁵³ 
 | Exponents from −20 to 20 | 8.6e-17 | 2.8e-15 | 1.6e-7 | 8.3e-17 | 75% |
 | Components near 10³⁰ | 2.0e-16 | 6.2e-15 | 1.4e-7 | 2.0e-16 | 75% |
 | Components near 10⁻³⁰ | 1.8e-16 | 5.2e-15 | 1.8e-7 | 1.8e-16 | 75% |
+
+The fallbacks are those before the scaled query. A trial of CR-012 on 2026-12-27 compared 60,000 pairs of 1 to 1,200 dimensions with it. All 30,000 Gaussian pairs kept their bits. The other 30,000 were extreme: a random exponent from −140 to 59 for each vector, and components up to 2¹¹⁹ smaller in most of them. The worst error of all was 9.4e-8, relative to ‖a‖ · ‖b‖, without a fallback.
 
 No error passed its bound. Real errors grow about with the square root of n, so they stay far below the bound, which grows with n.
 
@@ -231,7 +252,16 @@ The code of a query follows the same rules. Under `manhattan` it uses the scale 
 
 - **Data:** vectors pass through memory only. `math` logs no vector, component, code or score; it logs only its choice at start.
 - **Input:** dimensions and finite components are checked before `math` sees them (DES-002, DES-013). Every load of the Vector API and the copy of the rest check their bounds, so a wrong offset fails instead of reading other memory.
-- **Cost:** one comparison reads at most 4,096 components. Callers bound the number of comparisons and check the deadline (DES-004). A client can make every score fall back: with stored vectors of huge components, or with a query as Fallback says. A fallback is about five times slower from memory, and up to 23 times in cache. An exact search over 1 million rows that all fall back then takes about 1.6 s of thread time instead of 0.32 s. The deadline, the limits of DES-004 and the limits for each credential (DES-001) still hold.
+- **Cost:** one comparison reads at most 4,096 components. Callers bound the number of comparisons and check the deadline (DES-004). A client can still make comparisons slow on purpose, in the three ways below. The deadline, the limits of DES-004 and the limits for each credential (DES-001) hold for all of them.
+
+| Way | One comparison at 768 dimensions, fast core | Slow core of the same processor |
+|---|---|---|
+| Normal, for comparison | 0.14 to 0.15 µs from memory | 0.28 to 0.31 µs |
+| A fallback, by huge components, or by tiny ones under `l2` | 1.8 µs from memory; after float32 also the time of a normal one | 2.6 µs |
+| `l2` with a normal magnitude and many tiny components, in the query and the rows | 2.6 µs from memory | 38 µs |
+| Components below 2⁻¹²⁶: stored ones under `dot` and `cosine`; stored ones or the query's under `l2` and `manhattan` | 2.5 µs in cache under `dot` and `cosine`; as a normal one under the others | 16 to 36 µs in cache |
+
+An exact search over 1 million rows of the third kind takes about 2.6 s of thread time on fast cores, instead of about 0.15 s. The last two are accepted: `l2` would need a further multiplication in every normal comparison, and stored rows are kept as they were sent (DES-013). CR-012 measured these on 2026-12-26 and 2026-12-27, on an Intel i5-13600K.
 - Access checks and audit happen in `api`.
 
 ## Failure handling
@@ -239,7 +269,7 @@ The code of a query follows the same rules. Under `manhattan` it uses the scale 
 | Failure | What `math` does | What the caller sees |
 |---|---|---|
 | Vector API missing, or the comparison at start differs | Uses the plain version | Slower searches and building; the metric and the log say why |
-| Overflow, or products too small for float32 | Falls back to float64 | Nothing; the score is within the bound |
+| Overflow, or squares too small for float32 | Falls back to float64 | Nothing; the score is within the bound |
 | A broken precondition, or a read outside the segment | Throws `IllegalArgumentException` or `IndexOutOfBoundsException` | `INTERNAL` with the request id (DES-001) |
 
 `math` makes no remote calls and waits for nothing, so it needs no timeouts and no retries. Its callers check the deadline after each 1,000 comparisons (DES-004).
@@ -268,7 +298,9 @@ Budgets for one comparison at 768 dimensions, or at 799 where a row says so (pro
 | The same, 799 dimensions: with a rest after the last group of 32 | 200 ns, confirmed by smari on 2026-12-23. CR-011 measured 70 to 94 ns in trials, and once 130 ns; the kernels of CR-008 took up to 6,400 ns |
 | Code | 160 ns. DES-004 estimates with the 123 ns measured |
 | Plain version | 700 ns |
-| Fallback | 2 µs |
+| Fallback | 2 µs, also when the float32 pass is left out |
+| `dot` and `cosine`, in cache, tiny components in the query and the row | 80 ns, as for any full vector in cache. CR-012 measured 40 to 44 ns in a trial, and 2,400 to 3,800 ns before |
+| `l2`, in cache, a normal magnitude and many tiny components | None: measured and recorded. CR-012 measured 2.4 to 3.1 µs |
 | `Kernels.start` in a cold JVM: reading the width, loading the 64 pairs, the choice and the check | 100 ms (proposed). The first use of the Vector API loads its classes and runs interpreted: CR-008 measured 32 ms for the choice and check, and 7.5 ms to load the pairs. It fits in start-up's 5 s (TST-001 P-2) |
 | Comparison while serving, every 10 minutes | 1 ms. CR-008 measured 39 µs |
 
@@ -280,7 +312,8 @@ Budgets for one comparison at 768 dimensions, or at 799 where a row says so (pro
 |---|---|---|
 | The same bits | REQ-004 AC6, AC10; ADR-014 | Each implementation against the plain one: dimensions from 1 to 4,096 with every remainder after 32, six kinds of data. On x86 with 256 and 512 bits and on ARM, on the virtual machine |
 | Error bound | REQ-005 AC5 | Against the float64 reference at 1, 768 and 4,096 dimensions, with the six kinds of data of the trial. Each error is below its bound in the table |
-| Fallback | REQ-005 AC5 | Both sides of each limit: overflow in a product and in a sum; for `dot` and `cosine` ‖a‖ · ‖b‖ just above and below 2⁻¹⁰⁰; for `l2` the sum of squares just above and below 2⁻¹⁰⁰, and equal vectors |
+| Fallback | REQ-005 AC5 | Both sides of each limit: overflow in a product and in a sum; for `l2` the sum of squares and (‖a‖ + ‖b‖)² just above and below 2⁻¹⁰⁰, and equal vectors |
+| Scaled query | REQ-005 AC5; REQ-004 AC6 | The magnitude, the dropped components and the smallest product at their limits; the same bits as without it for ordinary vectors; the error bound with extreme ones |
 | Scores and order | REQ-005 AC1, AC2 | Each metric on small vectors with scores worked out by hand; better is higher or lower as the table says; −0.0 equals 0.0 |
 | Vectors of zeros | REQ-005 AC4 | A magnitude of 0 under cosine is refused |
 | Magnitude | DES-013 | `Magnitude.of` gives the same bits as the codec on the same vectors |
@@ -296,6 +329,8 @@ Budgets for one comparison at 768 dimensions, or at 799 where a row says so (pro
 ## Open questions
 
 - (smari) Confirm scores as float64 to clients and between nodes (proposed). With float32, a score too large for it would be infinite.
-- (smari) Confirm the limit of 2⁻¹⁰⁰ for the fallback, the 64 pairs of known answers, and their check every 10 minutes (proposed).
+- (smari) Confirm the scaled query: a magnitude of 2⁶⁴, and components below 2⁻⁴⁰ of it dropped (proposed).
+- (smari) Confirm that two slow cases stay, with the costs above: `l2` with a normal magnitude and many tiny components, and components below 2⁻¹²⁶ (proposed).
+- (smari) Confirm the limit of 2⁻¹⁰⁰ for the fallback under `l2`, the 64 pairs of known answers, and their check every 10 minutes (proposed).
 - (smari) Confirm the performance budgets (proposed), among them 100 ms for the comparison at start (CR-009). The two after a mixed load are confirmed (CR-011).
 - (smari) Where do the tests run on 512-bit hardware and on ARM? It is related to the open question of ARCH-001 on the reference cluster.

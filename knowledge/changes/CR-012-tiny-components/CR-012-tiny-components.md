@@ -63,19 +63,33 @@ Two smaller facts from the same runs, recorded only here:
 5. **The cost** that DES-003 states for a client that causes this on purpose.
 6. **P-1 and P-2:** how they are measured, so that a short slow phase does not decide them. The next paragraph says why.
 
+**What the design settled,** by trials outside the repository on 2026-12-27:
+
+| Point | Answer | In cache, fast core | Slow core |
+|---|---|---|---|
+| 1 and 2, `dot` and `cosine` | The query is scaled by a power of two, and its components below 2⁻⁴⁰ of its magnitude are dropped. No product is then too small, and no float64 is needed | 2.4 to 3.8 µs before; 0.04 µs now | 34 to 35 µs before; 0.10 to 0.11 µs now |
+| 1, `l2`, both vectors tiny | Float64 at once, by the upper limit (‖a‖ + ‖b‖)² | 4.1 to 4.9 µs before; about 1.7 µs now | 36 µs before; about 2.1 µs now |
+| 2, `l2`, a normal magnitude | Accepted, and its cost stated. A remedy would cost every normal comparison a further multiplication | 2.4 to 3.1 µs | 33 to 34 µs |
+| 2, stored components below 2⁻¹²⁶ | Accepted: only marking or changing stored rows would help | 2.5 µs | 16 µs |
+| 3, the counter | Counts every score computed in float64. Its text changes | | |
+| 4, `manhattan` | Accepted: slow only on slow cores | as normal | 16 to 36 µs |
+| 6, P-1 and P-2 | 2,048,000 comparisons to settle, then the median of five rounds. In 16 processes with that, P-1 in cache was 53 to 60 ns and the plain version 401 to 451 ns | | |
+
+So the aim is reached except in the two accepted cases on fast cores. Both take up to about 3 µs instead of 2.
+
 **The benchmarks.** P-1 in cache missed its 80 ns in 4 of 8 runs on 2026-12-26, and the plain version in P-2 its 700 ns in 6 of 8. The machine was quiet. Each takes one 95th percentile, which can fall into a short slow phase of the process. Every process came back to its normal speed when it was measured on. P-4 had the same fault and now takes the median of five rounds. Five rounds alone would still miss for 1 of 8 processes in P-1, so the design also looks at the time to settle.
 
 | Item | What changes |
 |---|---|
-| DES-003 | Fallback to double precision: when a score goes to float64 at once. Security, Cost, and Performance: the cost of tiny components |
-| TST-003 | U-3: which scores go to float64 at once, with the same bits as before. S-2: its "about five times". A case for the time of tiny components. P-1 and P-2: more than one round. U-4 and U-20 are checked |
-| DES-011 | The text of `artemis_math_fallbacks_total`, "computed again in float64", if the first pass is left out |
-| `Kernels` and perhaps `PreparedQuery`; tests and benchmarks of `math` | At development, by a plan written at design |
-| `MetricCatalogue` in `observability` | The same text as in DES-011, which `/metrics` shows, if DES-011 changes |
+| DES-003 | A new section, The scaled query. Fallback to double precision: when a score goes to float64 at once. Error bound; Security, Cost; Performance: the cost of tiny components |
+| TST-003 | U-3, which scores go to float64, and U-21, the scaled query. U-20: huge components too, since tiny ones no longer fall back under `dot` and `cosine`. S-2: each slow way, not "about five times". P-5, the time of tiny components. P-1 and P-2: five rounds. U-4 is checked, unchanged |
+| DES-011 | The text of `artemis_math_fallbacks_total`: "computed in float64 instead of float32", since the first pass can be left out |
+| `Kernels` and `PreparedQuery`; tests and benchmarks of `math` | At development, by a plan written at design |
+| `MetricCatalogue` in `observability` | The same text as in DES-011, which `/metrics` shows |
 | ADR-014 | Checked, unchanged: it says that a result too low to be precise is computed in float64. Skipping a float32 pass whose result is thrown away keeps that |
-| REQ-004, REQ-005 | Checked, unchanged: the same results on every node (REQ-004 AC6, AC10), within the same error (REQ-005 AC5). If the design changes the bits of any score, it says so and shows the error |
+| REQ-004, REQ-005 | Checked, unchanged: the same results on every node (REQ-004 AC6, AC10), within the same error (REQ-005 AC5). The bits of a score change only where a component of the query is dropped, or where a product was too small or a sum overflowed before. DES-003 shows the error |
 | REQ-021 | Checked, unchanged: its data sets are normal embeddings |
-| DES-002, DES-004, DES-005, DES-013 | Checked, unchanged: no format, limit or message changes. DES-004 estimates with normal vectors. An answer to point 2 that marks stored vectors would change DES-013, a protected area, and comes back to smari first |
+| DES-002, DES-004, DES-005, DES-013 | Checked, unchanged: no format, limit or message changes. DES-004 estimates with normal vectors. Stored vectors are not marked, so DES-013 stays as it is |
 
 **Entry stage:** pre-development, at design, under PIPE-001. The rules for the fallback and the budgets are in DES-003.
 
@@ -87,11 +101,26 @@ None. CR-011 is merged. PLAN-001 step 4, storage, waits for this CR only by smar
 
 ## Implementation plan
 
-Written at design.
+For development, on a new branch from `main` after this stage merges.
+
+| Step | What changes | Files | Test cases | How to verify locally |
+|---|---|---|---|---|
+| 1 | The unit cases, before the code | `KernelsTest.java`, and `ScaledQueryTest.java` (new), in `math/src/test/java/io/artemis/math/` | U-3, U-21 | U-3 fails today, since tiny components fall back |
+| 2 | The scaled copy and its exponent in the prepared query; `dot` and `cosine` on it; `l2` in float64 at once. The generated kernels do not change | `PreparedQuery.java`, `Kernels.java` in `math/src/main/java/io/artemis/math/` | U-1 to U-5, U-15 to U-21, S-1 | `gradlew.bat :math:check` |
+| 3 | Huge components for every metric in the load; tiny ones fall back only under `l2` | `MixedLoad.java`, `KernelCompilationTest.java` | U-20 | The same |
+| 4 | The text of the metric | `MetricCatalogue.java` in `observability`, and tests that compare it | I-2, and the cases of TST-011 that read the catalogue | `gradlew.bat build` |
+| 5 | One way to measure for P-1, P-2 and P-5 | `Bench.java`, `KernelsBenchmark.java`, `CodesBenchmark.java`, `TinyComponentsBenchmark.java` (new) | P-1, P-2, P-5; P-3 and P-4 again | `gradlew.bat :math:performanceTest`, alone, three times |
+
+S-2 needs exact searches, so it is implemented with step 12 of PLAN-001, as before.
+
+**Traces to:** REQ-021 AC2, REQ-005 AC5 and REQ-004 AC6, through DES-003.
+
+**Risk and rollback.** A mistake in the scaling would give wrong scores for every query. U-21 compares ordinary pairs bit for bit with the unscaled kernel, and U-2 checks the error. Rolling back restores two classes.
 
 ## Open questions
 
-- (smari) Confirm the aim: 2 µs on a fast core for every score, and no budget on slow cores (proposed).
+- (smari) Confirm the aim of 2 µs on a fast core, the two accepted cases that miss it, and no budget on slow cores (proposed).
+- (smari) Confirm the two numbers of the scaled query: 2⁶⁴ and 2⁻⁴⁰ (proposed).
 - Processors with only slow cores, or of other makers, are not measured. The figures hold for one processor.
 
 ## Reviews
