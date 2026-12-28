@@ -111,7 +111,7 @@ For development, on a new branch from `main` after this stage merges.
 | 4 | The text of the metric | `MetricCatalogue.java` in `observability`, and tests that compare it | I-2, and the cases of TST-011 that read the catalogue | `gradlew.bat build` |
 | 5 | One way to measure for P-1, P-2 and P-5 | `Bench.java`, `KernelsBenchmark.java`, `CodesBenchmark.java`, `TinyComponentsBenchmark.java` (new) | P-1, P-2, P-5; P-3 and P-4 again | `gradlew.bat :math:performanceTest`, alone, three times |
 
-S-2 needs exact searches, so it is implemented with step 12 of PLAN-001, as before.
+S-2 needs exact searches and a deadline, so it runs with `index`, step 5 of PLAN-001 (CR-008). Its cost part is now P-2 and P-5.
 
 **Traces to:** REQ-021 AC2, REQ-005 AC5 and REQ-004 AC6, through DES-003.
 
