@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: pre-development
 entry_step: design
-stage: intake
+stage: pre-development
 handoff:
 links:
   requirements: [REQ-004, REQ-005, REQ-021]
@@ -57,7 +57,7 @@ Two smaller facts from the same runs, recorded only here:
 **What the design must settle:**
 
 1. **When a score goes to float64 at once.** For `dot` and `cosine` both magnitudes are known before the comparison, so the slow float32 pass can be left out. For `l2` the two magnitudes give an upper limit of the sum, which can serve the same way. This covers the second row of the table.
-2. **Vectors of a normal magnitude with many tiny components,** the third row. The magnitude does not show them. The design compares ways to find them that cost nothing for normal vectors, and may also accept this case and state its cost.
+2. **Vectors of a normal magnitude with many tiny components,** the third row. It also covers such a query against normal stored rows, as with 10⁻⁴⁰ above. The magnitude does not show them. The design compares ways to find them that cost nothing for normal vectors, and may also accept this case and state its cost.
 3. **What `artemis_math_fallbacks_total` counts** when the float32 pass is left out.
 4. **`manhattan`** with components near 10⁻⁴⁰: whether it is handled, or accepted with its cost stated.
 5. **The cost** that DES-003 states for a client that causes this on purpose.
@@ -101,6 +101,8 @@ Written at design.
 | 1 | intake | requirement-fit | I1-1: `MetricCatalogue` holds the text of the metric too, and was not listed | DES-011 | blocking | Fixed: listed |
 | 1 | intake | requirement-fit | I1-2: figures for the query alone and for `manhattan` cited CR-011, which does not have them | lens checklist, invented facts | blocking | Fixed: the probe, its date and its conditions are given here |
 | 1 | intake | requirement-fit | I1-3 to I1-6: `manhattan` not settled; a ratio that the table does not support; no aim; the benchmarks missing from the title and the list | DES-003 Fallback, Performance; CR-012 Request | advisory | Fixed |
+| 2 | intake | requirement-fit | Passed, no blocking finding. I1-1 to I1-6 verified | | | Moved to pre-development, at design |
+| 2 | intake | requirement-fit | I2-1: a tiny query against normal rows was in no point | CR-012, The aim | advisory | Fixed after the round, in point 2 |
 
 ## Approvals
 
