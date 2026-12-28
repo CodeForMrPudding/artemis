@@ -142,7 +142,7 @@ A product below 2⁻¹²⁶ loses precision, and many of them make a comparison 
 
 1. k = 64 − ⌊log₂ ‖q‖⌋. The scaled query then has a magnitude from 2⁶⁴ to below 2⁶⁵. A query of zeros under `dot` keeps k = 0.
 2. A component below 2⁻⁴⁰ · ‖q‖ becomes +0.0.
-3. Every other component is multiplied by 2ᵏ in float64 and then narrowed to float32. k runs from −70 to 213, so 2ᵏ itself does not always fit a float32. The result is at least 2²⁴, so it is a normal float32 and exact.
+3. Every other component is multiplied by 2ᵏ in float64 and then narrowed to float32. k runs from −69 to 213, so 2ᵏ itself does not always fit a float32. The result is at least 2²⁴, so it is a normal float32 and exact.
 
 The kernel runs on this copy, and its sum is multiplied by 2⁻ᵏ in float64, which is exact. The fallback, the codes, `l2` and `manhattan` use the query as given.
 
@@ -194,7 +194,7 @@ The reference adds in float64, in order, with an error below 4,096 × 2⁻⁵³ 
 | Components near 10³⁰ | 2.0e-16 | 6.2e-15 | 1.4e-7 | 2.0e-16 | 75% |
 | Components near 10⁻³⁰ | 1.8e-16 | 5.2e-15 | 1.8e-7 | 1.8e-16 | 75% |
 
-The fallbacks are those before the scaled query. A trial of CR-012 on 2026-12-27 compared 60,000 pairs of 1 to 1,200 dimensions with it. All 30,000 Gaussian pairs kept their bits. The other 30,000 were extreme: a random exponent from −140 to 59 for each vector, and components up to 2¹¹⁹ smaller in most of them. The worst error of all was 9.4e-8, relative to ‖a‖ · ‖b‖, without a fallback.
+The fallbacks are those before the scaled query. A trial of CR-012 on 2026-12-27 compared 60,000 pairs of 1 to 1,200 dimensions with it. All 30,000 Gaussian pairs kept their bits. The other 30,000 were extreme: a random exponent from −140 to 59 for each vector, and components up to 2¹¹⁹ smaller in most of them. The worst error of all was 9.3e-8, relative to ‖a‖ · ‖b‖, without a fallback.
 
 No error passed its bound. Real errors grow about with the square root of n, so they stay far below the bound, which grows with n.
 
