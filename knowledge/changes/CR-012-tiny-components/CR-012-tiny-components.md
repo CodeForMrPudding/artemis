@@ -1,0 +1,107 @@
+---
+id: CR-012
+type: change
+title: Keep comparisons fast when components are extremely small
+status: draft
+owner: smari
+created: 2026-12-27
+requested_by: smari
+pipeline: PIPE-001
+entry_stage: pre-development
+entry_step: design
+stage: intake
+handoff:
+links:
+  requirements: [REQ-004, REQ-005, REQ-021]
+  decisions: [ADR-014]
+  designs: [DES-003, DES-011]
+  ux: []
+  test_specs: [TST-003]
+  guides: []
+  standards: []
+  plans: []
+  pipelines: []
+  changes: [CR-011]
+  code: []
+  tests: []
+---
+
+## Request
+
+On 2026-12-26 an agent asked: "do you want me to open CR-012 for the slow comparisons of tiny numbers and the five-round P-1 and P-2, before step 4 (storage)?" smari answered on 2026-12-27: "Merged continue". Both points were found in CR-011.
+
+## Impact assessment
+
+**What goes wrong.** When many components are extremely small, a comparison takes about 35 to 70 times as long as a normal one on a fast core. On a slow core it is about 250 times. DES-003 allows 2 µs for a fallback, and its Cost line builds on about 1.6 µs. The cost is higher than both.
+
+**Why.** Two small numbers can have a product too small for a normal float32, below about 1.2 × 10⁻³⁸. The processor handles such products slowly. A sum of squares under `l2` is affected in the same way, through small differences.
+
+**Measured** on an Intel i5-13600K, in cache, with the 256-bit kernel at 768 dimensions. The times are for `dot`, `cosine` and `l2`, in µs (CR-011, Outcome):
+
+| Vectors | Counted as a fallback | Fast core | Slow core |
+|---|---|---|---|
+| Normal | no | 0.06 to 0.15 | 0.14 to 0.15 |
+| All components about 10⁻²⁰, in both | yes | 3.7 to 4.9 | 35 to 36 |
+| One normal component, the rest about 10⁻²⁰, in both | **no** | 2.4 to 3.3 | 33 to 34 |
+| The float64 version alone, for any of them | | 1.2 to 1.8 | 1.5 to 2.1, once 3.1 |
+
+Two smaller facts from the same runs:
+
+- A normal stored vector with a query of 10⁻²⁰ was not slow, since the products are large enough. With a query of 10⁻⁴⁰ `dot` and `cosine` took 2.5 to 3.3 µs.
+- `manhattan` multiplies nothing. It was slow only for components near 10⁻⁴⁰, and only on slow cores, with 16 to 36 µs.
+
+**Who meets it.** Normal embeddings do not. A client can cause it on purpose, with tiny vectors it stored or with a tiny query. An exact search of 1 million such rows would take about 4 to 5 s of thread time on fast cores, estimated from the times in cache. DES-003 says 1.6 s. The deadline still ends such a search (DES-004).
+
+**What the design must settle:**
+
+1. **When a score goes to float64 at once.** For `dot` and `cosine` both magnitudes are known before the comparison, so the slow float32 pass can be left out. For `l2` the two magnitudes give an upper limit of the sum, which can serve the same way. This covers the second row of the table.
+2. **Vectors of a normal magnitude with many tiny components,** the third row. The magnitude does not show them. The design compares ways to find them that cost nothing for normal vectors, and may also accept this case and state its cost.
+3. **What `artemis_math_fallbacks_total` counts** when the float32 pass is left out.
+4. **The cost** that DES-003 states for a client that causes this on purpose.
+
+**The benchmarks.** P-1 in cache missed its 80 ns in 4 of 8 runs on 2026-12-26, and the plain version in P-2 its 700 ns in 6 of 8. The machine was quiet. Each takes one 95th percentile, which can fall into a short slow phase of the process. Every process came back to its normal speed when it was measured on. P-4 had the same fault and now takes the median of five rounds. Five rounds alone would still miss for 1 of 8 processes in P-1, so the design also looks at the time to settle.
+
+| Item | What changes |
+|---|---|
+| DES-003 | Fallback to double precision: when a score goes to float64 at once. Security, Cost, and Performance: the cost of tiny components |
+| TST-003 | U-3: which scores go to float64 at once, with the same bits as before. S-2: its "about five times". A case for the time of tiny components. P-1 and P-2: more than one round. U-4 and U-20 are checked |
+| DES-011 | The text of `artemis_math_fallbacks_total`, "computed again in float64", if the first pass is left out |
+| `Kernels` and perhaps `PreparedQuery`; tests and benchmarks of `math` | At development, by a plan written at design |
+| ADR-014 | Checked, unchanged: it says that a result too low to be precise is computed in float64. Skipping a float32 pass whose result is thrown away keeps that |
+| REQ-004, REQ-005 | Checked, unchanged: the same results on every node (REQ-004 AC6, AC10), within the same error (REQ-005 AC5). If the design changes the bits of any score, it says so and shows the error |
+| REQ-021 | Checked, unchanged: its data sets are normal embeddings |
+| DES-002, DES-004, DES-005, DES-013 | Checked, unchanged: no format, limit or message changes. DES-004 estimates with normal vectors. An answer to point 2 that marks stored vectors would change DES-013, a protected area, and comes back to smari first |
+
+**Entry stage:** pre-development, at design, under PIPE-001. The rules for the fallback and the budgets are in DES-003.
+
+**What does not apply:** no requirement, UX or guide changes, since no request, answer or message changes. `math` is not a protected area.
+
+## Dependencies
+
+None. CR-011 is merged. PLAN-001 step 4, storage, waits for this CR only by smari's choice of order; nothing in it depends on this.
+
+## Implementation plan
+
+Written at design.
+
+## Open questions
+
+- Processors with only slow cores, or of other makers, are not measured. The figures hold for one processor.
+
+## Reviews
+
+| Round | Stage | Lens | Finding | Cites | Severity | Decision |
+|---|---|---|---|---|---|---|
+
+## Approvals
+
+| Stage | Items | Approved by | Date | How |
+|---|---|---|---|---|
+
+## Hand-off
+
+Empty.
+
+## Outcome
+
+Written at development.

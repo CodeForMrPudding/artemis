@@ -21,7 +21,7 @@ links:
   standards: []
   plans: []
   pipelines: []
-  changes: [CR-008]
+  changes: [CR-008, CR-012]
   code: [math/src/main/java/io/artemis/math/Kernel512.java, math/src/main/java/io/artemis/math/Kernel256.java, math/src/main/java/io/artemis/math/Kernel128.java, math/src/main/java/io/artemis/math/Scratch.java, tools/math-kernels/generate.py]
   tests: [math/src/test/java/io/artemis/math/KernelCompilationTest.java, math/src/test/java/io/artemis/math/FirstCompiler.java, math/src/test/java/io/artemis/math/MixedLoad.java, math/src/test/java/io/artemis/math/FreshJvm.java, math/src/test/java/io/artemis/math/MixedLoadBenchmark.java, math/src/test/java/io/artemis/math/KernelsTest.java, observability/src/test/java/io/artemis/observability/MonitoringPortTest.java]
 ---
