@@ -1,7 +1,7 @@
 ---
 id: CR-012
 type: change
-title: Keep comparisons fast when components are extremely small
+title: Keep comparisons of extremely small components fast, and steady P-1 and P-2
 status: draft
 owner: smari
 created: 2026-12-27
@@ -32,11 +32,11 @@ On 2026-12-26 an agent asked: "do you want me to open CR-012 for the slow compar
 
 ## Impact assessment
 
-**What goes wrong.** When many components are extremely small, a comparison takes about 35 to 70 times as long as a normal one on a fast core. On a slow core it is about 250 times. DES-003 allows 2 µs for a fallback, and its Cost line builds on about 1.6 µs. The cost is higher than both.
+**What goes wrong.** When many components are extremely small, a comparison takes 17 to 70 times as long as a normal one of the same metric and run on a fast core. On a slow core it is 220 to 260 times. DES-003 allows 2 µs for a fallback, and its Cost line builds on about 1.6 µs. The cost is higher than both.
 
 **Why.** Two small numbers can have a product too small for a normal float32, below about 1.2 × 10⁻³⁸. The processor handles such products slowly. A sum of squares under `l2` is affected in the same way, through small differences.
 
-**Measured** on an Intel i5-13600K, in cache, with the 256-bit kernel at 768 dimensions. The times are for `dot`, `cosine` and `l2`, in µs (CR-011, Outcome):
+**Measured** on 2026-12-26, on an Intel i5-13600K under Windows 11, bound to its fast or its slow cores. A probe outside the repository called `Kernels.score` with the 256-bit kernel at 768 dimensions. It scored one pair of vectors in cache, 12,000 times to settle, and took the median of 40 samples of 50 comparisons. There were 4 processes on fast cores, 2 of them not bound, and 2 on slow ones. The times are for `dot`, `cosine` and `l2`, in µs. CR-011 has the same table without these conditions (Outcome):
 
 | Vectors | Counted as a fallback | Fast core | Slow core |
 |---|---|---|---|
@@ -45,19 +45,23 @@ On 2026-12-26 an agent asked: "do you want me to open CR-012 for the slow compar
 | One normal component, the rest about 10⁻²⁰, in both | **no** | 2.4 to 3.3 | 33 to 34 |
 | The float64 version alone, for any of them | | 1.2 to 1.8 | 1.5 to 2.1, once 3.1 |
 
-Two smaller facts from the same runs:
+Two smaller facts from the same runs, recorded only here:
 
-- A normal stored vector with a query of 10⁻²⁰ was not slow, since the products are large enough. With a query of 10⁻⁴⁰ `dot` and `cosine` took 2.5 to 3.3 µs.
+- A normal stored vector with a query of 10⁻²⁰ was not slow, since the products are large enough. With a query of 10⁻⁴⁰, `dot` and `cosine` took 2.5 to 3.3 µs on fast cores and 34 µs on slow ones. In both cases one component of the query was normal.
 - `manhattan` multiplies nothing. It was slow only for components near 10⁻⁴⁰, and only on slow cores, with 16 to 36 µs.
 
 **Who meets it.** Normal embeddings do not. A client can cause it on purpose, with tiny vectors it stored or with a tiny query. An exact search of 1 million such rows would take about 4 to 5 s of thread time on fast cores, estimated from the times in cache. DES-003 says 1.6 s. The deadline still ends such a search (DES-004).
+
+**The aim:** every score within the 2 µs that DES-003 allows a fallback, on a fast core in cache at 768 dimensions (proposed). Where the design cannot reach it at no cost for normal vectors, it says so and states the cost. Slow cores are measured and recorded, without a budget (proposed).
 
 **What the design must settle:**
 
 1. **When a score goes to float64 at once.** For `dot` and `cosine` both magnitudes are known before the comparison, so the slow float32 pass can be left out. For `l2` the two magnitudes give an upper limit of the sum, which can serve the same way. This covers the second row of the table.
 2. **Vectors of a normal magnitude with many tiny components,** the third row. The magnitude does not show them. The design compares ways to find them that cost nothing for normal vectors, and may also accept this case and state its cost.
 3. **What `artemis_math_fallbacks_total` counts** when the float32 pass is left out.
-4. **The cost** that DES-003 states for a client that causes this on purpose.
+4. **`manhattan`** with components near 10⁻⁴⁰: whether it is handled, or accepted with its cost stated.
+5. **The cost** that DES-003 states for a client that causes this on purpose.
+6. **P-1 and P-2:** how they are measured, so that a short slow phase does not decide them. The next paragraph says why.
 
 **The benchmarks.** P-1 in cache missed its 80 ns in 4 of 8 runs on 2026-12-26, and the plain version in P-2 its 700 ns in 6 of 8. The machine was quiet. Each takes one 95th percentile, which can fall into a short slow phase of the process. Every process came back to its normal speed when it was measured on. P-4 had the same fault and now takes the median of five rounds. Five rounds alone would still miss for 1 of 8 processes in P-1, so the design also looks at the time to settle.
 
@@ -67,6 +71,7 @@ Two smaller facts from the same runs:
 | TST-003 | U-3: which scores go to float64 at once, with the same bits as before. S-2: its "about five times". A case for the time of tiny components. P-1 and P-2: more than one round. U-4 and U-20 are checked |
 | DES-011 | The text of `artemis_math_fallbacks_total`, "computed again in float64", if the first pass is left out |
 | `Kernels` and perhaps `PreparedQuery`; tests and benchmarks of `math` | At development, by a plan written at design |
+| `MetricCatalogue` in `observability` | The same text as in DES-011, which `/metrics` shows, if DES-011 changes |
 | ADR-014 | Checked, unchanged: it says that a result too low to be precise is computed in float64. Skipping a float32 pass whose result is thrown away keeps that |
 | REQ-004, REQ-005 | Checked, unchanged: the same results on every node (REQ-004 AC6, AC10), within the same error (REQ-005 AC5). If the design changes the bits of any score, it says so and shows the error |
 | REQ-021 | Checked, unchanged: its data sets are normal embeddings |
@@ -86,12 +91,16 @@ Written at design.
 
 ## Open questions
 
+- (smari) Confirm the aim: 2 µs on a fast core for every score, and no budget on slow cores (proposed).
 - Processors with only slow cores, or of other makers, are not measured. The figures hold for one processor.
 
 ## Reviews
 
 | Round | Stage | Lens | Finding | Cites | Severity | Decision |
 |---|---|---|---|---|---|---|
+| 1 | intake | requirement-fit | I1-1: `MetricCatalogue` holds the text of the metric too, and was not listed | DES-011 | blocking | Fixed: listed |
+| 1 | intake | requirement-fit | I1-2: figures for the query alone and for `manhattan` cited CR-011, which does not have them | lens checklist, invented facts | blocking | Fixed: the probe, its date and its conditions are given here |
+| 1 | intake | requirement-fit | I1-3 to I1-6: `manhattan` not settled; a ratio that the table does not support; no aim; the benchmarks missing from the title and the list | DES-003 Fallback, Performance; CR-012 Request | advisory | Fixed |
 
 ## Approvals
 
