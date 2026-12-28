@@ -142,13 +142,13 @@ A product below 2⁻¹²⁶ loses precision, and many of them make a comparison 
 
 1. k = 64 − ⌊log₂ ‖q‖⌋. The scaled query then has a magnitude from 2⁶⁴ to below 2⁶⁵. A query of zeros under `dot` keeps k = 0.
 2. A component below 2⁻⁴⁰ · ‖q‖ becomes +0.0.
-3. Every other component is multiplied by 2ᵏ. The result is at least 2²⁴, so it is a normal float32 and exact.
+3. Every other component is multiplied by 2ᵏ in float64 and then narrowed to float32. k runs from −70 to 213, so 2ᵏ itself does not always fit a float32. The result is at least 2²⁴, so it is a normal float32 and exact.
 
 The kernel runs on this copy, and its sum is multiplied by 2⁻ᵏ in float64, which is exact. The fallback, the codes, `l2` and `manhattan` use the query as given.
 
 - **No product is too small.** The smallest is 2²⁴ · 2⁻¹⁴⁹ = 2⁻¹²⁵, with the smallest float32 there is.
-- **Overflow is rare.** No sum can overflow while the stored magnitude is below 2⁶², about 4.6 × 10¹⁸.
-- **Ordinary scores keep their bits,** since a power of two changes no rounding. The bits change only where a component is dropped, or where a product was too small or a sum overflowed before. Every node does the same, so every node still gets the same bits (REQ-004 AC6).
+- **Overflow depends on the stored vector alone.** No sum can overflow while its magnitude is below 2⁶², about 4.6 × 10¹⁸. From there on a sum can overflow with any query, also where it did not without the scale. Such a score falls back, stays correct, and costs a float32 and a float64 comparison.
+- **Ordinary scores keep their bits,** since a power of two changes no rounding. The bits can change in four cases: a component is dropped, a product was too small before, a sum overflowed before, or the stored magnitude is 2⁶² or more. Every node does the same, so every node still gets the same bits (REQ-004 AC6).
 
 A stored component below 2⁻¹²⁶ is itself slow to use, whatever the query. This is accepted: see Security, Cost.
 
@@ -158,7 +158,7 @@ A float32 sum can overflow, and the small squares of `l2` can lose precision. Th
 
 | Metric | Float64 at once, without float32 | Float64 after float32, when the result is |
 |---|---|---|
-| `dot`, `cosine` | Never | Not finite |
+| `dot`, `cosine` | Never | Not finite, which needs a stored magnitude of 2⁶² or more |
 | `l2` | (‖a‖ + ‖b‖)² is below 2⁻¹⁰⁰ (proposed) | Not finite, or a sum of squares below 2⁻¹⁰⁰ (proposed) |
 | `manhattan` | Never | Not finite |
 
@@ -257,7 +257,7 @@ The code of a query follows the same rules. Under `manhattan` it uses the scale 
 | Way | One comparison at 768 dimensions, fast core | Slow core of the same processor |
 |---|---|---|
 | Normal, for comparison | 0.14 to 0.15 µs from memory | 0.28 to 0.31 µs |
-| A fallback, by huge components, or by tiny ones under `l2` | 1.8 µs from memory; after float32 also the time of a normal one | 2.6 µs |
+| A fallback: stored magnitudes of 2⁶² or more under `dot` and `cosine`, huge components under the others, or tiny ones under `l2` | 1.8 µs from memory; after float32 also the time of a normal one | 2.6 µs |
 | `l2` with a normal magnitude and many tiny components, in the query and the rows | 2.6 µs from memory | 38 µs |
 | Components below 2⁻¹²⁶: stored ones under `dot` and `cosine`; stored ones or the query's under `l2` and `manhattan` | 2.5 µs in cache under `dot` and `cosine`; as a normal one under the others | 16 to 36 µs in cache |
 
@@ -313,7 +313,7 @@ Budgets for one comparison at 768 dimensions, or at 799 where a row says so (pro
 | The same bits | REQ-004 AC6, AC10; ADR-014 | Each implementation against the plain one: dimensions from 1 to 4,096 with every remainder after 32, six kinds of data. On x86 with 256 and 512 bits and on ARM, on the virtual machine |
 | Error bound | REQ-005 AC5 | Against the float64 reference at 1, 768 and 4,096 dimensions, with the six kinds of data of the trial. Each error is below its bound in the table |
 | Fallback | REQ-005 AC5 | Both sides of each limit: overflow in a product and in a sum; for `l2` the sum of squares and (‖a‖ + ‖b‖)² just above and below 2⁻¹⁰⁰, and equal vectors |
-| Scaled query | REQ-005 AC5; REQ-004 AC6 | The magnitude, the dropped components and the smallest product at their limits; the same bits as without it for ordinary vectors; the error bound with extreme ones |
+| Scaled query | REQ-005 AC5; REQ-004 AC6 | The magnitude, the dropped components and the smallest product at their limits; the same bits as without it for ordinary vectors; stored magnitudes on both sides of 2⁶²; the error bound with extreme ones |
 | Scores and order | REQ-005 AC1, AC2 | Each metric on small vectors with scores worked out by hand; better is higher or lower as the table says; −0.0 equals 0.0 |
 | Vectors of zeros | REQ-005 AC4 | A magnitude of 0 under cosine is refused |
 | Magnitude | DES-013 | `Magnitude.of` gives the same bits as the codec on the same vectors |

@@ -67,13 +67,27 @@ Two smaller facts from the same runs, recorded only here:
 
 | Point | Answer | In cache, fast core | Slow core |
 |---|---|---|---|
-| 1 and 2, `dot` and `cosine` | The query is scaled by a power of two, and its components below 2⁻⁴⁰ of its magnitude are dropped. No product is then too small, and no float64 is needed | 2.4 to 3.8 µs before; 0.04 µs now | 34 to 35 µs before; 0.10 to 0.11 µs now |
+| 1 and 2, `dot` and `cosine` | The query is scaled by a power of two, and its components below 2⁻⁴⁰ of its magnitude are dropped. No product is then too small, and no float64 is needed while the stored magnitude is below 2⁶² | 2.4 to 3.8 µs before; 0.04 µs now | 34 to 35 µs before; 0.10 to 0.11 µs now |
 | 1, `l2`, both vectors tiny | Float64 at once, by the upper limit (‖a‖ + ‖b‖)² | 4.1 to 4.9 µs before; about 1.7 µs now | 36 µs before; about 2.1 µs now |
 | 2, `l2`, a normal magnitude | Accepted, and its cost stated. A remedy would cost every normal comparison a further multiplication | 2.4 to 3.1 µs | 33 to 34 µs |
 | 2, stored components below 2⁻¹²⁶ | Accepted: only marking or changing stored rows would help | 2.5 µs | 16 µs |
 | 3, the counter | Counts every score computed in float64. Its text changes | | |
 | 4, `manhattan` | Accepted: slow only on slow cores | as normal | 16 to 36 µs |
 | 6, P-1 and P-2 | 2,048,000 comparisons to settle, then the median of five rounds. In 16 processes with that, P-1 in cache was 53 to 60 ns and the plain version 401 to 451 ns | | |
+
+**From memory,** on 2026-12-27, for the Cost table of DES-003. The probe scanned 100,000 rows of 768 dimensions in order, three times, and took the third scan. It ran once on each kind of core, on the same machine, in ns for each comparison:
+
+| Rows and query | `dot` before | `l2` before | Float64 under `l2` |
+|---|---|---|---|
+| Normal | 135; slow core 283 | 146; 314 | 1,835; 2,623 |
+| All about 10⁻²⁰ | 3,869; 41,767 | 4,431; 41,892 | 1,817; 2,558 |
+| One normal component, the rest about 10⁻²⁰ | 2,626; 39,308 | 2,562; 38,405 | 1,840; 2,656 |
+
+**The trial of the bits and the error,** on 2026-12-27, compared the 256-bit kernel on the scaled query with the unscaled one and with a float64 reference. It took 60,000 random pairs of 1 to 1,200 dimensions:
+
+- 30,000 Gaussian pairs: every score had the same bits.
+- 30,000 extreme pairs: a random exponent from −140 to 59 for each vector, and components up to 2¹¹⁹ smaller in most of them. The worst error of all pairs was 9.31 × 10⁻⁸ of ‖a‖ · ‖b‖. No sum overflowed.
+- Stored components of about 10¹⁸ in all 768 dimensions did not fall back. The first review showed that components of about 10²¹ do, with a normal query. Without the scale they do not.
 
 So the aim is reached except in the two accepted cases on fast cores. Both take up to about 3 µs instead of 2.
 
@@ -87,7 +101,7 @@ So the aim is reached except in the two accepted cases on fast cores. Both take 
 | `Kernels` and `PreparedQuery`; tests and benchmarks of `math` | At development, by a plan written at design |
 | `MetricCatalogue` in `observability` | The same text as in DES-011, which `/metrics` shows |
 | ADR-014 | Checked, unchanged: it says that a result too low to be precise is computed in float64. Skipping a float32 pass whose result is thrown away keeps that |
-| REQ-004, REQ-005 | Checked, unchanged: the same results on every node (REQ-004 AC6, AC10), within the same error (REQ-005 AC5). The bits of a score change only where a component of the query is dropped, or where a product was too small or a sum overflowed before. DES-003 shows the error |
+| REQ-004, REQ-005 | Checked, unchanged: the same results on every node (REQ-004 AC6, AC10), within the same error (REQ-005 AC5). The bits of a score change only where a component of the query is dropped, where a product was too small or a sum overflowed before, or where the stored magnitude is 2⁶² or more. DES-003 shows the error |
 | REQ-021 | Checked, unchanged: its data sets are normal embeddings |
 | DES-002, DES-004, DES-005, DES-013 | Checked, unchanged: no format, limit or message changes. DES-004 estimates with normal vectors. Stored vectors are not marked, so DES-013 stays as it is |
 
@@ -106,10 +120,11 @@ For development, on a new branch from `main` after this stage merges.
 | Step | What changes | Files | Test cases | How to verify locally |
 |---|---|---|---|---|
 | 1 | The unit cases, before the code | `KernelsTest.java`, and `ScaledQueryTest.java` (new), in `math/src/test/java/io/artemis/math/` | U-3, U-21 | U-3 fails today, since tiny components fall back |
-| 2 | The scaled copy and its exponent in the prepared query; `dot` and `cosine` on it; `l2` in float64 at once. The generated kernels do not change | `PreparedQuery.java`, `Kernels.java` in `math/src/main/java/io/artemis/math/` | U-1 to U-5, U-15 to U-21, S-1 | `gradlew.bat :math:check` |
-| 3 | Huge components for every metric in the load; tiny ones fall back only under `l2` | `MixedLoad.java`, `KernelCompilationTest.java` | U-20 | The same |
-| 4 | The text of the metric | `MetricCatalogue.java` in `observability`, and tests that compare it | I-2, and the cases of TST-011 that read the catalogue | `gradlew.bat build` |
-| 5 | One way to measure for P-1, P-2 and P-5 | `Bench.java`, `KernelsBenchmark.java`, `CodesBenchmark.java`, `TinyComponentsBenchmark.java` (new) | P-1, P-2, P-5; P-3 and P-4 again | `gradlew.bat :math:performanceTest`, alone, three times |
+| 2 | The scaled copy and its exponent in the prepared query; `dot` and `cosine` on it; `l2` in float64 at once. The comment in `KnownAnswers` that names the old limit. In the load of U-20, huge components for every metric, and tiny ones fall back only under `l2`. The generated kernels do not change | `PreparedQuery.java`, `Kernels.java`, `KnownAnswers.java` in `math/src/main/java/io/artemis/math/`; `MixedLoad.java`, `KernelCompilationTest.java` in the tests | U-1 to U-5, U-15 to U-21, S-1 | `gradlew.bat :math:check` |
+| 3 | The text of the metric | `MetricCatalogue.java` in `observability`, and tests that compare it | I-2, and the cases of TST-011 that read the catalogue | `gradlew.bat build` |
+| 4 | One way to measure for P-1, P-2 and P-5 | `Bench.java`, `KernelsBenchmark.java`, `CodesBenchmark.java`, `TinyComponentsBenchmark.java` (new) | P-1, P-2, P-5; P-3 and P-4 again | `gradlew.bat :math:performanceTest`, alone, three times |
+
+The new test classes go into `links.tests` of DES-003, TST-003, REQ-021 and this CR, and `MetricCatalogue` into its `links.code`.
 
 S-2 needs exact searches and a deadline, so it runs with `index`, step 5 of PLAN-001 (CR-008). Its cost part is now P-2 and P-5.
 
@@ -132,6 +147,9 @@ S-2 needs exact searches and a deadline, so it runs with `index`, step 5 of PLAN
 | 1 | intake | requirement-fit | I1-3 to I1-6: `manhattan` not settled; a ratio that the table does not support; no aim; the benchmarks missing from the title and the list | DES-003 Fallback, Performance; CR-012 Request | advisory | Fixed |
 | 2 | intake | requirement-fit | Passed, no blocking finding. I1-1 to I1-6 verified | | | Moved to pre-development, at design |
 | 2 | intake | requirement-fit | I2-1: a tiny query against normal rows was in no point | CR-012, The aim | advisory | Fixed after the round, in point 2 |
+| 1 | pre-development | requirement-fit, reliability | D1-1: the scaled sum can overflow where the unscaled one did not, from a stored magnitude of 2⁶² on, against the claim that ordinary scores keep their bits | REQ-004 AC6; REQ-005 AC5 | blocking | Fixed: DES-003 names the case, its fallback and its cost; U-21 tests it |
+| 1 | pre-development | requirement-fit | D1-2: DES-003 cited times from memory and a trial that this CR did not record | lens checklist, invented facts | blocking | Fixed: both are recorded above |
+| 1 | pre-development | reliability, architecture-standards, requirement-fit | D1-3 to D1-8: no test on both sides of 2⁶²; 2ᵏ as a float32; "ordinary" not defined; P-5's rows; the order of steps 2 and 3; `KnownAnswers` and the links missing in the plan | AGENTS.md; STD-003; DES-003 | advisory | Fixed |
 
 ## Approvals
 
