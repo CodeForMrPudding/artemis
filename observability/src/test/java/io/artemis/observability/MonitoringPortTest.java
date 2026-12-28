@@ -186,7 +186,12 @@ class MonitoringPortTest {
         try {
             for (int address = 1; address <= 8; address++) {
                 for (int i = 0; i < 8; i++) {
-                    open.add(new PortClient(port, "127.0.1." + address));
+                    // An answer shows that the server has counted this one. It counts on several threads,
+                    // so without the wait a later connection could take the place of an earlier one.
+                    PortClient client = new PortClient(port, "127.0.1." + address);
+                    open.add(client);
+                    client.write(PortClient.request("GET", "/health/live"));
+                    assertEquals(200, client.answer().status());
                 }
                 if (address == 1) {
                     try (PortClient ninth = new PortClient(port, "127.0.1.1")) {

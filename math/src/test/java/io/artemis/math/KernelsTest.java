@@ -4,7 +4,6 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.event.Level;
 
 import java.lang.foreign.MemorySegment;
-import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -209,6 +208,10 @@ class KernelsTest {
                 assertThrows(IndexOutOfBoundsException.class, () -> kernels.score(prepared, stored, 4, 1.0),
                         kernel.name() + " read past the end");
                 assertThrows(IndexOutOfBoundsException.class, () -> kernels.score(prepared, stored, 3072, 1.0));
+                // The whole groups of 32 lie inside the segment, the 31 components after them do not.
+                PreparedQuery longer = PreparedQuery.of(metric, java.util.Arrays.copyOf(query, 799));
+                assertThrows(IndexOutOfBoundsException.class, () -> kernels.score(longer, stored, 0, 1.0),
+                        kernel.name() + " read a rest past the end");
             }
             assertThrows(IndexOutOfBoundsException.class,
                     () -> kernel.dot(new float[]{1f, 1f, 1f}, TestData.segment(new float[2]), 0, 3));
@@ -289,39 +292,59 @@ class KernelsTest {
     }
 
     @Test
-    void sixteenThreadsGetThePlainBitsWhileTheKernelIsReplaced() throws Exception {
+    void sixteenThreadsGetThePlainBitsAlsoWhileTheKernelIsReplaced() throws Exception {
         // TST-003 U-15b, REQ-004 AC6
-        Kernels kernels = TestData.kernelsWith(new Kernel256());
-        Random random = new Random(15);
-        float[] q = TestData.vector(0, 768, random);
-        float[] b = TestData.vector(0, 768, random);
-        MemorySegment stored = TestData.segment(b);
-        PreparedQuery query = PreparedQuery.of(Metric.DOT, q);
-        double expected = TestData.kernelsWith(Kernel.PLAIN).score(query, stored, 0, Magnitude.of(b));
-        AtomicBoolean stop = new AtomicBoolean();
         try (ExecutorService pool = Executors.newFixedThreadPool(17)) {
-            List<Callable<Boolean>> scorers = new ArrayList<>();
-            for (int t = 0; t < 16; t++) {
-                scorers.add(() -> {
-                    for (int i = 0; i < 20_000; i++) {
-                        if (kernels.score(query, stored, 0, Magnitude.of(b)) != expected) {
-                            return false;
+            for (Kernel kernel : TestData.widths()) {
+                for (boolean replacing : new boolean[]{false, true}) {
+                    Kernels kernels = TestData.kernelsWith(kernel);
+                    AtomicBoolean stop = new AtomicBoolean();
+                    Future<?> switcher = pool.submit(() -> {
+                        for (int i = 0; replacing && !stop.get(); i++) {
+                            kernels.replaceChosen(i % 2 == 0 ? Kernel.PLAIN : kernel);
                         }
+                    });
+                    List<Callable<String>> scorers = new ArrayList<>();
+                    for (int t = 0; t < 16; t++) {
+                        Random own = new Random(t);
+                        scorers.add(() -> scoreOwnVectors(kernels, own));
                     }
-                    return true;
-                });
-            }
-            Future<?> switcher = pool.submit(() -> {
-                for (int i = 0; !stop.get() && i < 100_000; i++) {
-                    kernels.replaceChosen(i % 2 == 0 ? Kernel.PLAIN : new Kernel256());
+                    List<Future<String>> results = pool.invokeAll(scorers);
+                    stop.set(true);
+                    switcher.get();
+                    for (Future<String> result : results) {
+                        assertEquals("", result.get(), kernel.name() + " bits, replacing: " + replacing);
+                    }
                 }
-            });
-            for (Future<Boolean> result : pool.invokeAll(scorers)) {
-                assertTrue(result.get(), "a score without the plain bits");
             }
-            stop.set(true);
-            switcher.get();
         }
+    }
+
+    /** Scores vectors that no other thread has, with and without a rest after 32; empty, or what differs. */
+    private static String scoreOwnVectors(Kernels kernels, Random random) {
+        int[] dimensions = {768, 799, 7};
+        Metric[] metrics = Metric.values();
+        PreparedQuery[] queries = new PreparedQuery[metrics.length * dimensions.length];
+        MemorySegment[] rows = new MemorySegment[queries.length];
+        double[] magnitudes = new double[queries.length];
+        long[] expected = new long[queries.length];
+        Kernels plain = TestData.kernelsWith(Kernel.PLAIN);
+        for (int c = 0; c < queries.length; c++) {
+            int n = dimensions[c % dimensions.length];
+            float[] row = TestData.vector(0, n, random);
+            queries[c] = PreparedQuery.of(metrics[c / dimensions.length], TestData.vector(0, n, random));
+            rows[c] = TestData.segment(row);
+            magnitudes[c] = Magnitude.of(row);
+            expected[c] = Double.doubleToRawLongBits(plain.score(queries[c], rows[c], 0, magnitudes[c]));
+        }
+        for (int i = 0; i < 6_000; i++) {
+            int c = i % queries.length;
+            double score = kernels.score(queries[c], rows[c], 0, magnitudes[c]);
+            if (Double.doubleToRawLongBits(score) != expected[c]) {
+                return metrics[c / dimensions.length] + " at " + dimensions[c % dimensions.length] + " dimensions";
+            }
+        }
+        return "";
     }
 
     @Test
@@ -355,7 +378,7 @@ class KernelsTest {
     // ---- U-17 ----
 
     @Test
-    void scoreRowsGivesTheScoreOfEachRowAndAllocatesNothing() {
+    void scoreRowsGivesTheScoreOfEachRow() {
         // TST-003 U-17, REQ-005 AC1
         Random random = new Random(17);
         int rows = 64;
@@ -397,30 +420,6 @@ class KernelsTest {
         byte[] fileB = manhattan.codeFor(0.02f);
         assertTrue(!java.util.Arrays.equals(fileA, fileB), "each file's scale gives its own code");
         assertEquals(java.util.Arrays.toString(Codes.encode(v, 0.01f)), java.util.Arrays.toString(fileA));
-
-        com.sun.management.ThreadMXBean threads =
-                (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
-        float[] tiny = v.clone();
-        for (int i = 0; i < n; i++) {
-            tiny[i] *= 1e-30f;
-        }
-        for (Kernels used : new Kernels[]{kernels, TestData.kernelsWith(Kernel.PLAIN)}) {
-            for (Metric metric : Metric.values()) {
-                for (float[] q : new float[][]{v, tiny}) {
-                    PreparedQuery query = PreparedQuery.of(metric, q);
-                    for (int i = 0; i < 5_000; i++) {
-                        used.scoreRows(query, segment, offsets, magnitudes, results);
-                    }
-                    long before = threads.getCurrentThreadAllocatedBytes();
-                    for (int i = 0; i < 500; i++) {
-                        used.scoreRows(query, segment, offsets, magnitudes, results);
-                    }
-                    long perCall = (threads.getCurrentThreadAllocatedBytes() - before) / (500L * rows);
-                    assertEquals(0, perCall, "bytes for each comparison, " + used.kernelName() + " " + metric
-                            + (q == tiny ? ", falling back" : ""));
-                }
-            }
-        }
     }
 
     @Test

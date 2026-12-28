@@ -1,74 +1,133 @@
-"""Generates math's kernels for 512, 256 and 128 bits (DES-003, CR-008) from one template, so all
+"""Generates math's kernels for 512, 256 and 128 bits (DES-003, CR-008, CR-011) from one template, so all
 three keep the fixed shape of ADR-014. PlainKernel and DoubleKernel are written by hand.
 
 Run from the repository root:  python tools/math-kernels/generate.py math/src/main/java/io/artemis/math
 Then run `gradlew :math:test`: TST-003 U-1 checks every width against the plain version, bit for bit."""
 import sys
 out = sys.argv[1]
-HDR = "package io.artemis.math;\n\nimport java.lang.foreign.MemorySegment;\n"
 TERMS = {
     "dot": ("a * b", "dot product"),
     "squaredL2": ("(a - b) * (a - b)", "sum of squared differences"),
     "manhattan": ("Math.abs(a - b)", "sum of absolute differences"),
 }
 
-def tree(var, n, typ):
-    lines = []
-    w = n // 2
-    while w >= 1:
-        for j in range(w):
-            lines.append(f"        {var}{j} += {var}{j + w};")
-        w //= 2
-    return lines
+VECTOR_TERMS = {
+    "dot": "a{k}.mul(b{k})",
+    "squaredL2": "a{k}.sub(b{k}).mul(a{k}.sub(b{k}))",
+    "manhattan": "a{k}.sub(b{k}).abs()",
+}
+SIGNATURE = "float[] q, MemorySegment segment, long offset"
+
+
+def groups(name, bits):
+    """The loop over the whole groups of 32, with the lanes in registers r0, r1 and so on."""
+    w = bits // 32
+    registers = 32 // w
+    b = ["        FloatVector r0 = FloatVector.zero(S);"]
+    b += [f"        FloatVector r{k} = r0;" for k in range(1, registers)]
+    b.append("        for (int i = 0; i < full; i += 32) {")
+    for k in range(registers):
+        at = f"i + {k * w}" if k else "i"
+        byte = f"4L * ({at})" if k else "4L * i"
+        b.append(f"            FloatVector a{k} = FloatVector.fromArray(S, q, {at});")
+        b.append(f"            FloatVector b{k} = FloatVector.fromMemorySegment(S, segment, offset + {byte},"
+                 " ByteOrder.LITTLE_ENDIAN);")
+        b.append(f"            r{k} = r{k}.add({VECTOR_TERMS[name].format(k=k)});")
+    b.append("        }")
+    return b
+
+
+def tree_of_registers(bits):
+    """The tree of ADR-014 on r0, r1 and so on: whole registers first, then the lanes of r0."""
+    w = bits // 32
+    b = []
+    half = 32 // w // 2
+    while half >= 1:
+        b += [f"        r{j} = r{j}.add(r{j + half});" for j in range(half)]
+        half //= 2
+    b += [f"        float l{j} = r0.lane({j});" for j in range(w)]
+    half = w // 2
+    while half >= 1:
+        b += [f"        l{j} += l{j + half};" for j in range(half)]
+        half //= 2
+    b.append("        return l0;")
+    return b
+
+
+def tree_of_lanes():
+    """The same tree on an array of 32 lanes, one short loop for each step."""
+    b = []
+    for half in (16, 8, 4, 2):
+        b += [f"        for (int j = 0; j < {half}; j++) {{", f"            lanes[j] += lanes[j + {half}];", "        }"]
+    b.append("        return lanes[0] + lanes[1];")
+    return b
+
 
 def vector(bits):
-    W = bits // 32
-    R = 32 // W
+    w = bits // 32
+    registers = 32 // w
     cls = f"Kernel{bits}"
-    sp = f"FloatVector.SPECIES_{bits}"
-    vterm = {"dot": "va.mul(vb)", "squaredL2": "va.sub(vb).mul(va.sub(vb))", "manhattan": "va.sub(vb).abs()"}
-    b = ["package io.artemis.math;\n", "import java.lang.foreign.MemorySegment;", "import java.nio.ByteOrder;",
-         "import jdk.incubator.vector.FloatVector;", "import jdk.incubator.vector.VectorMask;",
-         "import jdk.incubator.vector.VectorSpecies;\n",
-         f"/**\n * The kernels of DES-003 for {bits}-bit registers: {R} registers of {W} lanes. Register k holds\n * lanes k * {W} to k * {W} + {W - 1}. Terms are {{@code mul}} then {{@code add}}, never {{@code fma}}. The steps of the\n * tree that join whole registers run on registers, the rest on single lanes, so the bits equal\n * {{@link PlainKernel}} (ADR-014).\n *\n * <p>Components after the last group of 32 are loaded with a mask, so the lanes past them add\n * +0.0. A lane starts at +0.0 and can never become −0.0, so adding +0.0 leaves its bits as the\n * plain version's. Generated for CR-008.\n */",
-         f"final class {cls} implements Kernel {{\n",
-         f"    private static final VectorSpecies<Float> S = {sp};\n",
-         "    @Override\n    public String name() {\n        return \"" + str(bits) + "\";\n    }\n"]
-    for name, (expr, what) in TERMS.items():
+    b = [f"""package io.artemis.math;
+
+import java.lang.foreign.MemorySegment;
+import java.nio.ByteOrder;
+import jdk.incubator.vector.FloatVector;
+import jdk.incubator.vector.VectorSpecies;
+
+/**
+ * The kernels of DES-003 for {bits}-bit registers: {registers} registers of {w} lanes. Register k holds
+ * lanes k * {w} to k * {w} + {w - 1}. Terms are {{@code mul}} then {{@code add}}, never {{@code fma}}. The steps of the
+ * tree that join whole registers run on registers, the rest on single lanes, so the bits equal
+ * {{@link PlainKernel}} (ADR-014).
+ *
+ * <p>Components after the last group of 32 are added one by one to an array of the lanes, never
+ * loaded with a mask, and each metric has three small methods. Kernels with masked loads became up
+ * to 100 times slower, and stayed so, after many dimensions, metrics and threads (CR-011).
+ * Generated by {{@code tools/math-kernels/generate.py}}.
+ */
+final class {cls} implements Kernel {{
+
+    private static final VectorSpecies<Float> S = FloatVector.SPECIES_{bits};
+
+    @Override
+    public String name() {{
+        return "{bits}";
+    }}
+"""]
+    for name, (term, what) in TERMS.items():
         b.append("    @Override")
-        b.append(f"    public float {name}(float[] q, MemorySegment segment, long offset, int n) {{")
-        b.append("        FloatVector " + ", ".join(f"r{k} = FloatVector.zero(S)" if k == 0 else f"r{k} = r0" for k in range(R)) + ";")
-        b.append("        FloatVector va;\n        FloatVector vb;")
+        b.append(f"    public float {name}({SIGNATURE}, int n) {{")
         b.append("        int full = n & ~31;")
-        b.append("        for (int i = 0; i < full; i += 32) {")
-        for k in range(R):
-            b.append(f"            va = FloatVector.fromArray(S, q, i + {k * W});")
-            b.append(f"            vb = FloatVector.fromMemorySegment(S, segment, offset + 4L * (i + {k * W}), ByteOrder.LITTLE_ENDIAN);")
-            b.append(f"            r{k} = r{k}.add({vterm[name]});")
-        b.append("        }")
+        b.append(f"        return full == n ? {name}Groups(q, segment, offset, n) : {name}WithRest(q, segment, offset, full, n);")
+        b.append("    }\n")
+        b.append(f"    /** The {what} of whole groups of 32. */")
+        b.append(f"    private static float {name}Groups({SIGNATURE}, int full) {{")
+        b += groups(name, bits) + tree_of_registers(bits)
+        b.append("    }\n")
+        b.append(f"    /** The 32 lanes of the {what} of whole groups of 32, before the tree. */")
+        b.append(f"    private static void {name}Lanes({SIGNATURE}, int full, float[] lanes) {{")
+        b += groups(name, bits)
+        b += [f"        r{k}.intoArray(lanes, {k * w});" for k in range(registers)]
+        b.append("    }\n")
+        b.append(f"    /** The {what} of n components, of which those from {{@code full}} on are the rest. */")
+        b.append(f"    private static float {name}WithRest({SIGNATURE}, int full, int n) {{")
+        b.append("        Scratch scratch = Scratch.get();")
+        b.append("        float[] lanes = scratch.lanes();")
+        b.append(f"        {name}Lanes(q, segment, offset, full, lanes);")
         b.append("        int rest = n - full;")
-        b.append("        if (rest > 0) {")
-        for k in range(R):
-            b.append(f"            if (rest > {k * W}) {{")
-            b.append(f"                VectorMask<Float> m = S.indexInRange({k * W}, rest);")
-            b.append(f"                va = FloatVector.fromArray(S, q, full + {k * W}, m);")
-            b.append(f"                vb = FloatVector.fromMemorySegment(S, segment, offset + 4L * (full + {k * W}), ByteOrder.LITTLE_ENDIAN, m);")
-            b.append(f"                r{k} = r{k}.add({vterm[name]});")
-            b.append("            }")
+        b.append("        float[] stored = scratch.vector(rest);")
+        b.append("        MemorySegment.copy(segment, Layouts.F32, offset + 4L * full, stored, 0, rest);")
+        b.append("        for (int i = 0; i < rest; i++) {")
+        b.append("            float a = q[full + i];")
+        b.append("            float b = stored[i];")
+        b.append(f"            lanes[i] += {term};")
         b.append("        }")
-        # register-level tree: w = 16 .. W
-        w = 16
-        regs = R
-        while w >= W:
-            half = w // W  # number of registers in the lower half
-            for j in range(half):
-                b.append(f"        r{j} = r{j}.add(r{j + half});")
-            w //= 2
-        b.append("        " + "; ".join(f"float l{j} = r0.lane({j})" for j in range(W)) + ";")
-        b.extend(tree("l", W, "float"))
-        b.append("        return l0;\n    }\n")
+        b += tree_of_lanes()
+        b.append("    }\n")
+    b[-1] = b[-1].rstrip("\n")
     b.append("}\n")
     open(f"{out}/{cls}.java", "w", encoding="utf-8").write("\n".join(b))
+
 
 for bits in (512, 256, 128):
     vector(bits)
