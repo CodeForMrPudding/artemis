@@ -14,14 +14,14 @@ handoff:
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-015, REQ-019, REQ-020, REQ-021]
   decisions: [ADR-003, ADR-004, ADR-016, ADR-020]
-  designs: [DES-005]
+  designs: [DES-005, DES-013]
   ux: []
-  test_specs: [TST-005]
+  test_specs: [TST-005, TST-013]
   guides: []
   standards: [STD-003]
   plans: [PLAN-001]
   pipelines: []
-  changes: [CR-007]
+  changes: [CR-007, CR-014]
   code: []
   tests: []
 ---
@@ -39,7 +39,9 @@ Step 4 builds DES-005, which is approved, and implements the cases of TST-005. N
 | `storage` | New: the disk interface, the log, memtables, segments, the block cache, the store of a shard, compaction, splits, snapshots, and `Storage` for the node. `StorageEngine` is removed at the end (DES-005) |
 | TST-005 | Its cases are implemented; `links.tests` gets their paths |
 | TST-013 F-1, F-2, I-2, I-3 | They use `ShardStore`, so they run at this step (PLAN-001) |
-| DES-005, and the requirements it covers | `links.code` gets the code paths |
+| TST-013 F-1, F-2, I-2, I-3: paths | The paths of these tests go into `links.tests` of TST-013 and DES-013, which stay approved |
+| DES-005, and the requirements it covers | `links.code` gets the code paths. Part 4 removes the path of `StorageEngine.java` from REQ-009 and wherever else it stands |
+| CR-014 | New: the runs on ARM. smari accepted on 2026-12-22 that they become a new CR if no ARM machine or CI exists by step 4 (CR-007), and none does |
 
 **Entry stage:** development, under PIPE-002, as PLAN-001 says for each step. The log, segments, manifest and snapshots are a protected area (AGENTS.md), so they enter no lower than Design. Their design and test specification are approved, so this CR adds no design. smari merges its code.
 
@@ -53,12 +55,12 @@ None: steps 1 and 3 of PLAN-001 are merged. CR-012 was to come first by smari's 
 
 The step is built in four parts, each a merge request of its own (proposed), so that each can be reviewed closely. A part that needs an unmerged one branches from it, and names it here.
 
-| Part | What it builds | Cases of TST-005 |
-|---|---|---|
-| 1. The log | `Disk`, the crash simulator, `ShardLog`, `state` | U-1 to U-6; U-7 and S-1 for the log and `state`; U-8 to U-12a; U-12b for the log; U-27a, U-33; C-1 to C-7, C-18 for `state`, C-20; I-1 and I-6 for the log; I-5; M-1, M-2, M-5, M-8 |
-| 2. Files and memory | Block files, the block cache, memtables, their memory | U-7 and S-1 for block files; U-13a, U-26, U-27 to U-27c, U-28, U-29 |
-| 3. The store | Manifest, `apply`, views, flush, opening a shard | U-12b to U-18, U-23 to U-25; C-8 to C-10; I-2, I-3, I-8; M-3, M-4, M-6, M-9; TST-013 F-1, F-2, I-2, I-3 |
-| 4. The node | Compaction, split, snapshots, `clear`, `Storage`, disk space, the check in the background, metrics | All other cases, and the benchmarks |
+| Part | What it builds | Cases of TST-005 run whole | Cases run for its own files or steps |
+|---|---|---|---|
+| 1. The log | `Disk`, the crash simulator, `ShardLog`, `state` | U-1 to U-6, U-9 to U-12a, U-27a, U-33; C-1 to C-7, C-20; I-5; M-1, M-2, M-5, M-8 | U-8 but its flush; log and `state` in U-7, U-12b, U-34, U-35, S-1, C-18, I-1 and I-6 |
+| 2. Segments and memory | Block files, writing and searching segments, the block cache, memtables, their memory | U-13a, U-27c, U-29 | U-27 but the split; U-27b on x86; block files in U-7, U-35, S-1 and I-1 |
+| 3. The store | Manifest, `apply`, views, flush, opening a shard | U-14, U-17, U-18, U-28; C-8 to C-10; I-2, I-8; M-3, M-4, M-9; TST-013 F-1, F-2, I-2, I-3 | The flush of U-8; U-13, U-15, U-16, U-23 to U-25 and I-3 with flushes only; U-26 on x86; the manifest in U-7, U-12b, U-34, U-35, S-1 and C-18; flushes in I-1 and I-6 |
+| 4. The node | Compaction, split, snapshots, `clear`, `Storage`, disk space, the check in the background, metrics | U-19 to U-22, U-30 to U-32, U-36, U-37; F-2 to F-4; C-11 to C-17, C-19; I-4; M-6, M-7, M-10; S-2, S-3, S-5; UC-1 | The rest of every case in the column above; P-1 to P-7 on this machine |
 
 **Part 1,** on branch `cr-013-storage`:
 
@@ -66,23 +68,29 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 |---|---|---|---|---|
 | 1 | The interface to files, and its version for the real disk | `Disk.java`, `SystemDisk.java` | Used by all | `gradlew.bat :storage:test` |
 | 2 | The crash simulator: a model of the disk that keeps what a power loss may leave | `ModelDisk.java` and `CrashRun.java` in the tests | Used by all | as above |
-| 3 | The bytes of log files, groups and `state`, and their checks | `LogFormat.java`, `StateFile.java`, `Checksum.java` | U-4, U-5, U-7, S-1, U-33 | as above |
-| 4 | Opening a log: interrupted or damaged | `LogScan.java`, `LogReport.java` | U-4 to U-7, U-12b | as above |
-| 5 | `ShardLog`: append, sync, both policies, new files, cuts, closing groups, deletion, reading, the last entries in memory | `ShardLog.java`, `LogTail.java`, `LogEntry.java`, `SyncPolicy.java`, `Background.java`, and the errors `Damaged`, `LogFailed`, `DiskFull`, `NoLongerKept`, `UnknownFormat` | U-1 to U-3, U-8 to U-12a, U-27a, C-1 to C-7, C-18, C-20, I-1, I-6 | as above |
+| 3 | The bytes of log files, groups and `state`, and their checks | `LogFormat.java`, `LogFileReader.java`, `VersionedFile.java`, `Checksum.java` | U-4, U-5, U-7, S-1, U-33 | as above |
+| 4 | Opening a log: interrupted or damaged | `LogScan.java`, `LogReport.java`, `LogFile.java` | U-4 to U-7, U-12b, U-34, U-35; I-5 with `python tools/log-model/log_model.py` | as above |
+| 5 | `ShardLog`: append, sync, both policies, new files, cuts, closing groups, deletion, reading, the last entries in memory | `ShardLog.java`, `LogTail.java`, `LogMemory.java`, `LogEntry.java`, `SyncPolicy.java`, `Background.java`, `BackgroundThreads.java`, `LogSettings.java`, and the errors `Damaged`, `LogFailed`, `DiskFull`, `NoLongerKept`, `UnknownFormat` | U-1 to U-3, U-8 to U-12a, U-27a, C-1 to C-7, C-18, C-20, I-1, I-6 | as above |
 | 6 | The mistakes that the simulator must find | A switch only tests can set | M-1, M-2, M-5, M-8 | as above |
 
-**Choices inside the design** (proposed), for the reviewers. DES-005 leaves them open:
+**Choices inside the design** (proposed), for the reviewers. DES-005 leaves them open. They go into DES-005 at its next change, and Outcome lists them:
 
 - `append` also takes the position of its first entry. A wrong one is then refused (TST-005 U-1), instead of being stored elsewhere than the caller believes.
 - The limit of 3 MiB for one group counts the bytes on disk, with headers and tags.
 - Every byte of a group's pages that carries no data is zero and is checked, so a flipped bit there is damage too.
 - The checksum of a first page stands at the same place in every version. A damaged version number is then damage, and not an unknown version.
 - A tag must also fit its place: a group starts at a page, and its sectors follow each other. This finds a page in the wrong place more often than the tag alone.
-- After each deleted log file the directory is synced. Otherwise a power loss could bring back an older file without the next one, which looks like a missing file.
+- After each deleted log file the directory is synced. Otherwise a power loss could bring back an older file without the next one, which looks like a missing file. If that sync fails, the log fails, as for a rename.
 - Under `interval`, `append` checks the oldest unsynced write just before it returns, so the write it confirms is covered too.
-- The last entries in memory are copies on the Java heap, counted against the log's share.
+- The last entries in memory lie off the Java heap (ADR-004), in pieces of 64 KiB from a supply for the node. A shard that gets no piece drops its own oldest entries.
+- `writeState` still works after the log failed, because the replica must then write its mark (DES-007 steps 2 and 3).
 
-**Not run in part 1:** F-1 needs Linux and a virtual machine whose power can be cut. U-26 and U-27b on ARM need such a machine. The reference machine for P-1 to P-7 does not exist yet, so part 4 runs them here and reports that.
+**Not run in this step:**
+
+- F-1 needs a Linux disk and a virtual machine whose power can be cut. Part 1 kills the process on Windows, and the simulator stands for the power loss. The rest waits for a Linux machine.
+- S-4 needs Linux or macOS. The code is written in part 4, and the case waits for such a machine.
+- U-26 and U-27b on ARM go to CR-014.
+- P-1 to P-7 name the reference machine of REQ-021, which does not exist yet. Part 4 runs them here, and the report says so.
 
 **Traces to:** the criteria in the coverage table of TST-005; part 1 to REQ-009 AC1 to AC5 and AC7 to AC9, and REQ-015 AC1 for the cache of log entries.
 
@@ -91,11 +99,18 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 ## Open questions
 
 - (smari) Confirm the four parts with a merge request each (proposed).
+- (smari) Confirm that step 4 goes on while CR-012 waits for approval. The request does not name storage; this is how the agent read it.
+- (smari) F-1 with a power cut and S-4 need a Linux machine. Which one can be used?
 
 ## Reviews
 
 | Round | Stage | Lens | Finding | Cites | Severity | Decision |
 |---|---|---|---|---|---|---|
+| 1 | intake | requirement-fit | I1-1, I1-2: cases given to a part that can run only half of them, and the other half to none | TST-005; PLAN-001 | blocking | Fixed: the table names whole cases and shares of cases, and part 4 takes the rest |
+| 1 | intake | requirement-fit | I1-3: the CR for the ARM runs, due at this step, was missing | CR-007 Open questions | blocking | Fixed: CR-014 |
+| 1 | intake | requirement-fit | I1-4: the last log entries were to lie on the Java heap | DES-005 Memory; ADR-004 | blocking | Fixed: off the heap |
+| 1 | intake | requirement-fit | I1-5: TST-013 and DES-013 not linked | STD-002 | blocking | Fixed |
+| 1 | intake | requirement-fit | I1-6 to I1-12: F-1 and S-4 not placed; where the choices are recorded; a failed directory sync; segments and I-5 in no part; the reading of the request; the stale path of `StorageEngine` | TST-005; DES-005; STD-002; AGENTS.md | advisory | Fixed |
 
 ## Approvals
 
