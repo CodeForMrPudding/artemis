@@ -12,7 +12,7 @@ entry_step:
 stage: development
 handoff:
 links:
-  requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-015, REQ-019, REQ-020, REQ-021]
+  requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-015, REQ-019, REQ-020, REQ-021, REQ-022]
   decisions: [ADR-003, ADR-004, ADR-016, ADR-020]
   designs: [DES-005, DES-013]
   ux: []
@@ -60,8 +60,8 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 |---|---|---|---|
 | 1. The log | `Disk`, the crash simulator, `ShardLog`, `state` | U-1 to U-6, U-9 to U-12a, U-27a, U-33; I-5; M-1, M-2, M-5, M-8 | The log in C-1 to C-7 and C-20: its report and its entries; U-8 but its flush; log and `state` in U-7, U-12b, U-34, U-35, S-1, C-18, I-1 and I-6 |
 | 2. Segments and memory | Block files, writing and searching segments, the block cache, memtables, their memory | U-13a, U-27c, U-29 | U-27 but the split; U-27b on x86; block files in U-7, U-35, S-1 and I-1 |
-| 3. The store | Manifest, `apply`, views, flush, opening a shard | U-14, U-17, U-18, U-28; C-8 to C-10; I-2, I-8; M-3, M-4, M-9; TST-013 F-1, F-2, I-2, I-3 | Records and counts in C-1 to C-7 and C-20; the process kill of F-1; the flush of U-8; U-13, U-15, U-16, U-23 to U-25 and I-3 with flushes only; U-26 on x86; the manifest in U-7, U-12b, U-34, U-35, S-1 and C-18; flushes in I-1 and I-6 |
-| 4. The node | Compaction, split, snapshots, `clear`, `Storage`, disk space, the check in the background, metrics | U-19 to U-22, U-30 to U-32, U-36, U-37; F-2 to F-4; C-11 to C-17, C-19; I-4; M-6, M-7, M-10; S-2, S-3, S-5; UC-1 | The rest of every case in the column above; P-1 to P-7 on this machine |
+| 3. The store | Manifest, `apply`, views, flush, opening a shard | U-14, U-17, U-18; C-8 to C-10; I-2; M-3, M-4, M-9; TST-013 F-1, F-2, I-2, I-3 | U-28 but the shares of memory, which `Storage` gives out; I-8 but the checkpoints; records and counts in C-1 to C-7 and C-20; the process kill of F-1; the flush of U-8; U-13, U-15, U-16, U-23 to U-25 and I-3 with flushes only; U-26 on x86; the manifest in U-7, U-12b, U-34, U-35, S-1 and C-18; flushes in I-1 and I-6 |
+| 4. The node | Compaction, split, snapshots, `clear`, `Storage`, disk space, the check in the background, metrics, and `checkpointFile` for `index` | U-19 to U-22, U-30 to U-32, U-36, U-37; F-2 to F-4; C-11 to C-17, C-19; I-4; M-6, M-7, M-10; S-2, S-3, S-5; UC-1 | The rest of every case in the column above; P-1 to P-7 on this machine |
 
 **Part 1,** on branch `cr-013-storage`:
 
@@ -126,7 +126,7 @@ Those of part 2:
 Those of part 3:
 
 - `apply` takes entries that `replication` has already read: a record, a new low end of the range, or nothing. The store cannot know the types of entries. `replication` therefore also reads the log again after a start, from the flushed position on.
-- `replication` gives a function that returns its state at a position. The store asks for it when it closes a memtable, on the applying thread. A batch must therefore end with each entry that changes that state.
+- An entry that changes the state of `replication` brings a way to get that state. The store keeps it with the position, and asks when it writes the manifest, from any thread. So the state always belongs to the flushed position, whoever starts the flush.
 - The marks of rows that are gone lie in the memtable that was the newest when they were made. They count towards its 64 MiB. The first one also takes a table of 512 KiB.
 - The manifest keeps one checksum for each file of a segment: that of the file's header, which covers the list of all others.
 - A flush that would pass a limit of the manifest fails before it writes one, because the next start could not read it. Its records stay in the log and in memory.
@@ -134,8 +134,9 @@ Those of part 3:
 - When the rename or the directory sync of a manifest fails, nobody knows which one is on disk. The log then ends with `LogFailed`, and the files of both stay (C-18).
 - Leftover files are deleted by `start`, after the caller has read the report. Opening alone changes nothing on disk.
 - `index` is not told of audit events that leave by age. It has no graph for them.
-- At most 8 helpers of a shard read blocks for the next entries. Each keeps its batch in memory, so their number has a limit.
-- When no memory for memtables comes free in 10 s, `apply` throws an `IOException`, and the same call may be made again. DES-005 says that it waits. Without a limit it would wait forever, and tell nobody, when something else holds the memory.
+- At most 8 helpers of a shard read blocks for the next entries. Each keeps the keys of its batch in memory, so their number has a limit.
+- `apply` waits for memory as long as it takes, as DES-005 says. Each 10 s it writes a warning to the log.
+- When the largest memtable of the node cannot be flushed, the next largest one is. One broken shard then stops no other.
 - A view that a caller asks for has a time limit for its reads, because they may wait for memory.
 
 **Not run in this step:**
@@ -156,7 +157,8 @@ Those of part 3:
 - (smari) F-1 with a power cut and S-4 need a Linux machine. Which one can be used?
 - (smari) Confirm the choices of part 1 above (proposed): the new input of `append`, what the 3 MiB count, the checked zeros, the fixed place of the checksum, the place of a tag, the directory sync after each deletion, the check before `append` returns, the plain `IOException`, the errors of `startFileAt`, what `close` throws and syncs, leftover files that stay, and pieces of 64 KiB.
 - (smari) Confirm the choices of part 2 above (proposed): the limit of 1 TiB, the order in which a block gets its name, written files that stay open, `NotOpened`, and pieces of 2 MiB.
-- (smari) Confirm the choices of part 3 above (proposed), above all what `apply` takes and how the state of `replication` is asked.
+- (smari) Confirm the choices of part 3 above (proposed), above all what `apply` takes and how the state of `replication` comes to the store.
+- (smari) **Proposed change of DES-005, not built:** `apply` gives up with an `IOException` after 10 s without memory for memtables, so that `replication` can react. Today it waits without a limit, as approved, and only the log tells.
 - (smari) **Two approved designs contradict each other.** After a failed sync, DES-005 lets every later call of the log fail, `writeState` included. DES-007 step 3 needs `writeState` at that moment, to mark the replica as incomplete. The code follows DES-005 as written. The agent recommends that `writeState` still tries after the log failed, and fails only when its own write does. That changes DES-005 and case C-20, so it needs smari's word. No code calls it before step 8, `replication`.
 
 ## Reviews
@@ -217,6 +219,16 @@ Those of part 3:
 | 3 | development, part 2 | reliability | S3-2 to S3-4: the reasons to try `writeState` again were not all named; a second close of a writer threw; a machine without memory gave an `Error` | DES-005 Failure handling; STD-003 | advisory | Fixed, with tests |
 | 4 | development, part 2 | all | Passed, no blocking finding; the fixes of round 3 verified | | | |
 | 4 | development, part 2 | reliability, requirement-fit | S4-1, S4-2: reading in advance gave an `Error` on a machine without memory; nothing said who counts the marks of rows that are gone | DES-005 Failure handling, Records in memory | advisory | Fixed after the round. Part 3 counts the marks |
+| 1 | development, part 3 | reliability, architecture-standards | T1-1: a flush on another thread could ask for the state of `replication` before it had changed | DES-005 Flush step 1 | blocking | Fixed: the entry brings the state |
+| 1 | development, part 3 | reliability | T1-2: a failed sync of the log was hidden behind another error of opening | DES-005 Failure handling; ADR-016 | blocking | Fixed: `LogFailed` comes first |
+| 1 | development, part 3 | reliability | T1-3: a scan left out a record when it was called again after a failed read | DES-005 Views | blocking | Fixed |
+| 1 | development, part 3 | architecture-standards | T1-4: `apply` gave up after 10 s, which DES-005 does not allow | DES-005 Records in memory | blocking | Fixed: it waits and logs. The limit is an open question to smari |
+| 1 | development, part 3 | requirement-fit | T1-5: I-8 and U-28 were called whole, and parts of them were in no part | TST-005 I-8, U-28 | blocking | Fixed: part 4 takes the checkpoints and the shares |
+| 1 | development, part 3 | reliability | T1-6: I-1 left out the reads of a flush and of `apply` | TST-005 I-1 | blocking | Fixed: 114 operations, and a case for `apply` |
+| 1 | development, part 3 | reliability | T1-7: no crash case and no view met entries that came during a flush | TST-005 I-3, U-24 | blocking | Fixed: entries before each step, in the simulator and beside views; U-26 flushes beside the writer |
+| 1 | development, part 3 | security | T1-8: the largest valid manifest was not tried | TST-005 S-1 | blocking | Fixed |
+| 1 | development, part 3 | requirement-fit | T1-9: not every bit of a manifest on disk was flipped, and no cut was tried | TST-005 U-7 | blocking | Fixed |
+| 1 | development, part 3 | reliability, requirement-fit | T1-10 to T1-12: one broken shard stopped the relief of memory; helpers used a batch after `apply` returned; a missing link and a wrong case number | DES-005; STD-002, STD-003 | advisory | Fixed |
 
 ## Approvals
 
@@ -313,6 +325,4 @@ To run a failed crash case again, use the command that the failure prints. It se
 
 - The 1,001st segment gave a manifest that the next start would have refused. The flush now fails before it writes one.
 - The helpers of a batch had no limit, so a slow disk could have filled the memory with waiting batches.
-- `apply` waited for ever, and told nobody, when no memory for memtables came free.
-
-**For DES-005 at its next change,** beside the choices: `apply` needs its row for the wait of 10 s.
+- `apply` told nobody when it waited for memory for memtables that never came free.

@@ -17,7 +17,7 @@ links:
   standards: []
   plans: []
   pipelines: []
-  changes: [CR-002, CR-007]
+  changes: [CR-002, CR-007, CR-013]
   code: [storage/src/main/java/io/artemis/storage/Payload.java, storage/src/main/java/io/artemis/storage/VectorRecord.java, storage/src/main/java/io/artemis/storage/RecordCodec.java]
   tests: [storage/src/test/java/io/artemis/storage/PayloadTest.java, storage/src/test/java/io/artemis/storage/RecordCodecTest.java, storage/src/test/java/io/artemis/storage/ShardStoreTest.java]
 acceptance:

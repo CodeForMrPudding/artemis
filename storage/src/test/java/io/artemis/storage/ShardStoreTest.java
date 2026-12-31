@@ -494,9 +494,11 @@ class ShardStoreTest {
                 error.set(e);
             }
         });
-        while (writer.isAlive() && RecordingLogs.lines().stream().noneMatch(l -> l.message().contains("waits for memory"))) {
-            Thread.onSpinWait();
+        for (int i = 0; i < 1_000 && writer.isAlive() && RecordingLogs.lines().stream()
+                .noneMatch(line -> line.message().contains("waits for memory")); i++) {
+            Thread.sleep(10);
         }
+        assertTrue(RecordingLogs.lines().stream().anyMatch(line -> line.message().contains("waits for memory")));
         assertTrue(writer.isAlive(), () -> "it gave up: " + error.get());
         assertTrue(fixture.clock().paused() >= 10 * SECOND);
         assertEquals(0, fixture.store.position());
