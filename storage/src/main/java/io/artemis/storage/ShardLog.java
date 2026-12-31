@@ -426,6 +426,7 @@ public final class ShardLog implements AutoCloseable {
      * @throws IllegalArgumentException when the position is after the next one, before the first one kept, or
      *     of an entry that the log records as committed
      * @throws Damaged when the entry before the position cannot be read; the log is not cut
+     * @throws NoLongerKept when the file of the position was deleted during the call; the log is not cut
      * @throws IOException when a file could not be opened; the log is not cut
      */
     public void startFileAt(long position) throws IOException {
@@ -467,7 +468,12 @@ public final class ShardLog implements AutoCloseable {
     }
 
     private long termBefore(long position) throws IOException {
-        LogFile file = files.get(fileOf(files, position));
+        List<LogFile> now = files; // Read once: a deletion may shorten the list at any time.
+        int index = fileOf(now, position);
+        if (index < 0) {
+            throw new NoLongerKept(position, LogFile.firstPosition(now));
+        }
+        LogFile file = now.get(index);
         if (file.first() == position) {
             return file.termBefore();
         }

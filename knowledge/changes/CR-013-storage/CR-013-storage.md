@@ -167,6 +167,8 @@ Those of part 2:
 | 4 | development, part 1 | all | The fixes of round 3 verified | | | |
 | 4 | development, part 1 | reliability | D4-1: a read from memory could return a part of a group, when a cut and an append came between its two steps | TST-005 U-12a; AGENTS.md reliability | blocking | Fixed: it starts again after a cut, as a read from files does. A new case forces this order |
 | 4 | development, part 1 | reliability | D4-2: a prepared file could be deleted under the name of a leftover, which ended the log | DES-005 Failure handling | advisory | Fixed, with a test |
+| 5 | development, part 1 | all | The fixes of round 4 verified | | | |
+| 5 | development, part 1 | reliability | D5-1: a cut read the list of files twice. A deletion in between made it take the wrong file, and so a wrong term or an error | DES-005 Cutting the log; TST-005 U-12 | blocking | Fixed: it reads the list once. The other uses of the list were checked for the same mistake. A new case tries it 100,000 times |
 
 ## Approvals
 
@@ -192,17 +194,18 @@ Those of part 2:
 
 **Links.** Code and test paths went into DES-005, TST-005, REQ-001, REQ-009 and REQ-015. They stay approved (AGENTS.md).
 
-**Checks, 2026-12-31,** on the i5-13600K under Windows 11, after the fixes of review round 4:
+**Checks, 2026-12-31,** on the i5-13600K under Windows 11, after the fixes of review round 5:
 
-- `gradlew.bat build --rerun-tasks`: 263 tests passed, none skipped; 93 of them are new.
+- `gradlew.bat build --rerun-tasks`: 264 tests passed, none skipped; 94 of them are new.
 - Crash simulator: 16 programs, 1,148 stops, 89,297 disks. Each stop tries every disk that a power loss could leave, or 1,000 drawn ones when more than 8 things are open. No confirmed entry was lost. It found each of the four built-in mistakes.
 - U-4: 73,810 combinations of up to three missing sectors, in every file, gave the report of the table. A changed bit was damage each time.
 - U-7: all 294,912 bits of three small files were flipped, and each was reported.
 - I-1: each of 142 disk operations of one program failed once, and then three times in a row. I-6: the disk filled up at each of 87 steps. No case lost a confirmed entry or left a file open.
-- U-12a: about 1.2 million entries were written with 2,005 cuts, while four threads read 16.2 million. About 656,000 reads found their entries in memory, and 2 million went to files.
+- U-12a: about 1.2 million entries were written with 2,064 cuts, while four threads read 15.5 million. About 607,000 reads found their entries in memory, and 2 million went to files.
 - U-3: a real process was killed five times under a sync interval of 1 s. No confirmed entry was lost.
 - I-5: `log_model.py` tried 186,028 cases without a failure.
 - Each of the four defects of round 1 was put back in turn, with three more mistakes. A test found every one. The same was done with fifteen defects around the findings of rounds 2 to 4, and each was found.
+- The defect of round 5 depends on a few nanoseconds. Nothing can force it, so its case found it in 2 of 5 runs when it was put back.
 
 To run a failed crash case again, use the command that the failure prints. It sets `ARTEMIS_CRASH` and runs `LogCrashTest.replay`.
 
