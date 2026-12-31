@@ -135,6 +135,49 @@ class MemtableTest {
     }
 
     @Test
+    void anEntryThatFitsAlwaysHasRoomForItsMark() {
+        // TST-005 U-28, U-15: marks count towards the 64 MiB, and one never fails after its record was added
+        java.util.Random random = new java.util.Random(4);
+        for (int largest : new int[]{0, 40, 5_000, 1 << 20}) { // 0: only marks, as for deletes.
+            Memtable memtable = new Memtable(new MemtableMemory(Arena.ofAuto(), 64L << 20));
+            int rows = 0;
+            while (true) {
+                RecordView record = largest == 0 ? null
+                        : SegmentFixture.event(rows, "event", random.nextInt(largest) + 1);
+                Memtable.Room room = memtable.room(record == null ? 0 : record.size());
+                if (room != Memtable.Room.YES) {
+                    assertEquals(Memtable.Room.FULL, room);
+                    break;
+                }
+                if (record != null) {
+                    memtable.add(record, rows + 1);
+                }
+                memtable.markRow(1L << 40 | rows % 3, rows, rows + 1);
+                rows++;
+            }
+            assertEquals(64L << 20, memtable.usedBytes());
+            assertEquals(rows, memtable.marks());
+            for (int row = 0; row < rows; row += 1 + rows / 10_000) {
+                assertEquals(row + 1, memtable.goneRow(1L << 40 | row % 3, row));
+            }
+            for (long segment = 1; segment < 1_000_000; segment++) { // About eight share the bucket of row 0.
+                if (memtable.goneRow(segment, 0) != 0) {
+                    throw new AssertionError("row 0 of segment " + segment);
+                }
+            }
+            long[] sum = {0, 0};
+            memtable.eachMark((segment, row, position) -> {
+                sum[0]++;
+                sum[1] += position - row;
+            });
+            assertEquals(rows, sum[0]);
+            assertEquals(rows, sum[1]);
+            assertTrue(largest != 0 || rows > 2_700_000, rows + " marks of 24 bytes");
+            memtable.release();
+        }
+    }
+
+    @Test
     void aMachineWithoutMemoryLooksLikeASupplyInUse() {
         // DES-005, Failure handling: memory is short. The writer waits, and nothing is damaged
         Memtable table = new Memtable(new MemtableMemory(withoutMemory(), 64L << 20));

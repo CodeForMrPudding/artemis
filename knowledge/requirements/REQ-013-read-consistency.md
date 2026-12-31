@@ -18,8 +18,8 @@ links:
   plans: []
   pipelines: []
   changes: [CR-002, CR-004, CR-006, CR-013]
-  code: []
-  tests: []
+  code: [storage/src/main/java/io/artemis/storage/ShardView.java, storage/src/main/java/io/artemis/storage/StoreParts.java, storage/src/main/java/io/artemis/storage/ShardStore.java]
+  tests: [storage/src/test/java/io/artemis/storage/ShardStoreTest.java]
 acceptance:
   - AC1: A key read reflects every write to that key acknowledged before the read began (proposed)
   - AC2: 'By default (strong), a search reflects every write acknowledged before the search began: new and replaced records are eligible, and a record deleted by such a write never appears'

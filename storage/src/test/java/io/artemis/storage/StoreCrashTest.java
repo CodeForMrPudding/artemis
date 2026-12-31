@@ -281,25 +281,22 @@ class StoreCrashTest {
     @Test
     void theDiskFillsUpAtEachStepOfAFlush() throws Exception {
         // TST-005 I-6: the space comes back, and the flush succeeds. Entries go on being applied
-        StoreFixture first = fixture(3);
-        first.start();
         List<LogEntry> entries = new ArrayList<>();
         for (int i = 0; i < 100; i++) {
             entries.add(put(i, i));
         }
-        first.write(true, entries);
-        long before = first.model().used();
-        first.store.flush();
-        long needed = first.model().used() - before;
-        first.close();
         int full = 0;
-        for (long room = 0; room < needed; room += 500) {
+        for (long room = 0; ; room += 300) {
             StoreFixture fixture = fixture(3);
             fixture.start();
             fixture.write(true, entries);
             fixture.model().capacity(fixture.model().used() + room);
-            assertThrows(IOException.class, fixture.store::flush, "room " + room);
-            full++;
+            try {
+                fixture.store.flush();
+                break; // There was room for the segment and for the new manifest beside the old one.
+            } catch (IOException e) {
+                full++;
+            }
             assertNull(fixture.difference());
             assertEquals(List.of(), fixture.disk.list(StoreFixture.SEGMENTS));
             fixture.model().capacity(Long.MAX_VALUE);

@@ -31,7 +31,8 @@ public record Replica(ReplicaReport report, ShardLog log, ShardStore store, byte
         Disk disk = shared.disk();
         disk.createDirectory(directory.resolve(ShardStore.SEGMENTS_DIRECTORY));
         ShardLog.create(shared, directory, id, 1, 1, 0, 1);
-        VersionedFile.replace(disk, directory.resolve(ShardLog.STATE_FILE), ShardLog.STATE, state, shared.settings().mistakes());
+        VersionedFile.replace(disk, directory.resolve(ShardLog.STATE_FILE), ShardLog.STATE, state,
+                shared.settings().mistakes());
         Manifest manifest = new Manifest(1, id, collection, dimension, low, high, 0, 0, 0, 0, new byte[0], List.of(),
                 1, 1);
         VersionedFile.replace(disk, directory.resolve(ShardStore.MANIFEST_FILE), Manifest.KIND, manifest.encode(),

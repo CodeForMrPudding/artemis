@@ -160,29 +160,31 @@ class ShardStoreTest {
     @Test
     void oldEventsDisappearFromViewsAndCounts() throws Exception {
         // TST-005 U-18, REQ-020 AC3
-        StoreFixture fixture = StoreFixture.inMemory(0).start();
-        for (int i = 0; i < 100; i++) {
-            fixture.write(StoreFixture.record(SegmentFixture.event(1_000 + i / 3, "event-" + i, i)));
-            if (i == 30 || i == 60) {
-                fixture.store.flush();
+        for (boolean flushes : new boolean[]{true, false}) { // In segments, and all in memory.
+            StoreFixture fixture = StoreFixture.inMemory(0).start();
+            for (int i = 0; i < 100; i++) {
+                fixture.write(StoreFixture.record(SegmentFixture.event(1_000 + i / 3, "event-" + i, i)));
+                if (flushes && (i == 30 || i == 60)) {
+                    fixture.store.flush();
+                }
             }
-        }
-        for (long low : new long[]{900, 1_005, 1_005, 1_002, 1_015, 1_030}) {
-            try (ShardView before = fixture.store.view(Long.MAX_VALUE)) {
-                StoreFixture.Model then = fixture.modelAt(before.position());
-                fixture.write(StoreFixture.raiseLow(low));
-                assertNull(fixture.difference(), "low " + low);
-                assertNull(StoreFixture.difference(then, before), "an older view still shows them");
+            for (long low : new long[]{900, 1_005, 1_005, 1_002, 1_015, 1_030}) {
+                try (ShardView before = fixture.store.view(Long.MAX_VALUE)) {
+                    StoreFixture.Model then = fixture.modelAt(before.position());
+                    fixture.write(StoreFixture.raiseLow(low));
+                    assertNull(fixture.difference(), "low " + low);
+                    assertNull(StoreFixture.difference(then, before), "an older view still shows them");
+                }
             }
+            assertEquals(10, fixture.store.usage().records(), "events 90 to 99");
+            fixture.write(StoreFixture.record(SegmentFixture.event(1_029, "late", 5)));
+            assertEquals(10, fixture.store.usage().records());
+            fixture.store.flush();
+            fixture.close();
+            StoreFixture again = fixture.on(fixture.model().afterKill()).start();
+            assertNull(again.difference());
+            again.close();
         }
-        assertEquals(10, fixture.store.usage().records(), "events 90 to 99");
-        fixture.write(StoreFixture.record(SegmentFixture.event(1_029, "late", 5)));
-        assertEquals(10, fixture.store.usage().records());
-        fixture.store.flush();
-        fixture.close();
-        StoreFixture again = fixture.on(fixture.model().afterKill()).start();
-        assertNull(again.difference());
-        again.close();
     }
 
     @Test
@@ -389,7 +391,9 @@ class ShardStoreTest {
         fixture.clock().advance(2 * SECOND);
         long bytes = 0;
         for (var path : fixture.model().files()) {
-            bytes += path.startsWith(LogFixture.LOG) && LogFormat.isNumber(path.getFileName().toString()) ? fixture.model().content(path).length : 0;
+            if (path.startsWith(LogFixture.LOG) && LogFormat.isNumber(path.getFileName().toString())) {
+                bytes += fixture.model().content(path).length;
+            }
         }
         assertEquals(16 << 10, bytes, "one small file is left, beside the one that is prepared");
         fixture.clock().advance(5_000 * SECOND);
@@ -498,6 +502,15 @@ class ShardStoreTest {
         fixture.entries.addAll(during);
         assertEquals(86, store.position());
         assertNull(fixture.difference());
+        // The manifest is that of position 80: after a crash, all six entries have their effect again.
+        StoreFixture after = fixture.on(fixture.model().afterKill());
+        after.entries.subList(80, 86).clear();
+        after.start();
+        assertEquals(80, after.store.position());
+        assertNull(after.difference());
+        after.write(false, during);
+        assertNull(after.difference());
+        after.close();
         store.flush();
         assertNull(fixture.difference());
         fixture.close();
@@ -531,7 +544,7 @@ class ShardStoreTest {
 
     @Test
     void anEntryThatCannotReadItsOldRecordChangesNothing() throws Exception {
-        // TST-005 I-2: too many open files, and then no memory for a block
+        // TST-005 I-2: too many open files
         StoreFixture start = StoreFixture.inMemory(5).start();
         start.write(StoreFixture.record(SegmentFixture.put(1, "a", 5, 1)));
         start.store.flush();
@@ -563,6 +576,41 @@ class ShardStoreTest {
         assertEquals(2, fixture.store.apply(2, List.of(StoreFixture.applied(replace))));
         assertNull(fixture.difference());
         fixture.close();
+    }
+
+    @Test
+    void anEntryThatFindsNoFreeBlockChangesNothing() throws Exception {
+        // TST-005 I-2: memory short. Others hold every block of the cache until the deadline
+        try (BackgroundThreads background = new BackgroundThreads(1)) { // A clock that moves.
+            StoreFixture fixture = new StoreFixture(new ModelDisk().with(StoreFixture.REPLICA), background, 4_096);
+            fixture.create();
+            fixture.cache = SegmentFixture.cache(fixture.background, 4);
+            fixture.start();
+            for (int i = 0; i < 40; i++) {
+                fixture.write(StoreFixture.record(SegmentFixture.put(i, "a", 4_096, i)));
+            }
+            fixture.store.flush();
+            LogEntry replace = StoreFixture.record(SegmentFixture.put(1, "a", 4_096, 99));
+            fixture.entries.add(replace);
+            fixture.log.append(41, List.of(replace), 40, true);
+            List<AppliedEntry> applied = List.of(StoreFixture.applied(replace));
+            try (ShardView view = fixture.store.view(Long.MAX_VALUE)) {
+                BlockReader vectors = view.segments().getFirst().reader(BlockFileType.VECTORS);
+                int[] held = new int[4];
+                for (int block = 0; block < 4; block++) {
+                    held[block] = vectors.hold(block);
+                }
+                assertThrows(Overloaded.class, () -> fixture.store.apply(41, applied));
+                assertEquals(40, fixture.store.position());
+                assertEquals(40, fixture.store.usage().records());
+                for (int block = 0; block < 4; block++) {
+                    vectors.release(held[block]);
+                }
+            }
+            assertEquals(41, fixture.store.apply(41, applied));
+            assertNull(fixture.difference());
+            fixture.close();
+        }
     }
 
     @Test

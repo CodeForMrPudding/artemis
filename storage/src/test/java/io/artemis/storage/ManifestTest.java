@@ -218,11 +218,8 @@ class ManifestTest {
         assertEquals(ReplicaReport.State.MISSING, none.open().report().state());
         assertNull(none.log);
         StoreFixture written = flushed();
-        StoreFixture other = StoreFixture.inMemory(5).start();
-        other.write(true, List.of(StoreFixture.record(SegmentFixture.put(1, "other", 5, 1))));
-        other.store.flush();
-        other.close();
-        // A whole and intact segment of another replica under the right name.
+        StoreFixture other = flushed();
+        // A whole and intact segment under the right name, with the same records, but other files.
         ModelDisk disk = written.model().afterKill();
         for (Path path : other.model().files()) {
             if (path.startsWith(StoreFixture.SEGMENTS)) {
@@ -239,6 +236,27 @@ class ManifestTest {
                 own.bytes(), own.state(), own.segments(), own.nextSegment(), own.firstLogFile()).encode(),
                 java.util.Set.of());
         assertEquals(ReplicaReport.Part.MANIFEST, written.on(moved).open().report().part());
+    }
+
+    @Test
+    void aLeftoverThatCannotBeDeletedIsNotInTheWay() throws Exception {
+        // DES-005, Failure handling: it stays until the next start, and no new segment takes its number
+        StoreFixture written = flushed();
+        ModelDisk disk = written.model().afterKill();
+        Path left = StoreFixture.SEGMENTS.resolve("2");
+        disk.createDirectory(left);
+        disk.put(left.resolve("keys"), new byte[]{1});
+        disk.failNext(1, (op, path) -> op == ModelDisk.Op.DELETE && path.startsWith(left));
+        StoreFixture fixture = written.on(disk).start();
+        assertTrue(disk.exists(left.resolve("keys")));
+        fixture.store.flush();
+        assertNull(fixture.difference());
+        assertEquals(List.of("1", "2", "3"), disk.list(StoreFixture.SEGMENTS).stream().sorted().toList());
+        fixture.close();
+        StoreFixture again = written.on(disk.afterKill()).start();
+        assertEquals(List.of("1", "3"), again.disk.list(StoreFixture.SEGMENTS).stream().sorted().toList());
+        assertNull(again.difference());
+        again.close();
     }
 
     @Test
