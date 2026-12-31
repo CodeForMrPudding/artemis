@@ -109,7 +109,7 @@ Those of part 2:
 - When all open files are in use, or a closed one cannot be opened again, the read fails with `NotOpened`, a plain `IOException`. DES-005 says that this is not damage. `writeState` can throw it too, when its temporary file could not be made, for whatever reason. Nothing was written then.
 - A temporary file that cannot be deleted does not fail a complete segment. It is logged, and the next start deletes it (part 3).
 - When the machine has no memory for the next step, the block cache stays as small as it is. A memtable waits, as when the supply is in use.
-- A memtable takes memory in pieces of 2 MiB. It is full at 32 pieces, 64 MiB. An empty one takes nothing.
+- A memtable takes memory in pieces of 2 MiB. It is full at 32 pieces, 64 MiB. An empty one takes nothing. The 24 bytes for each row that is marked as gone come with part 3, which makes those marks.
 - A vector in a memtable starts at a multiple of 64 bytes.
 
 **Not run in this step:**
@@ -188,6 +188,8 @@ Those of part 2:
 | 3 | development, part 2 | all | The fixes of round 2 verified | | | |
 | 3 | development, part 2 | security, requirement-fit | S3-1: no test let the limits of a key and of an entry decide alone, and none read the largest row | TST-005 S-1 | blocking | Fixed: a new case reads the largest row, and refuses larger claims in a file that is long enough |
 | 3 | development, part 2 | reliability | S3-2 to S3-4: the reasons to try `writeState` again were not all named; a second close of a writer threw; a machine without memory gave an `Error` | DES-005 Failure handling; STD-003 | advisory | Fixed, with tests |
+| 4 | development, part 2 | all | Passed, no blocking finding; the fixes of round 3 verified | | | |
+| 4 | development, part 2 | reliability, requirement-fit | S4-1, S4-2: reading in advance gave an `Error` on a machine without memory; nothing said who counts the marks of rows that are gone | DES-005 Failure handling, Records in memory | advisory | Fixed after the round. Part 3 counts the marks |
 
 ## Approvals
 
@@ -248,9 +250,9 @@ To run a failed crash case again, use the command that the failure prints. It se
 - `gradlew.bat build --rerun-tasks`: 315 tests passed, none skipped; 51 of them are new in part 2.
 - U-7: all 102,368 bits of three small segment files were flipped, and the files were cut at each byte. Each case was reported with its file.
 - U-13a: of 20,000 look-ups of hashes among 300,000 rows, 19,566 read one block and 434 read two. For very uneven times, the most was 8.
-- U-27b: 32 threads held blocks 406,000 times in a cache of 4 blocks, while blocks were given away. Every block had the bytes of its file and number. This ran on x86; ARM is CR-014.
+- U-27b: 32 threads held blocks 426,000 times in a cache of 4 blocks, while blocks were given away. Every block had the bytes of its file and number. This ran on x86; ARM is CR-014.
 - U-29: with 4,001 files, the one not used for the longest time was closed and opened again.
 - 270,000 rows were written and each one read back. That is more than the 131,072 whose numbers stay in memory.
 - I-1 and I-6: each of 36 disk operations of a segment failed once and three times, and the disk filled up. The same work succeeded after that. No file was left, except a temporary one whose deletion failed.
-- Memtable: four threads read 219,000 times while 60,000 records were written, and saw no part of a record.
-- 43 defects were put back one at a time, and a test found each. One more was not found: the swapped steps of S1-1.
+- Memtable: four threads read 212,000 times while 60,000 records were written, and saw no part of a record.
+- 44 defects were put back one at a time, and a test found each. One more was not found: the swapped steps of S1-1.

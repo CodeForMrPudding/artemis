@@ -421,6 +421,11 @@ class BlockCache {
 
     // ---- Reading in advance ----
 
+    /** Where the bytes of one read in advance lie. Tests replace it. */
+    Arena readAheadMemory() {
+        return Arena.ofConfined();
+    }
+
     /**
      * Brings the blocks from {@code first} on into memory with one read, as far as there is room without
      * waiting. Errors are left to the reader that needs the block.
@@ -437,7 +442,7 @@ class BlockCache {
             return;
         }
         List<Load> mine = new ArrayList<>();
-        try (Arena buffers = Arena.ofConfined()) {
+        try (Arena buffers = readAheadMemory()) {
             int last = first;
             while (last < end) {
                 Load load = new Load();
@@ -451,7 +456,12 @@ class BlockCache {
                 return;
             }
             long bytes = (long) (last - 1 - first) * BlockFormat.BLOCK + file.length(last - 1);
-            MemorySegment buffer = buffers.allocate(bytes, 4096);
+            MemorySegment buffer;
+            try {
+                buffer = buffers.allocate(bytes, 4096);
+            } catch (OutOfMemoryError e) {
+                return; // The reader that needs a block reads it into the cache.
+            }
             if (!file.readUnchecked(first, buffer)) {
                 return;
             }

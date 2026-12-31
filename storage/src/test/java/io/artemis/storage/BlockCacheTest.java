@@ -464,6 +464,15 @@ class BlockCacheTest {
             reader.release(place);
         }
         assertTrue(steps.get() >= 2);
+        BlockCache ahead = new BlockCache(Arena.ofAuto(), background, 4L * BlockFormat.BLOCK) {
+            @Override
+            Arena readAheadMemory() {
+                return MemtableTest.withoutMemory();
+            }
+        };
+        BlockReader scan = reader(ahead, file, SECOND);
+        scan.readAhead(0, 4);
+        check(scan, scan.hold(0), 1, 0);
         BlockCache none = new BlockCache(MemtableTest.withoutMemory(), background, 4L * BlockFormat.BLOCK);
         assertThrows(Overloaded.class, () -> reader(none, file, SECOND / 100).hold(0));
     }
