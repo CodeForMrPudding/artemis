@@ -1,6 +1,7 @@
 package io.artemis.storage;
 
 import java.io.IOException;
+import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.file.FileAlreadyExistsException;
@@ -91,6 +92,8 @@ final class ModelDisk implements Disk {
     private int stopAt = Integer.MAX_VALUE;
     private boolean stopped;
     private long capacity = Long.MAX_VALUE;
+    private int openFiles;
+    private final java.util.concurrent.atomic.AtomicLong memoryTaken = new java.util.concurrent.atomic.AtomicLong();
 
     /** Makes a directory that is on the disk already. */
     synchronized ModelDisk with(Path path) {
@@ -122,6 +125,38 @@ final class ModelDisk implements Disk {
 
     synchronized void capacity(long bytes) {
         capacity = bytes;
+    }
+
+    /** Files that were opened or created and not closed. */
+    synchronized int openFiles() {
+        return openFiles;
+    }
+
+    /** All bytes taken so far from {@link #memory}, also those given back. */
+    long memoryTaken() {
+        return memoryTaken.get();
+    }
+
+    @Override
+    public Arena memory() {
+        Arena arena = Arena.ofConfined();
+        return new Arena() {
+            @Override
+            public MemorySegment allocate(long byteSize, long byteAlignment) {
+                memoryTaken.addAndGet(byteSize);
+                return arena.allocate(byteSize, byteAlignment);
+            }
+
+            @Override
+            public MemorySegment.Scope scope() {
+                return arena.scope();
+            }
+
+            @Override
+            public void close() {
+                arena.close();
+            }
+        };
     }
 
     synchronized long used() {
@@ -373,6 +408,7 @@ final class ModelDisk implements Disk {
         ModelFile(Path path, Node node) {
             this.path = path;
             this.node = node;
+            openFiles++;
         }
 
         private void checkOpen() throws IOException {
@@ -475,6 +511,7 @@ final class ModelDisk implements Disk {
         @Override
         public void close() {
             synchronized (ModelDisk.this) {
+                openFiles -= closed ? 0 : 1;
                 closed = true;
             }
         }

@@ -6,8 +6,15 @@ import org.junit.jupiter.api.TestFactory;
 
 import java.io.IOException;
 import java.util.BitSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -61,56 +68,115 @@ class LogCrashTest {
         session.append(List.of(LogFixture.entry(3, 260, 78), LogFixture.entry(3, 10, 79)), true);
     };
 
-    private static void runAll(LogCrashRun.Program program, int draws) throws Exception {
-        LogCrashRun.Result result = new LogCrashRun(LogFixture::inMemory, program, SEED, draws).run();
-        System.out.println("crash simulator: " + result.stops() + " stops, " + result.disks() + " disks, seed " + SEED);
-        assertNull(result.failure(), () -> result.failure().toString());
-        assertTrue(result.stops() > 20 && result.disks() > result.stops(), result::toString);
-    }
+    /**
+     * A cut that leaves an older file without entries, and then deletions. The oldest file is then not the one
+     * with the lowest position.
+     */
+    private static final LogCrashRun.Program CUT_AND_DELETE = session -> {
+        session.start();
+        session.append(2, 3_000, true);
+        session.append(2, 3_000, true);
+        session.append(2, 9_000, true);
+        session.cutAt(4);
+        session.append(List.of(LogFixture.entry(2, 3_000, 77), LogFixture.entry(2, 9_000, 78)), true);
+        session.flushedTo(1);
+        session.flushedTo(3);
+        session.cutAt(5);
+        session.append(List.of(LogFixture.entry(3, 9_000, 79), LogFixture.entry(3, 9_000, 80)), true);
+        session.append(1, 9_000, true);
+        session.flushedTo(6);
+    };
 
-    @Test
-    void everyStopUnderPerWriteKeepsWhatWasConfirmed() throws Exception {
-        // TST-005 C-1 to C-5, REQ-009 AC1, AC2, AC9, REQ-001 AC10
-        runAll(PER_WRITE, 1_000);
-    }
+    private static final Map<String, LogCrashRun.Program> PROGRAMS = programs();
 
-    @Test
-    void everyStopBetweenSyncsKeepsWhatWasSynced() throws Exception {
-        // TST-005 C-1 to C-5, REQ-009 AC2, AC9
-        runAll(GROUPED, 1_000);
-    }
-
-    @Test
-    void everyStopOfACutLeavesTheLogUncutOrCut() throws Exception {
-        // TST-005 C-6, REQ-009 AC2
-        runAll(CUTS, 1_000);
-    }
-
-    @Test
-    void randomProgramsKeepWhatWasConfirmed() throws Exception {
-        // TST-005 C-1 to C-6, REQ-009 AC1, AC2: long runs choose at random from a seed
+    private static Map<String, LogCrashRun.Program> programs() {
+        Map<String, LogCrashRun.Program> programs = new LinkedHashMap<>();
+        programs.put("per-write", PER_WRITE);
+        programs.put("grouped", GROUPED);
+        programs.put("cuts", CUTS);
+        programs.put("cut-and-delete", CUT_AND_DELETE);
         for (int n = 0; n < 12; n++) {
-            long seed = SEED + n;
-            LogCrashRun.Program program = session -> {
-                Random random = new Random(seed);
-                session.start();
-                for (int i = 0; i < 12; i++) {
-                    int what = random.nextInt(10);
-                    if (what < 7) {
-                        session.append(1 + random.nextInt(4), random.nextInt(1_500), random.nextBoolean());
-                    } else if (what == 7) {
-                        session.sync();
-                    } else if (what == 8) {
-                        session.idle(random.nextInt(2) * 1_100_000_000L + 1);
-                    } else {
-                        session.log.close();
-                        session.closed();
-                        session.start();
-                    }
+            programs.put("random-" + n, random(SEED + n));
+        }
+        return programs;
+    }
+
+    /** Appends, syncs, idle times, cuts, deletions and starts, drawn from a seed. */
+    private static LogCrashRun.Program random(long seed) {
+        return session -> {
+            Random random = new Random(seed);
+            session.start();
+            for (int i = 0; i < 14; i++) {
+                int what = random.nextInt(13);
+                if (what < 7) {
+                    session.append(1 + random.nextInt(4), random.nextInt(3_000), random.nextBoolean());
+                } else if (what == 7) {
+                    session.sync();
+                } else if (what == 8) {
+                    session.idle(random.nextInt(2) * 1_100_000_000L + 1);
+                } else if (what == 9) {
+                    session.log.close();
+                    session.closed();
+                    session.start();
+                } else if (what < 12 && session.written() > session.committed() + 1) {
+                    session.cutAt(session.committed() + 1 + random.nextInt((int) (session.written() - session.committed())));
+                    session.append(List.of(LogFixture.entry(2 + i, random.nextInt(3_000), i)), true);
+                } else if (session.committed() > session.fixture.flushed) {
+                    session.sync(); // The manifest names a position only once the log is synced up to it.
+                    session.flushedTo(session.committed());
                 }
-            };
-            LogCrashRun.Result result = new LogCrashRun(LogFixture::inMemory, program, seed, 40).run();
-            assertNull(result.failure(), () -> result.failure().toString());
+            }
+        };
+    }
+
+    private static LogFixture fixture(String name) throws IOException {
+        for (Mistake mistake : Mistake.values()) {
+            if (mistake.name().equals(name)) {
+                return LogFixture.inMemory().with(mistake);
+            }
+        }
+        return LogFixture.inMemory();
+    }
+
+    private static LogCrashRun run(String name) {
+        return new LogCrashRun(() -> fixture(name), PROGRAMS.getOrDefault(name, PER_WRITE), SEED);
+    }
+
+    /** The one command that runs a failed case again. */
+    private static String replay(String name, LogCrashRun.Failure failure) {
+        return failure + "; run again: ARTEMIS_CRASH=" + name + ":" + failure.stop() + ":"
+                + java.util.HexFormat.of().formatHex(failure.kept().toByteArray())
+                + " ./gradlew :storage:test --tests '*LogCrashTest.replay' --rerun";
+    }
+
+    @Test
+    void replay() throws Exception {
+        // TST-005, The crash simulator: nothing to do unless ARTEMIS_CRASH names a case
+        String wanted = System.getenv("ARTEMIS_CRASH");
+        if (wanted != null) {
+            String[] parts = wanted.split(":", -1);
+            assertNull(run(parts[0]).replay(Integer.parseInt(parts[1]), parts[2]));
+        }
+    }
+
+    @TestFactory
+    Stream<DynamicTest> everyStopKeepsWhatWasConfirmed() throws Exception {
+        // TST-005 C-1 to C-7, REQ-009 AC1, AC2, AC9, REQ-001 AC10: the programs share no state, so four run at a time
+        List<Callable<LogCrashRun.Result>> tasks = PROGRAMS.keySet().stream()
+                .map(name -> (Callable<LogCrashRun.Result>) () -> run(name).run()).toList();
+        try (ExecutorService threads = Executors.newFixedThreadPool(4)) {
+            List<Future<LogCrashRun.Result>> results = threads.invokeAll(tasks);
+            Iterator<String> names = PROGRAMS.keySet().iterator();
+            return results.stream().map(result -> {
+                String name = names.next();
+                return DynamicTest.dynamicTest(name, () -> {
+                    LogCrashRun.Result found = result.get();
+                    System.out.println("crash simulator, " + name + ": " + found.stops() + " stops, " + found.disks()
+                            + " disks, seed " + SEED);
+                    assertNull(found.failure(), () -> replay(name, found.failure()));
+                    assertTrue(found.stops() > 20 && found.disks() > found.stops(), found::toString);
+                });
+            }).toList().stream();
         }
     }
 
@@ -121,10 +187,10 @@ class LogCrashTest {
     }
 
     private static void find(Mistake mistake) throws Exception {
-        LogCrashRun run = new LogCrashRun(() -> LogFixture.inMemory().with(mistake), PER_WRITE, SEED);
+        LogCrashRun run = run(mistake.name());
         LogCrashRun.Result result = run.run();
         assertNotNull(result.failure(), "the simulator missed " + mistake);
-        System.out.println(mistake + ": " + result.failure());
+        System.out.println(mistake + ": " + replay(mistake.name(), result.failure()));
         assertNotNull(run.replay(result.failure().stop(),
                 java.util.HexFormat.of().formatHex(result.failure().kept().toByteArray())));
     }
@@ -248,6 +314,32 @@ class LogCrashTest {
                 return;
             }
         }
+    }
+
+    @Test
+    void aStartGoesOnWhenTheOldestFileBeginsAfterTheEnd() throws Exception {
+        // TST-005 C-6, C-7: file 2 from 1, file 3 from 5, and file 4 cuts back to 2; then file 2 goes and a stop comes
+        LogFixture run = LogFixture.inMemory();
+        ShardLog log = run.start();
+        log.append(1, LogFixture.entries(4, 2_000, 1), 0, true);
+        log.append(5, LogFixture.entries(3, 9_000, 2), 0, true); // Does not fit in file 2.
+        run.clock().run();
+        log.startFileAt(2);
+        log.append(2, List.of(LogFixture.entry(2, 100, 3)), 1, true);
+        run.flushed = 1;
+        log.flushedTo(1);
+        log.notNeededBefore(2);
+        int before = run.model().steps().size();
+        run.model().stopBefore(before + 3); // After the deletion of file 2 and the sync of the directory.
+        assertThrows(ModelDisk.Stopped.class, () -> run.clock().run());
+        LogFixture after = run.on(run.model().afterPowerLoss(new BitSet()));
+        assertEquals(List.of("3", "4"), after.disk.list(LogFixture.LOG).stream().filter(n -> !n.endsWith(".tmp"))
+                .sorted().toList());
+        assertEquals(new LogReport(LogReport.State.INTACT, 2, 2, 1, null), after.report());
+        ShardLog again = after.start();
+        assertEquals(3, again.append(3, LogFixture.entries(1, 10, 4), 2, true));
+        assertEquals("log entry 1 is no longer kept, the first one kept is 2",
+                assertThrows(NoLongerKept.class, () -> again.read(1, 1)).getMessage());
     }
 
     @Test

@@ -3,6 +3,7 @@ package io.artemis.storage;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.lang.foreign.MemorySegment;
 import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -94,17 +95,43 @@ class VersionedFileTest {
         assertThrows(IllegalArgumentException.class, () -> log.writeState(new byte[(64 << 20) + 1]));
         log.writeState(content(100, 1));
         byte[] bytes = fixture.model().content(STATE);
-        var threads = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
         fixture.model().put(STATE, Arrays.copyOf(bytes, 30));
         assertThrows(Damaged.class, log::readState); // Loads the classes, which would be counted below.
         for (long length : new long[]{-1, 101, 64L << 20, Long.MAX_VALUE}) {
             byte[] changed = bytes.clone();
             ByteBuffer.wrap(changed).order(ByteOrder.LITTLE_ENDIAN).putLong(16, length);
             fixture.model().put(STATE, changed);
-            long before = threads.getCurrentThreadAllocatedBytes();
-            assertThrows(Damaged.class, log::readState);
-            assertTrue(threads.getCurrentThreadAllocatedBytes() - before < 200_000);
+            assertTrue(takenByRefusal(fixture, log) < 200_000);
         }
+    }
+
+    private static long takenByRefusal(LogFixture fixture, ShardLog log) {
+        var threads = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+        long before = threads.getCurrentThreadAllocatedBytes() + fixture.model().memoryTaken();
+        assertThrows(Damaged.class, log::readState);
+        return threads.getCurrentThreadAllocatedBytes() + fixture.model().memoryTaken() - before;
+    }
+
+    @Test
+    void theLargestStateIsAcceptedAndOneByteMoreIsRefused() throws Exception {
+        // TST-005 S-1: files that really have these sizes
+        LogFixture fixture = LogFixture.inMemory();
+        ShardLog log = fixture.start();
+        byte[] largest = new byte[64 << 20];
+        largest[0] = 1;
+        largest[largest.length - 1] = 2;
+        log.writeState(largest);
+        assertArrayEquals(largest, log.readState());
+        fixture.disk.delete(STATE);
+        try (Disk.File file = fixture.disk.create(STATE)) {
+            MemorySegment header = MemorySegment.ofArray(new byte[VersionedFile.HEADER]);
+            header.set(RecordCodec.I64, 0, ShardLog.STATE.name());
+            header.set(RecordCodec.U32, 8, 1);
+            header.set(RecordCodec.I64, 16, (64L << 20) + 1);
+            file.write(header, 0);
+            file.write(MemorySegment.ofArray(new byte[1]), VersionedFile.HEADER + (64L << 20));
+        }
+        assertTrue(takenByRefusal(fixture, log) < 200_000);
     }
 
     @Test

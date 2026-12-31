@@ -19,16 +19,19 @@ import java.util.function.LongSupplier;
  * everything written before it survive a power loss. A log is opened with {@link #open}, and the first
  * append needs {@link #startFileAt} before it, so each start writes to a new file.
  *
- * <p>A write or sync that fails ends the use of the log: every later call throws {@link LogFailed}. A call
- * after {@link #close}, a wrong position or a group that is too large is an error in Artemis and throws an
+ * <p>A write or sync that fails ends the use of the log: every later call throws {@link LogFailed}. A plain
+ * {@link IOException} is different: a file could not be opened, or a file that nothing depends on yet could
+ * not be made. Nothing was written to the log then, and the caller may try again. A call after
+ * {@link #close}, a wrong position or a group that is too large is an error in Artemis and throws an
  * unchecked exception.
  *
- * <p>All operations may be called from any thread. Reads take no lock that is held across I/O. Three locks
+ * <p>All operations may be called from any thread. Reads take no lock that is held across I/O. Four locks
  * are, each for one reason, and always taken in this order:
  * <ul>
  *   <li>{@code writing}: groups follow each other in the file, so one is written at a time;
  *   <li>{@code syncing}: one sync serves every caller that waits for it, and no file is closed under it;
- *   <li>{@code preparing}: a new file is filled by one thread, and a writer that needs it waits.
+ *   <li>{@code preparing}: a new file is filled by one thread, and a writer that needs it waits;
+ *   <li>{@code deleting}: files go one after the other, and none goes after the log was closed.
  * </ul>
  */
 public final class ShardLog implements AutoCloseable {
@@ -108,6 +111,7 @@ public final class ShardLog implements AutoCloseable {
     private volatile boolean closed;
     private final AtomicBoolean syncPlanned = new AtomicBoolean();
     private final AtomicBoolean closingPlanned = new AtomicBoolean();
+    private final AtomicBoolean deletePlanned = new AtomicBoolean();
 
     private ShardLog(LogShared shared, Path replica, ReplicaId id, LogScan scan, LogScan.Manifest manifest,
                      LongSupplier manifestNumber, boolean mayFillDisk) {
@@ -178,7 +182,7 @@ public final class ShardLog implements AutoCloseable {
     }
 
     /** Deletes the files that belong to no log any more. The first append does it too. */
-    void deleteLeftovers() throws LogFailed {
+    void deleteLeftovers() throws IOException {
         writing.lock();
         try {
             checkUsable();
@@ -189,16 +193,16 @@ public final class ShardLog implements AutoCloseable {
     }
 
     /** The directory is synced, so that a later manifest cannot bring an old file back to life. */
-    private void deleteLeftoversHeld() throws LogFailed {
+    private void deleteLeftoversHeld() throws IOException {
         if (leftovers.isEmpty()) {
             return;
         }
-        try {
-            for (Path path : leftovers) {
-                if (disk.exists(path)) {
-                    disk.delete(path);
-                }
+        for (Path path : leftovers) {
+            if (disk.exists(path)) {
+                disk.delete(path);
             }
+        }
+        try {
             disk.syncDirectory(directory);
             leftovers = List.of();
         } catch (IOException | RuntimeException e) {
@@ -221,12 +225,14 @@ public final class ShardLog implements AutoCloseable {
      * @return the position of the last entry
      * @throws DiskFull when the disk has too little free space; nothing was written
      * @throws LogFailed when a write or a sync failed, now or earlier
+     * @throws IOException when a file could not be opened or made; nothing was written, and the same call
+     *     may be tried again
      * @throws IllegalArgumentException when the list is empty, the entries take more than
      *     {@link #LARGEST_APPEND}, or {@code first} is not the next position
      * @throws IllegalStateException when the log is closed, or {@link #startFileAt} was not called yet
      */
     public long append(long first, List<LogEntry> entries, long commitPosition, boolean syncNow)
-            throws DiskFull, LogFailed {
+            throws IOException {
         long size = LogFormat.sizeOf(entries);
         if (entries.isEmpty()) {
             throw new IllegalArgumentException("a group has 0 entries, min is 1");
@@ -259,6 +265,7 @@ public final class ShardLog implements AutoCloseable {
         } finally {
             writing.unlock();
         }
+        // Only the first sync of a log opens files, and the first append made it with its new file.
         if (syncNow) {
             sync();
         } else if (!shared.policy().isPerWrite()) {
@@ -274,7 +281,7 @@ public final class ShardLog implements AutoCloseable {
     }
 
     /** Writes one group at the end of the log, in a new file when it does not fit. Needs {@code writing}. */
-    private void writeGroup(int type, List<LogEntry> entries) throws DiskFull, LogFailed {
+    private void writeGroup(int type, List<LogEntry> entries) throws IOException {
         long size = LogFormat.sizeOf(entries);
         long onDisk = LogFormat.upToPage(LogFormat.bytesOnDisk(size));
         if (newFileNeeded || offset + onDisk > files.getLast().size() - LogFormat.PAGE) {
@@ -318,46 +325,68 @@ public final class ShardLog implements AutoCloseable {
      * Makes a new file the end of the log (DES-005, A new file). When it returns, the file survives a power
      * loss, and the file before it names it. Needs {@code writing}.
      */
-    private void startFile(long groupBytes) throws DiskFull, LogFailed {
+    private void startFile(long groupBytes) throws IOException {
         deleteLeftoversHeld();
-        Unfinished next = takeUnfinished(groupBytes);
+        Unfinished next = prepared(groupBytes);
         syncing.lock();
         try {
             checkUsable();
             syncHeld();
             LogFile old = files.getLast();
-            Disk.File oldFile = written.file() != null ? written.file() : disk.open(old.path());
-            LogFormat.FirstPage page = new LogFormat.FirstPage(id, next.number(), next.size(),
-                    written.position() + 1, lastTerm, manifestNumber.getAsLong());
-            LogFile named = nameFile(shared, directory, next, page);
-            synchronized (filesChange) {
-                List<LogFile> more = new ArrayList<>(files);
-                more.add(named);
-                files = List.copyOf(more);
+            boolean isOpen = written.file() != null;
+            Disk.File oldFile = isOpen ? written.file() : disk.open(old.path());
+            // Up to here nothing changed, and the prepared file waits for the next try. From here on, an error
+            // leaves a disk whose state is unknown.
+            try {
+                usePrepared(next);
+                changeTo(next, old, oldFile);
+            } catch (IOException | RuntimeException e) {
+                closeAfter(e, next.file());
+                if (!isOpen) {
+                    closeAfter(e, oldFile);
+                }
+                throw fail(e);
+            } catch (Error e) {
+                fail(e);
+                throw e;
             }
-            try (Arena arena = Arena.ofConfined()) {
-                oldFile.write(LogFormat.encodeLastPage(arena, id, old.number(), next.number()),
-                        old.size() - LogFormat.PAGE);
-            }
-            if (!settings.has(Mistake.LAST_PAGE_NOT_SYNCED)) {
-                oldFile.sync();
-            }
-            synchronized (times) {
-                written = new Written(written.position(), next.file());
-            }
-            oldFile.close();
-            offset = LogFormat.PAGE;
-            group = 1;
-            newFileNeeded = false;
-        } catch (IOException | RuntimeException e) {
-            throw fail(e);
-        } catch (Error e) {
-            fail(e);
-            throw e;
         } finally {
             syncing.unlock();
         }
         deleteSoon();
+    }
+
+    private void changeTo(Unfinished next, LogFile old, Disk.File oldFile) throws IOException {
+        LogFormat.FirstPage page = new LogFormat.FirstPage(id, next.number(), next.size(), written.position() + 1,
+                lastTerm, manifestNumber.getAsLong());
+        LogFile named = nameFile(shared, directory, next, page);
+        synchronized (filesChange) {
+            List<LogFile> more = new ArrayList<>(files);
+            more.add(named);
+            files = List.copyOf(more);
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            oldFile.write(LogFormat.encodeLastPage(arena, id, old.number(), next.number()),
+                    old.size() - LogFormat.PAGE);
+        }
+        if (!settings.has(Mistake.LAST_PAGE_NOT_SYNCED)) {
+            oldFile.sync();
+        }
+        synchronized (times) {
+            written = new Written(written.position(), next.file());
+        }
+        oldFile.close();
+        offset = LogFormat.PAGE;
+        group = 1;
+        newFileNeeded = false;
+    }
+
+    private static void closeAfter(Exception cause, Disk.File file) {
+        try {
+            file.close();
+        } catch (IOException e) {
+            cause.addSuppressed(e);
+        }
     }
 
     /**
@@ -367,13 +396,15 @@ public final class ShardLog implements AutoCloseable {
      *
      * @throws IllegalArgumentException when the position is after the next one, before the first one kept, or
      *     of an entry that the log records as committed
+     * @throws Damaged when the entry before the position cannot be read; the log is not cut
+     * @throws IOException when a file could not be opened; the log is not cut
      */
-    public void startFileAt(long position) throws LogFailed {
+    public void startFileAt(long position) throws IOException {
         writing.lock();
         try {
             checkUsable();
             long next = written.position() + 1;
-            long firstKept = files.getFirst().first();
+            long firstKept = LogFile.firstPosition(files);
             if (position > next || position < firstKept) {
                 throw new IllegalArgumentException("position is " + position + ", must be " + firstKept + " to " + next);
             }
@@ -390,6 +421,11 @@ public final class ShardLog implements AutoCloseable {
                 }
                 cuts++; // After the new end, so a reader that sees this count also sees that end.
                 durable = Math.min(durable, position - 1);
+                synchronized (times) {
+                    if (durable == position - 1) {
+                        waitingSince = NONE; // What waited for a sync was cut off.
+                    }
+                }
             } finally {
                 syncing.unlock();
             }
@@ -401,23 +437,19 @@ public final class ShardLog implements AutoCloseable {
         }
     }
 
-    private long termBefore(long position) throws LogFailed {
+    private long termBefore(long position) throws IOException {
         LogFile file = files.get(fileOf(files, position));
         if (file.first() == position) {
             return file.termBefore();
         }
-        try {
-            return readEntries(position - 1, position - 1, 1).getFirst().term();
-        } catch (IOException e) {
-            throw fail(e);
-        }
+        return readEntries(position - 1, position - 1, 1).getFirst().term();
     }
 
     /**
      * Starts again with the smallest file, so that the large one can be deleted once its entries are flushed.
      * The store calls it at the first flush after 10 minutes without a full memtable.
      */
-    void startSmallFile() throws DiskFull, LogFailed {
+    void startSmallFile() throws IOException {
         writing.lock();
         try {
             checkUsable();
@@ -450,30 +482,37 @@ public final class ShardLog implements AutoCloseable {
         }
     }
 
-    /** The prepared file, or one made now when there is none of the right size. */
-    private Unfinished takeUnfinished(long groupBytes) throws DiskFull, LogFailed {
+    /**
+     * The prepared file, or one made now when there is none of the right size. It stays prepared until
+     * {@link #usePrepared}, so an error before that loses nothing.
+     */
+    private Unfinished prepared(long groupBytes) throws IOException {
         preparing.lock();
         try {
             long size = nextSize;
             while (size < 2 * groupBytes) {
                 size *= 2;
             }
-            Unfinished next = unfinished;
+            if (unfinished != null && unfinished.size() != size) {
+                Unfinished wrong = unfinished;
+                unfinished = null;
+                wrong.file().close();
+            }
+            if (unfinished == null) {
+                unfinished = makeFile(shared, directory, nextNumber, size);
+            }
+            return unfinished;
+        } finally {
+            preparing.unlock();
+        }
+    }
+
+    private void usePrepared(Unfinished next) {
+        preparing.lock();
+        try {
             unfinished = null;
-            if (next != null && next.size() != size) {
-                next.file().close();
-                next = null;
-            }
-            if (next == null) {
-                next = makeFile(shared, directory, nextNumber, size);
-            }
             nextNumber++;
-            nextSize = Math.min(settings.largestFile(), 2 * size);
-            return next;
-        } catch (DiskFull e) {
-            throw e;
-        } catch (IOException | RuntimeException e) {
-            throw fail(e);
+            nextSize = Math.min(settings.largestFile(), 2 * next.size());
         } finally {
             preparing.unlock();
         }
@@ -546,8 +585,10 @@ public final class ShardLog implements AutoCloseable {
      * @return the position up to which the log is durable
      * @throws LogFailed when a write or a sync failed, now or earlier. A failed sync is never tried again,
      *     because the operating system may have dropped the data
+     * @throws IOException when a file could not be opened, which only the first sync after a start does;
+     *     the same call may be tried again
      */
-    public long sync() throws LogFailed {
+    public long sync() throws IOException {
         checkUsable();
         long wanted = written.position();
         syncing.lock();
@@ -563,7 +604,10 @@ public final class ShardLog implements AutoCloseable {
     }
 
     /** Syncs everything written so far. Needs {@code syncing}. */
-    private void syncHeld() throws LogFailed {
+    private void syncHeld() throws IOException {
+        if (wholeLogUnsynced) {
+            syncWholeLog();
+        }
         Written covered;
         long start = background.nanoTime();
         synchronized (times) {
@@ -573,15 +617,7 @@ public final class ShardLog implements AutoCloseable {
             lastSyncStart = start;
         }
         try {
-            if (wholeLogUnsynced) {
-                for (LogFile file : files) {
-                    try (Disk.File open = disk.open(file.path())) {
-                        open.sync();
-                    }
-                }
-                disk.syncDirectory(directory);
-                wholeLogUnsynced = false;
-            } else if (covered.file() != null) {
+            if (covered.file() != null) {
                 covered.file().sync();
             }
         } catch (IOException | RuntimeException e) {
@@ -595,6 +631,32 @@ public final class ShardLog implements AutoCloseable {
             syncingSince = NONE;
         }
         shared.syncTimes().accept(background.nanoTime() - start);
+    }
+
+    /** Syncs what the run before may have left unsynced. Nothing was written in this run yet. */
+    private void syncWholeLog() throws IOException {
+        for (LogFile file : files) {
+            Disk.File open;
+            try {
+                open = disk.open(file.path());
+            } catch (NoSuchFileException e) {
+                if (!files.contains(file)) {
+                    continue; // It was deleted meanwhile, because the segments have its entries.
+                }
+                throw fail(e);
+            }
+            try (open) {
+                open.sync();
+            } catch (IOException | RuntimeException e) {
+                throw fail(e);
+            }
+        }
+        try {
+            disk.syncDirectory(directory);
+        } catch (IOException | RuntimeException e) {
+            throw fail(e);
+        }
+        wholeLogUnsynced = false;
     }
 
     /** How long the oldest write has waited that is not synced, in nanoseconds; 0 when all are. */
@@ -626,7 +688,7 @@ public final class ShardLog implements AutoCloseable {
             if (!closed && oldestUnsynced()) {
                 planSync();
             }
-        } catch (LogFailed | IllegalStateException e) {
+        } catch (IOException | IllegalStateException e) {
             // Kept in `failure`, so the next call reports it; or the log was closed meanwhile, which syncs it.
         }
     }
@@ -660,10 +722,10 @@ public final class ShardLog implements AutoCloseable {
             } finally {
                 syncing.unlock();
             }
-        } catch (DiskFull e) {
-            // The group only helps to tell damage from an interruption. Without it the log stays correct.
         } catch (LogFailed e) {
             // Kept in `failure`: the next call reports it.
+        } catch (IOException e) {
+            // The group only helps to tell damage from an interruption. Without it the log stays correct.
         } finally {
             writing.unlock();
         }
@@ -724,7 +786,7 @@ public final class ShardLog implements AutoCloseable {
             int index = fileOf(now, position);
             if (index < 0) {
                 if (result.isEmpty()) {
-                    throw new NoLongerKept(position, now.getFirst().first());
+                    throw new NoLongerKept(position, LogFile.firstPosition(now));
                 }
                 return result;
             }
@@ -799,7 +861,7 @@ public final class ShardLog implements AutoCloseable {
     }
 
     private void deleteSoon() {
-        if (files.size() > 1) {
+        if (nextToDelete() != null) {
             background.execute(this::deleteOldFiles);
         }
     }
@@ -826,7 +888,12 @@ public final class ShardLog implements AutoCloseable {
                         again.addFirst(oldest);
                         files = List.copyOf(again);
                     }
-                    background.schedule(this::deleteOldFiles, settings.deleteRetryNanos());
+                    if (deletePlanned.compareAndSet(false, true)) {
+                        background.schedule(() -> {
+                            deletePlanned.set(false);
+                            deleteOldFiles();
+                        }, settings.deleteRetryNanos());
+                    }
                     return;
                 }
                 disk.syncDirectory(directory);
@@ -923,6 +990,7 @@ public final class ShardLog implements AutoCloseable {
         writing.lock();
         syncing.lock();
         preparing.lock();
+        deleting.lock();
         try {
             if (closed) {
                 return;
@@ -939,6 +1007,7 @@ public final class ShardLog implements AutoCloseable {
                 }
             }
         } finally {
+            deleting.unlock();
             preparing.unlock();
             syncing.unlock();
             writing.unlock();

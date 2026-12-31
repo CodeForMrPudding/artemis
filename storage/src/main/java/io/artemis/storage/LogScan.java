@@ -70,7 +70,7 @@ record LogScan(LogReport report, List<LogFile> files, List<Path> leftovers) {
         LogScan scan() throws IOException {
             findFiles();
             LogFile newest = files.getLast();
-            if (files.getFirst().first() > manifest.flushed() + 1) {
+            if (LogFile.firstPosition(files) > manifest.flushed() + 1) {
                 throw new Damaged(LogFormat.file(directory, files.getFirst().number() - 1), 0,
                         "the file is missing, and entries from " + (manifest.flushed() + 1) + " on with it");
             }
@@ -98,7 +98,13 @@ record LogScan(LogReport report, List<LogFile> files, List<Path> leftovers) {
         /** Sorts the files of the directory, and checks their first and last pages. */
         private void findFiles() throws IOException {
             TreeMap<Long, Path> numbered = new TreeMap<>();
-            for (String name : disk.list(directory)) {
+            List<String> names;
+            try {
+                names = disk.list(directory);
+            } catch (NoSuchFileException e) {
+                throw new Damaged(directory, 0, "the directory is missing", e);
+            }
+            for (String name : names) {
                 Path path = directory.resolve(name);
                 if (name.endsWith(LogFormat.UNFINISHED)) {
                     leftovers.add(path);

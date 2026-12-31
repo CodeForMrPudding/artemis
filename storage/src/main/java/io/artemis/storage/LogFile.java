@@ -2,6 +2,7 @@ package io.artemis.storage;
 
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 
 /**
  * One log file that belongs to a replica, and where some of its groups start, so a read need not begin at
@@ -49,6 +50,14 @@ final class LogFile {
     /** The first position of the file. */
     long first() {
         return first;
+    }
+
+    /**
+     * The first position that some file still has. A cut makes a later file start before an earlier one, so
+     * this need not be the oldest file.
+     */
+    static long firstPosition(List<LogFile> files) {
+        return files.stream().mapToLong(LogFile::first).min().orElseThrow();
     }
 
     /** The term of the entry before the first one. */

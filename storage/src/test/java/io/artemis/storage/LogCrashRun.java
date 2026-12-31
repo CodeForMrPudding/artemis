@@ -1,11 +1,15 @@
 package io.artemis.storage;
 
 import java.io.IOException;
+import java.lang.foreign.MemorySegment;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
 import java.util.Random;
+import java.util.TreeMap;
 
 /**
  * Runs a program on a log, stops it before each step of the disk, builds the disks that a power loss could
@@ -18,7 +22,7 @@ final class LogCrashRun {
         void run(Session session) throws IOException;
     }
 
-    /** A log as it should be: its entries, and how many of them a power loss must not take. */
+    /** A log as it should be: all entries it ever had, and how many of them a power loss must not take. */
     private record Expected(List<LogEntry> entries, int durable) {
     }
 
@@ -30,6 +34,7 @@ final class LogCrashRun {
         private Expected now = new Expected(List.of(), 0);
         /** The log before a cut that is not done yet, or null. */
         private Expected uncut;
+        private long committed;
 
         private Session(LogFixture fixture) {
             this.fixture = fixture;
@@ -50,7 +55,8 @@ final class LogCrashRun {
             all.addAll(more);
             long first = now.entries().size() + 1L;
             now = new Expected(all, now.durable());
-            log.append(first, more, Math.max(0, first - 3), syncNow);
+            committed = Math.max(committed, first - 3);
+            log.append(first, more, committed, syncNow);
             uncut = null;
             if (syncNow) {
                 now = new Expected(all, all.size());
@@ -74,12 +80,25 @@ final class LogCrashRun {
                     (int) Math.min(now.durable(), position - 1));
         }
 
+        /** The segments have the entries up to here, and nobody needs them: their files go. */
+        void flushedTo(long position) {
+            fixture.flushed = position; // The manifest is on disk before the log hears of it.
+            log.flushedTo(position);
+            log.notNeededBefore(position + 1);
+            fixture.clock().run();
+        }
+
         void idle(long nanos) {
             fixture.clock().advance(nanos);
         }
 
-        int durable() {
-            return now.durable();
+        /** The last position that the log records as committed; a cut never goes before it. */
+        long committed() {
+            return committed;
+        }
+
+        long written() {
+            return now.entries().size();
         }
     }
 
@@ -88,8 +107,7 @@ final class LogCrashRun {
 
         @Override
         public String toString() {
-            return what + "; run again with LogCrashRun.replay(program, " + seed + "L, " + stop + ", \""
-                    + java.util.HexFormat.of().formatHex(kept.toByteArray()) + "\")";
+            return what + "; stop " + stop + ", kept " + java.util.HexFormat.of().formatHex(kept.toByteArray());
         }
     }
 
@@ -121,10 +139,11 @@ final class LogCrashRun {
         for (int stop = 1; ; stop++) {
             Session session = runTo(stop);
             ModelDisk disk = session.fixture.model();
+            ModelDisk whole = disk.afterKill();
             Random random = new Random(seed * 31 + stop);
             int choices = disk.openChoices();
             for (BitSet kept : ModelDisk.combinations(choices, draws, random)) {
-                String what = check(session, disk.afterPowerLoss(kept), disks++ % 16 == 0);
+                String what = check(session, whole, disk.afterPowerLoss(kept), disks++ % 16 == 0);
                 if (what != null) {
                     return new Result(stop, disks, new Failure(seed, stop, kept, what));
                 }
@@ -138,7 +157,7 @@ final class LogCrashRun {
     /** Runs exactly one case again: null when nothing is wrong. */
     String replay(int stop, String kept) throws Exception {
         Session session = runTo(stop);
-        return check(session, session.fixture.model()
+        return check(session, session.fixture.model().afterKill(), session.fixture.model()
                 .afterPowerLoss(BitSet.valueOf(java.util.HexFormat.of().parseHex(kept))), true);
     }
 
@@ -159,10 +178,14 @@ final class LogCrashRun {
         return session;
     }
 
-    /** Opens the log on this disk. Null when it is one the program may have left behind. */
-    private static String check(Session session, ModelDisk disk, boolean goOn) throws IOException {
+    /**
+     * Opens the log on this disk. Null when it is one the program may have left behind.
+     *
+     * @param whole the disk with everything that was written, to see what is missing on {@code disk}
+     */
+    private static String check(Session session, ModelDisk whole, ModelDisk disk, boolean goOn) throws IOException {
         LogFixture after = session.fixture.on(disk);
-        String wrong = compare(session, after);
+        String wrong = compare(session, whole, after);
         if (wrong != null) {
             return wrong;
         }
@@ -173,32 +196,93 @@ final class LogCrashRun {
         return goOn ? goesOn(after) : null;
     }
 
-    private static String compare(Session session, LogFixture after) throws IOException {
+    private static String compare(Session session, ModelDisk whole, LogFixture after) throws IOException {
         try (ShardLog log = after.open()) {
             LogReport report = log.report();
             if (report.state() == LogReport.State.DAMAGED) {
                 return "a crash was taken for damage: " + report.damage().getMessage();
             }
-            List<LogEntry> found = LogFixture.readAll(log, 1);
-            if (found.size() != report.position()) {
-                return "the report says " + report.position() + ", and " + found.size() + " entries are there";
+            long from = after.flushed + 1;
+            List<LogEntry> found = LogFixture.readAll(log, from);
+            if (after.flushed + found.size() != report.position()) {
+                return "the report says " + report.position() + ", and " + found.size() + " entries from " + from
+                        + " on are there";
+            }
+            String told = reportFits(whole, after.model(), report);
+            if (told != null) {
+                return told;
             }
             if (report.commit() > report.position()) {
                 return "the commit position " + report.commit() + " is after the last entry";
             }
-            String wrong = fits(session.now, found);
-            return wrong == null || session.uncut != null && fits(session.uncut, found) == null ? null : wrong;
+            String wrong = fits(session.now, report, (int) after.flushed, found);
+            return wrong == null || session.uncut != null
+                    && fits(session.uncut, report, (int) after.flushed, found) == null ? null : wrong;
         }
     }
 
-    private static String fits(Expected expected, List<LogEntry> found) {
-        if (found.size() < expected.durable()) {
-            return expected.durable() + " entries were durable, " + found.size() + " are there";
+    private static String fits(Expected expected, LogReport report, int flushed, List<LogEntry> found) {
+        int last = (int) report.position();
+        if (last < expected.durable()) {
+            return expected.durable() + " entries were durable, " + last + " are there";
         }
-        if (found.size() > expected.entries().size()) {
-            return expected.entries().size() + " entries were written, " + found.size() + " are there";
+        if (last > expected.entries().size()) {
+            return expected.entries().size() + " entries were written, " + last + " are there";
         }
-        return LogFixture.difference(expected.entries().subList(0, found.size()), found);
+        long term = last == 0 ? 0 : expected.entries().get(last - 1).term();
+        if (report.term() != term) {
+            return "the last entry has term " + term + ", the report says " + report.term();
+        }
+        return LogFixture.difference(expected.entries().subList(flushed, last), found);
+    }
+
+    /**
+     * Compares the state and the end that the report names with what is on disk. It knows every sector that
+     * was written, so it sees which ones are missing, and needs no checksum to decide.
+     */
+    private static String reportFits(ModelDisk whole, ModelDisk left, LogReport report) throws IOException {
+        long newest = left.list(LogFixture.LOG).stream().filter(name -> name.matches("[0-9]+"))
+                .mapToLong(Long::parseLong).max().orElseThrow();
+        Path path = LogFixture.LOG.resolve(Long.toString(newest));
+        byte[] bytes = left.content(path);
+        ByteBuffer written = ByteBuffer.wrap(whole.content(path)).order(ByteOrder.LITTLE_ENDIAN);
+        TreeMap<Integer, Boolean> groups = new TreeMap<>(); // Whether each group is there with all its sectors.
+        TreeMap<Integer, Integer> starts = new TreeMap<>();
+        int firstBad = Integer.MAX_VALUE;
+        boolean anyAfter = false;
+        for (int at = LogFormat.PAGE; at < bytes.length - LogFormat.PAGE; at += LogFormat.SECTOR) {
+            int group = written.getInt(at);
+            if (group == 0) {
+                continue;
+            }
+            boolean there = !LogFormat.isZero(MemorySegment.ofArray(bytes).asSlice(at, LogFormat.SECTOR));
+            groups.merge(group, there, Boolean::logicalAnd);
+            if (written.getInt(at + 4) == 0) {
+                starts.put(group, at + LogFormat.TAG);
+            }
+        }
+        for (var group : groups.entrySet()) {
+            if (!group.getValue()) {
+                firstBad = group.getKey();
+                break;
+            }
+        }
+        for (int at = LogFormat.PAGE; at < bytes.length - LogFormat.PAGE; at += LogFormat.SECTOR) {
+            anyAfter |= written.getInt(at) >= firstBad
+                    && !LogFormat.isZero(MemorySegment.ofArray(bytes).asSlice(at, LogFormat.SECTOR));
+        }
+        LogReport.State state = anyAfter ? LogReport.State.INTERRUPTED : LogReport.State.INTACT;
+        long last;
+        if (firstBad != Integer.MAX_VALUE) {
+            last = written.getLong(starts.get(firstBad) + 8) - 1;
+        } else if (groups.isEmpty()) {
+            last = written.getLong(48) - 1;
+        } else {
+            int start = starts.lastEntry().getValue();
+            last = written.getLong(start + 8) + written.getInt(start + 4) - 1;
+        }
+        return report.state() == state && report.position() == last ? null
+                : "the disk holds a log that is " + state + " up to " + last + ", the report says " + report;
     }
 
     /**
@@ -236,9 +320,9 @@ final class LogCrashRun {
     private static String goesOn(LogFixture after) throws IOException {
         List<LogEntry> all;
         try (ShardLog log = after.start()) {
-            all = new ArrayList<>(LogFixture.readAll(log, 1));
+            all = new ArrayList<>(LogFixture.readAll(log, after.flushed + 1));
             List<LogEntry> more = LogFixture.entries(2, 700, 99);
-            log.append(all.size() + 1L, more, 0, true);
+            log.append(after.flushed + all.size() + 1L, more, 0, true);
             all.addAll(more);
         }
         LogFixture again = after.on(after.model().afterPowerLoss(new BitSet()));
@@ -246,7 +330,7 @@ final class LogCrashRun {
             if (log.report().state() != LogReport.State.INTACT) {
                 return "after going on, the log is " + log.report();
             }
-            String wrong = LogFixture.difference(all, LogFixture.readAll(log, 1));
+            String wrong = LogFixture.difference(all, LogFixture.readAll(log, again.flushed + 1));
             return wrong == null ? null : "after going on, " + wrong;
         }
     }
