@@ -618,6 +618,51 @@ class ShardLogTest {
         log.close();
     }
 
+    @Test
+    @Timeout(60)
+    void aCutFindsTheRightFileWhileTheOldestIsDeleted() throws Exception {
+        // TST-005 U-12, U-12a: many tries, because nothing can stop the cut between two looks at the files
+        AtomicReference<ManualBackground> clock = new AtomicReference<>();
+        AtomicReference<Throwable> wrong = new AtomicReference<>();
+        AtomicBoolean done = new AtomicBoolean();
+        Thread deleter = Thread.ofPlatform().start(() -> {
+            while (!done.get()) {
+                ManualBackground now = clock.get();
+                if (now != null) {
+                    now.run();
+                    clock.set(null);
+                }
+            }
+        });
+        List<LogEntry> entries = LogFixture.entries(1, 9_000, 1);
+        for (int round = 0; round < 100_000 && wrong.get() == null; round++) {
+            LogFixture fixture = LogFixture.inMemory();
+            ShardLog log = fixture.start();
+            for (int i = 1; i <= 3; i++) {
+                log.append(i, entries, 0, false);
+            }
+            fixture.clock().run();
+            log.notNeededBefore(3);
+            log.flushedTo(2); // The first two entries fill a file, so it goes, and the third starts the next one.
+            clock.set(fixture.clock());
+            for (int i = 0; i < round % 40; i++) { // Moves the cut along the deletion.
+                Thread.onSpinWait();
+            }
+            try {
+                log.startFileAt(3);
+            } catch (Throwable e) {
+                wrong.set(e);
+            }
+            while (clock.get() != null) {
+                Thread.onSpinWait();
+            }
+            log.close();
+        }
+        done.set(true);
+        deleter.join();
+        assertNull(wrong.get(), () -> "a cut failed: " + wrong.get());
+    }
+
     /** An entry whose bytes follow from its position and its size, whoever wrote it. */
     private static LogEntry known(long position, int size) {
         return known(1, position, size);
