@@ -14,32 +14,35 @@ import java.util.List;
  */
 final class SpooledNumbers implements AutoCloseable {
 
-    /** What stays in memory: 1 MiB, the numbers of 131,072 rows. */
-    static final int BUFFER = 1 << 20;
-
     private final Disk disk;
     private final Path path;
     private final Arena arena = Arena.ofConfined();
-    private final MemorySegment buffer = arena.allocate(BUFFER, Long.BYTES);
+    private final int size;
+    private final MemorySegment buffer;
     private final List<Integer> checksums = new ArrayList<>();
     private Disk.File file;
     private int buffered;
 
-    /** @param path a name that is free, and that no later start takes for a complete file */
-    SpooledNumbers(Disk disk, Path path) {
+    /**
+     * @param path a name that is free, and that no later start takes for a complete file
+     * @param size the bytes that stay in memory, a multiple of 8
+     */
+    SpooledNumbers(Disk disk, Path path, int size) {
         this.disk = disk;
         this.path = path;
+        this.size = size;
+        this.buffer = arena.allocate(size, Long.BYTES);
     }
 
     void add(long number) throws IOException {
-        if (buffered == BUFFER) {
+        if (buffered == size) {
             if (file == null) {
                 if (disk.exists(path)) {
                     disk.delete(path);
                 }
                 file = disk.create(path);
             }
-            file.write(buffer, (long) checksums.size() * BUFFER);
+            file.write(buffer, (long) checksums.size() * size);
             checksums.add(new Checksum().add(buffer).value());
             buffered = 0;
         }
@@ -49,10 +52,10 @@ final class SpooledNumbers implements AutoCloseable {
 
     /** Appends all numbers in their order. */
     void appendTo(BlockFileWriter target) throws IOException {
-        MemorySegment part = checksums.isEmpty() ? null : arena.allocate(BUFFER, Long.BYTES);
+        MemorySegment part = checksums.isEmpty() ? null : arena.allocate(size, Long.BYTES);
         for (int i = 0; i < checksums.size(); i++) {
-            int read = file.read(part, (long) i * BUFFER);
-            if (read != BUFFER || new Checksum().add(part).value() != checksums.get(i)) {
+            int read = file.read(part, (long) i * size);
+            if (read != size || new Checksum().add(part).value() != checksums.get(i)) {
                 throw new IOException("the numbers written to " + path.getFileName() + " did not come back");
             }
             target.append(part);

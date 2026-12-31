@@ -11,6 +11,9 @@ import java.nio.file.Path;
  */
 final class SegmentWriter implements AutoCloseable {
 
+    /** What of the starts and of the magnitudes stays in memory: 1 MiB each, for 131,072 rows. */
+    private static final int SPOOL = 1 << 20;
+
     private final Disk disk;
     private final Path directory;
     private final int dimension;
@@ -25,17 +28,24 @@ final class SegmentWriter implements AutoCloseable {
     private long lastOrder;
     private long lastKeySize;
     private boolean finished;
+    /** Whether something was thrown in the middle of a row or of {@link #finish}, so the files do not fit. */
+    private boolean failed;
 
     /**
      * @param directory the directory of the segment, which exists and is empty
      * @param dimension the dimension of every vector, 0 for a shard of events
      */
     SegmentWriter(Disk disk, Path directory, int dimension) throws IOException {
+        this(disk, directory, dimension, SPOOL);
+    }
+
+    /** With another size for the numbers in memory, for tests. */
+    SegmentWriter(Disk disk, Path directory, int dimension, int spool) throws IOException {
         this.disk = disk;
         this.directory = directory;
         this.dimension = dimension;
-        this.starts = new SpooledNumbers(disk, directory.resolve("starts" + LogFormat.UNFINISHED));
-        this.magnitudes = new SpooledNumbers(disk, directory.resolve("magnitudes" + LogFormat.UNFINISHED));
+        this.starts = new SpooledNumbers(disk, directory.resolve("starts" + LogFormat.UNFINISHED), spool);
+        this.magnitudes = new SpooledNumbers(disk, directory.resolve("magnitudes" + LogFormat.UNFINISHED), spool);
         try {
             keys = writer(BlockFileType.KEYS);
             records = writer(BlockFileType.RECORDS);
@@ -60,6 +70,7 @@ final class SegmentWriter implements AutoCloseable {
 
     /** Adds the next row. */
     void add(RecordView record) throws IOException {
+        checkOpen();
         if (record.dimension() != dimension) {
             throw new IllegalArgumentException("the record has " + record.dimension() + " dimensions, the segment has "
                     + dimension);
@@ -71,6 +82,7 @@ final class SegmentWriter implements AutoCloseable {
                 throw new IllegalArgumentException("row " + rows + " is not after the row before it");
             }
         }
+        failed = true; // Until all parts of the row are in.
         MemorySegment.copy(key, 0, lastKey, 0, key.byteSize());
         lastKeySize = key.byteSize();
         lastOrder = record.order();
@@ -88,10 +100,19 @@ final class SegmentWriter implements AutoCloseable {
         }
         magnitudes.add(Double.doubleToRawLongBits(record.magnitude()));
         rows++;
+        failed = false;
+    }
+
+    private void checkOpen() {
+        if (failed || finished) {
+            throw new IllegalStateException("the segment in " + directory + " takes no more rows");
+        }
     }
 
     /** Completes the files. When it returns, they and their names survive a power loss. */
     void finish() throws IOException {
+        checkOpen();
+        failed = true; // Until all is synced.
         starts.appendTo(keys);
         vectors.padTo(Long.BYTES);
         magnitudes.appendTo(vectors);
@@ -99,6 +120,7 @@ final class SegmentWriter implements AutoCloseable {
         records.finish();
         vectors.finish();
         disk.syncDirectory(directory);
+        failed = false;
         finished = true;
     }
 

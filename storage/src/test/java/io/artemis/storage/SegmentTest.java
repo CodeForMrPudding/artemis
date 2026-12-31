@@ -70,6 +70,74 @@ class SegmentTest {
     }
 
     @Test
+    void rowsAreRightWhenTheirNumbersDidNotFitInMemory() throws Exception {
+        // TST-005 U-13a: row r has the same number in every file, on both sides of each 1 MiB of starts and magnitudes
+        int rows = 270_000; // The numbers of 131,072 rows take 1 MiB.
+        ModelDisk disk = SegmentFixture.disk();
+        MemorySegment entry = MemorySegment.ofArray(new byte[200]);
+        try (SegmentWriter writer = new SegmentWriter(disk, SegmentFixture.DIRECTORY, 1)) {
+            for (int row = 0; row < rows; row++) {
+                writer.add(numbered(row, entry));
+            }
+            writer.finish();
+        }
+        ManualBackground background = new ManualBackground();
+        Segment segment = open(disk, background, SegmentFixture.cache(background, 100), 1);
+        SegmentReader reader = new SegmentReader(segment, Long.MAX_VALUE);
+        MemorySegment memory = MemorySegment.ofArray(new long[50]);
+        for (int row = 0; row < rows; row++) {
+            RecordView wanted = numbered(row, entry);
+            assertTrue(SegmentFixture.same(wanted, reader.read(row, (size, alignment) -> memory.asSlice(0, size))));
+            assertEquals(row + 1.0, reader.magnitude(row));
+        }
+        for (long row : new long[]{-1, rows}) {
+            assertThrows(IndexOutOfBoundsException.class, () -> reader.read(row, Arena.ofAuto()));
+            assertThrows(IndexOutOfBoundsException.class, () -> reader.order(row));
+            assertThrows(IndexOutOfBoundsException.class, () -> reader.size(row));
+            assertThrows(IndexOutOfBoundsException.class, () -> reader.magnitude(row));
+        }
+        segment.release();
+    }
+
+    /** A record whose order, key, size and vector follow from its row. */
+    private static RecordView numbered(int row, MemorySegment entry) {
+        VectorRecord record = new VectorRecord(Key.of("k" + "x".repeat(row % 23) + row), Vector.of(row + 1f));
+        RecordCodec.encodePut(record, row * 7L, entry, 0);
+        try {
+            return RecordCodec.open(entry, 0, RecordCodec.sizeOf(record));
+        } catch (CorruptRecordException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Test
+    void aWriterThatFailedIsNotUsedAgain() throws Exception {
+        // DES-005, Failure handling: a failed sync is not tried again, and the files are deleted
+        for (ModelDisk.Op op : new ModelDisk.Op[]{ModelDisk.Op.WRITE, ModelDisk.Op.SYNC, ModelDisk.Op.RENAME,
+                ModelDisk.Op.SYNC_DIRECTORY}) {
+            ModelDisk disk = SegmentFixture.disk();
+            try (SegmentWriter writer = new SegmentWriter(disk, SegmentFixture.DIRECTORY, 5)) {
+                writer.add(SegmentFixture.put(1, "a", 5, 1));
+                disk.failNext(1, (now, path) -> now == op);
+                assertThrows(IOException.class, writer::finish);
+                assertThrows(IllegalStateException.class, writer::finish);
+                assertThrows(IllegalStateException.class, () -> writer.add(SegmentFixture.put(2, "a", 5, 1)));
+            }
+            assertEquals(List.of(), disk.list(SegmentFixture.DIRECTORY));
+            if (op != ModelDisk.Op.SYNC_DIRECTORY) {
+                try (BlockFileWriter file = new BlockFileWriter(disk, path(BlockFileType.KEYS), BlockFileType.KEYS,
+                        FileId.random())) {
+                    file.append(1);
+                    disk.failNext(1, (now, path) -> now == op);
+                    assertThrows(IOException.class, file::finish);
+                    assertThrows(IllegalStateException.class, file::finish);
+                }
+                assertEquals(List.of(), disk.list(SegmentFixture.DIRECTORY));
+            }
+        }
+    }
+
+    @Test
     void equalOrdersAreToldApartByKeyAlsoAcrossBlocks() throws Exception {
         // TST-005 U-13a, U-13: 20,000 events at one time fill two blocks of `keys` and more
         List<RecordView> events = new ArrayList<>();
@@ -246,7 +314,7 @@ class SegmentTest {
 
     @Test
     void theBytesOfAFileAreThoseOfTheDesign() throws Exception {
-        // DES-005, Block files, REQ-019 AC2: a later version must read what this one wrote
+        // DES-005, Block files: a later version must read what this one wrote
         ModelDisk disk = SegmentFixture.disk();
         SegmentFixture.write(disk, 768, SegmentFixture.puts(60, 768, 1));
         for (BlockFileType type : TYPES) {
@@ -408,7 +476,7 @@ class SegmentTest {
                 boolean done = false;
                 for (int attempt = 1; attempt <= times + 1 && !done; attempt++) {
                     try {
-                        SegmentFixture.write(disk, 768, records);
+                        writeWithSpool(disk, records);
                         done = true;
                     } catch (IOException e) {
                         assertTrue((e instanceof NotOpened ? e.getCause() : e).getMessage().startsWith("the disk failed"), e::toString);
@@ -419,10 +487,21 @@ class SegmentTest {
                 assertTrue(done, "failed " + failed[0]);
                 assertEquals(30, readAll(disk.afterPowerLoss(new BitSet()), 768).size(), "synced once it is finished");
                 if (failed[0] == null) {
-                    assertTrue(n > 12, "only " + n + " operations");
+                    System.out.println("I-1: each of " + (n - 1) + " operations of a segment failed " + times + " times");
+                    assertTrue(n > 30, "only " + n + " operations");
                     break;
                 }
             }
+        }
+    }
+
+    /** Only the numbers of 8 rows stay in memory, so a temporary file is written and read too. */
+    private static void writeWithSpool(Disk disk, List<RecordView> records) throws IOException {
+        try (SegmentWriter writer = new SegmentWriter(disk, SegmentFixture.DIRECTORY, 768, 64)) {
+            for (RecordView record : records) {
+                writer.add(record);
+            }
+            writer.finish();
         }
     }
 

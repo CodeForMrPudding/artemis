@@ -116,7 +116,7 @@ class BlockCache {
         return misses[type.ordinal()].sum();
     }
 
-    /** Reads that failed or gave a wrong checksum. */
+    /** Reads that failed or gave a wrong checksum. A file that could not be opened is neither. */
     long failedReads() {
         return failedReads.sum();
     }
@@ -238,7 +238,9 @@ class BlockCache {
                 file.read(block, memory[place]);
             } catch (IOException | RuntimeException e) {
                 free(place);
-                failedReads.increment();
+                if (!(e instanceof NotOpened)) {
+                    failedReads.increment();
+                }
                 throw e;
             }
             publish(place, table, block);
@@ -291,7 +293,15 @@ class BlockCache {
         if (error instanceof Damaged damaged) {
             return new Damaged(damaged.file(), damaged.offset(), "another reader found it damaged", damaged);
         }
+        if (error instanceof NotOpened) {
+            return new NotOpened("another reader could not open " + file.path().getFileName(), error);
+        }
         return new IOException("another reader could not read " + file.path().getFileName(), error);
+    }
+
+    /** How many hold a place now, or a negative number while it is given away. For tests. */
+    int holds(int place) {
+        return states.get(place);
     }
 
     MemorySegment memory(int place) {
@@ -318,7 +328,7 @@ class BlockCache {
 
     /** Makes a claimed place free, with nothing in it. */
     private void free(int place) {
-        states.setRelease(place, 0);
+        states.set(place, 0); // Not setRelease: `waiting` must be read after this, or a waiter could sleep on.
         if (waiting > 0) {
             wakeWaiting();
         }

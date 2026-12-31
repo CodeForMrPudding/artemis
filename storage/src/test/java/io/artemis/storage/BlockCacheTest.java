@@ -342,6 +342,7 @@ class BlockCacheTest {
         BlockCache.Table[] table = new BlockCache.Table[1];
         AtomicInteger calls = new AtomicInteger(1);
         AtomicReference<Thread> other = new AtomicReference<>();
+        java.util.concurrent.atomic.AtomicBoolean wasHeld = new java.util.concurrent.atomic.AtomicBoolean();
         BlockCache cache = new BlockCache(Arena.ofAuto(), background, BlockFormat.BLOCK) {
             @Override
             void afterLookup(int place) {
@@ -360,6 +361,13 @@ class BlockCacheTest {
                     }
                 }
             }
+
+            @Override
+            void afterHold(int place) {
+                if (holds(place) < 1) {
+                    wasHeld.set(true);
+                }
+            }
         };
         table[0] = cache.add(file);
         cache.release(cache.hold(table[0], file, 0, Long.MAX_VALUE));
@@ -375,6 +383,7 @@ class BlockCacheTest {
         assertEquals(word(1, 0), cache.memory(place).get(RecordCodec.I64, 0));
         cache.release(place);
         other.get().join();
+        assertTrue(!wasHeld.get(), "a claimed block was held");
     }
 
     @Test
@@ -399,6 +408,46 @@ class BlockCacheTest {
         assertEquals(1, cache.failedReads());
         BlockReader after = reader(cache, file, SECOND);
         check(after, after.hold(1), 1, 1);
+    }
+
+    @Test
+    void aWaiterHearsOfEveryPlaceThatBecomesFree() throws Exception {
+        // TST-005 U-27, U-27b: one reader's block is damaged, and the other one waits for the only place
+        BlockFile good = file(1, 1, BlockFileType.KEYS);
+        BlockFile bad = file(2, 1, BlockFileType.KEYS);
+        byte[] changed = disk.content(bad.path());
+        changed[BlockFormat.HEADER] ^= 1;
+        disk.put(bad.path(), changed);
+        BlockFile damaged = BlockFile.open(disk, background, bad.path(), BlockFileType.KEYS);
+        BlockCache cache = cache(1);
+        BlockCache.Table a = cache.add(good);
+        BlockCache.Table b = cache.add(damaged);
+        java.util.concurrent.atomic.AtomicInteger round = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger answered = new java.util.concurrent.atomic.AtomicInteger();
+        int rounds = 40_000;
+        together(2, n -> {
+            for (int i = 1; i <= rounds; i++) {
+                if (n == 0) {
+                    round.set(i);
+                    assertThrows(Damaged.class, () -> cache.hold(b, damaged, 0, Long.MAX_VALUE));
+                    while (answered.get() < i) {
+                        Thread.onSpinWait();
+                    }
+                } else {
+                    while (round.get() < i) {
+                        Thread.onSpinWait();
+                    }
+                    for (int spin = 0; spin < i % 100; spin++) {
+                        Thread.onSpinWait();
+                    }
+                    try {
+                        cache.release(cache.hold(a, good, 0, System.nanoTime() + 2 * SECOND));
+                    } finally {
+                        answered.set(i);
+                    }
+                }
+            }
+        });
     }
 
     @Test

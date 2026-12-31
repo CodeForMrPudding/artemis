@@ -3,6 +3,7 @@ package io.artemis.storage;
 import java.io.IOException;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.SegmentAllocator;
+import java.util.Objects;
 
 /** Finds and reads rows of one segment, for one user who holds it. For one thread. */
 final class SegmentReader {
@@ -29,6 +30,7 @@ final class SegmentReader {
     }
 
     long order(long row) throws IOException {
+        Objects.checkIndex(row, rows);
         return keys.number(SegmentLayout.orderAt(row));
     }
 
@@ -117,6 +119,7 @@ final class SegmentReader {
 
     /** Reads the header and the key of a row into {@link #scratch}. */
     private RecordHeader header(long row) throws IOException {
+        Objects.checkIndex(row, rows);
         long start = keys.number(SegmentLayout.startAt(rows, row));
         long end = records.file().contentSize();
         if (start < 0 || start % Long.BYTES != 0 || start > end - RecordCodec.HEADER_SIZE) {
@@ -165,6 +168,7 @@ final class SegmentReader {
 
     /** The magnitude of the vector of a row. */
     double magnitude(long row) throws IOException {
+        Objects.checkIndex(row, rows);
         return Double.longBitsToDouble(vectors.number(SegmentLayout.magnitudeAt(segment.dimension(), rows, row)));
     }
 }

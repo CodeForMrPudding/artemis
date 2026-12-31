@@ -62,6 +62,13 @@ final class OpenFiles implements Disk {
     }
 
     @Override
+    public File openToWrite(Path path) throws IOException {
+        Shared file = new Shared(path, true);
+        file.openFirst(() -> disk.openToWrite(path));
+        return file;
+    }
+
+    @Override
     public boolean exists(Path path) throws IOException {
         return disk.exists(path);
     }

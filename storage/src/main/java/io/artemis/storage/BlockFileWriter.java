@@ -32,6 +32,8 @@ final class BlockFileWriter implements AutoCloseable {
     private int buffered;
     private long written;
     private boolean finished;
+    /** Whether a write or sync failed. The data may be lost then, so the file is never finished. */
+    private boolean failed;
     private boolean closed;
 
     BlockFileWriter(Disk disk, Path path, BlockFileType type, FileId id) throws IOException {
@@ -108,6 +110,7 @@ final class BlockFileWriter implements AutoCloseable {
         try {
             file.write(bytes, offset);
         } catch (IOException e) {
+            failed = true;
             if (disk.freeBytes(path.getParent()) < bytes.byteSize()) {
                 DiskFull full = new DiskFull("the disk of " + path + " became full");
                 full.addSuppressed(e);
@@ -135,13 +138,18 @@ final class BlockFileWriter implements AutoCloseable {
             write(BlockFormat.encodeHeader(end, type,
                     new BlockFormat.Header(id, written, BlockFormat.checksumOfList(id, list))), 0);
         }
-        file.sync();
-        disk.rename(unfinished, path);
+        try {
+            file.sync();
+            disk.rename(unfinished, path);
+        } catch (IOException e) {
+            failed = true;
+            throw e;
+        }
         finished = true;
     }
 
     private void checkOpen() {
-        if (closed || finished) {
+        if (closed || finished || failed) {
             throw new IllegalStateException("the file " + path.getFileName() + " takes no more bytes");
         }
     }

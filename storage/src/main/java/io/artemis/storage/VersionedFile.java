@@ -38,6 +38,7 @@ final class VersionedFile {
      * Replaces the file by one with this content. It returns once the content and the name survive a power
      * loss. When it throws, the file has the old or the new content, and nothing says which.
      *
+     * @throws NotOpened when no file could be opened; then the old content is still there
      * @throws IllegalArgumentException when the content is larger than its kind allows
      */
     static void replace(Disk disk, Path path, Kind kind, byte[] content, LogSettings settings) throws IOException {
@@ -63,7 +64,11 @@ final class VersionedFile {
         }
         disk.rename(unfinished, path);
         if (!settings.has(Mistake.NO_DIRECTORY_SYNC)) {
-            disk.syncDirectory(path.getParent());
+            try {
+                disk.syncDirectory(path.getParent());
+            } catch (NotOpened e) {
+                throw new IOException(path.getFileName() + " was renamed, and the directory was not synced", e);
+            }
         }
     }
 

@@ -142,36 +142,82 @@ class OpenFilesTest {
     }
 
     @Test
-    void aLogWhoseFileWasClosedMeanwhileSyncsItLater() throws Exception {
-        // DES-005, Failure handling: the first sync after a start opens every file, and another user takes its place
+    void aLogThatFindsTooManyFilesOpenGoesOnLater() throws Exception {
+        // DES-005, Failure handling: nothing is wrong with the data, so the same call works when there is room
+        LogFixture before = LogFixture.inMemory();
+        ShardLog first = before.start();
+        first.append(1, LogFixture.entries(1, 100, 1), 0, true);
+        first.writeState(new byte[]{1});
+        interface Call {
+            void run(ShardLog log) throws IOException;
+        }
+        Call[] calls = {ShardLog::sync, log -> log.append(2, LogFixture.entries(1, 10, 2), 1, true),
+                log -> log.writeState(new byte[]{2})};
+        for (int limit = 2; limit <= 4; limit++) { // An append needs the old and the new file.
+            for (Call call : calls) {
+                ModelDisk disk = before.model().afterKill();
+                disk.with(DIRECTORY);
+                for (int i = 0; i < 4; i++) {
+                    disk.put(file(i), new byte[]{(byte) i});
+                }
+                OpenFiles files = new OpenFiles(disk, limit);
+                LogFixture fixture = new LogFixture(files, new ManualBackground());
+                ShardLog log = fixture.start();
+                List<Disk.File> others = new ArrayList<>();
+                for (int i = 0; i < limit; i++) {
+                    others.add(files.openToWrite(file(i)));
+                }
+                // As the others let go one by one, the call fails until it has room, and never ends the log.
+                boolean done = false;
+                for (int i = 0; i <= limit && !done; i++) {
+                    try {
+                        call.run(log);
+                        done = true;
+                    } catch (NotOpened e) {
+                        if (i < limit) {
+                            others.get(i).close();
+                        }
+                    }
+                }
+                assertTrue(done, "limit " + limit);
+                for (Disk.File other : others) {
+                    other.close();
+                }
+                log.close();
+                assertEquals(0, disk.openFiles());
+            }
+        }
+    }
+
+    @Test
+    void theOldLogFileStaysOpenUntilItNamesTheNextOne() throws Exception {
+        // DES-005, A new file: another reader wants its place between its opening and its last write
         LogFixture before = LogFixture.inMemory();
         before.start().append(1, LogFixture.entries(1, 100, 1), 0, true);
         ModelDisk disk = before.model().afterKill();
         disk.with(DIRECTORY).put(file(1), new byte[]{1});
-        OpenFiles files = new OpenFiles(disk, 1);
+        OpenFiles files = new OpenFiles(disk, 2);
         Disk.File other = files.open(file(1));
         boolean[] taking = {false};
-        // The same disk, but after a file was opened, another one takes its place, and opening it again fails.
+        // The same disk, but after a file was renamed, a reader looks for a place.
         Disk busy = (Disk) java.lang.reflect.Proxy.newProxyInstance(Disk.class.getClassLoader(),
                 new Class<?>[]{Disk.class}, (proxy, method, arguments) -> {
-                    Object result;
                     try {
-                        result = method.invoke(files, arguments);
+                        Object result = method.invoke(files, arguments);
+                        if (method.getName().equals("rename")) {
+                            taking[0] = true;
+                            assertThrows(NotOpened.class, other::size);
+                        }
+                        return result;
                     } catch (java.lang.reflect.InvocationTargetException e) {
                         throw e.getCause();
                     }
-                    if (taking[0] && method.getName().equals("open")) {
-                        taking[0] = false;
-                        assertEquals(1, other.size());
-                        disk.failNext(1, (op, path) -> op == ModelDisk.Op.OPEN);
-                    }
-                    return result;
                 });
         LogFixture fixture = new LogFixture(busy, new ManualBackground());
         ShardLog log = fixture.start();
-        taking[0] = true;
-        assertThrows(NotOpened.class, log::sync);
-        assertEquals(1, log.sync());
+        assertEquals(2, log.append(2, LogFixture.entries(1, 10, 2), 1, true));
+        assertTrue(taking[0]);
+        assertEquals(1, other.size());
         log.close();
     }
 

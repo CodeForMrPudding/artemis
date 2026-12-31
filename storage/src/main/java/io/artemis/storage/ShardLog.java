@@ -363,7 +363,7 @@ public final class ShardLog implements AutoCloseable {
             syncHeld();
             LogFile old = files.getLast();
             boolean isOpen = written.file() != null;
-            Disk.File oldFile = isOpen ? written.file() : disk.open(old.path());
+            Disk.File oldFile = isOpen ? written.file() : disk.openToWrite(old.path());
             // Up to here nothing changed, and the prepared file waits for the next try. From here on, an error
             // leaves a disk whose state is unknown.
             try {
@@ -673,7 +673,7 @@ public final class ShardLog implements AutoCloseable {
         for (LogFile file : files) {
             Disk.File open;
             try {
-                open = disk.open(file.path());
+                open = disk.openToWrite(file.path());
             } catch (NoSuchFileException e) {
                 if (!files.contains(file)) {
                     continue; // It was deleted meanwhile, because the segments have its entries.
@@ -682,8 +682,6 @@ public final class ShardLog implements AutoCloseable {
             }
             try (open) {
                 open.sync();
-            } catch (NotOpened e) {
-                throw e;
             } catch (IOException | RuntimeException e) {
                 throw fail(e);
             }
@@ -993,8 +991,10 @@ public final class ShardLog implements AutoCloseable {
      * Replaces the content of the file {@code state}. When it returns, the new content survives a power loss.
      *
      * @throws IllegalArgumentException when the content has more than 64 MiB
+     * @throws LogFailed when a write or a sync failed, now or earlier
+     * @throws IOException when too many files are open; nothing was written, and the same call may be tried again
      */
-    public void writeState(byte[] content) throws LogFailed {
+    public void writeState(byte[] content) throws IOException {
         Objects.requireNonNull(content, "content");
         if (content.length > STATE.largest()) {
             throw new IllegalArgumentException("state has " + content.length + " bytes, max is " + STATE.largest());
@@ -1004,6 +1004,8 @@ public final class ShardLog implements AutoCloseable {
             checkNotFailed();
             try {
                 VersionedFile.replace(disk, replica.resolve(STATE_FILE), STATE, content, settings);
+            } catch (NotOpened e) {
+                throw e;
             } catch (IOException | RuntimeException e) {
                 throw fail(e);
             }
