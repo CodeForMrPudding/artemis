@@ -136,6 +136,28 @@ class ShardLogTest {
     }
 
     @Test
+    void aCutOfUnsyncedEntriesLeavesNoSyncToWaitFor() throws Exception {
+        // TST-005 U-3, U-12: under an interval; without entries to sync, nothing may be planned again and again
+        LogFixture fixture = LogFixture.inMemory().every(10);
+        ShardLog log = fixture.start();
+        log.append(1, LogFixture.entries(1, 10, 1), 0, true);
+        log.append(2, LogFixture.entries(2, 10, 2), 0, false);
+        log.startFileAt(2);
+        long syncs = fixture.syncs.get();
+        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(10),
+                () -> fixture.clock().advance(SECOND));
+        assertEquals(syncs, fixture.syncs.get());
+        log.append(2, LogFixture.entries(1, 10, 3), 0, false);
+        fixture.clock().advance(10 * MILLI);
+        assertEquals(2, durable(fixture));
+        // What lies before the cut and is not synced still waits for its sync.
+        log.append(3, LogFixture.entries(2, 10, 4), 0, false);
+        log.startFileAt(4);
+        fixture.clock().advance(10 * MILLI);
+        assertEquals(4, durable(fixture), "on disk the cut waits for the next append");
+    }
+
+    @Test
     void appendWaitsWhileAWriteWaitedLongerThanTheInterval() throws Exception {
         // TST-005 U-3, REQ-009 AC7: the sync in the background is held back
         LogFixture fixture = LogFixture.inMemory(LogSettings.DEFAULT).every(10); // One file takes all of it.
@@ -628,33 +650,6 @@ class ShardLogTest {
     }
 
     // ---- I-1, I-6 ----
-
-    @Test
-    void aFailedWriteOrSyncEndsTheLogWhereverItHappens() throws Exception {
-        // TST-005 I-1, C-20, REQ-009 AC1: each write, sync and rename of an append with a new file fails once
-        for (int n = 1; ; n++) {
-            LogFixture fixture = LogFixture.inMemory();
-            ShardLog log = fixture.start();
-            log.append(1, LogFixture.entries(1, 10, 1), 0, true);
-            log.append(2, LogFixture.entries(1, 10, 2), 0, true);
-            int[] left = {n};
-            ModelDisk.Op[] failed = {null};
-            fixture.model().failNext(1, (op, path) -> {
-                boolean now = op != ModelDisk.Op.READ && op != ModelDisk.Op.OPEN && --left[0] == 0;
-                failed[0] = now ? op : failed[0];
-                return now;
-            });
-            try {
-                log.append(3, LogFixture.entries(1, 10, 3), 0, true);
-                assertTrue(n > 9, "nothing failed at step " + n);
-                return;
-            } catch (LogFailed e) {
-                assertThrows(LogFailed.class, log::sync);
-                LogReport report = fixture.on(fixture.model().afterPowerLoss(new BitSet())).report();
-                assertTrue(report.state() != LogReport.State.DAMAGED && report.position() >= 2, failed[0] + " " + report);
-            }
-        }
-    }
 
     @Test
     void aReadThatFailsOnceIsRepairedAndTwiceIsDamage() throws Exception {

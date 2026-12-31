@@ -74,7 +74,7 @@ final class VersionedFile {
      * @throws UnknownFormat when an intact file has another version
      */
     static byte[] read(Disk disk, Background background, Path path, Kind kind) throws IOException {
-        try (Arena arena = Arena.ofConfined(); Disk.File file = disk.open(path)) {
+        try (Arena arena = disk.memory(); Disk.File file = disk.open(path)) {
             long size = file.size();
             if (size < HEADER) {
                 throw new Damaged(path, size, "the file ends inside its header");

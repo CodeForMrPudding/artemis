@@ -20,7 +20,7 @@ final class LogFileReader implements AutoCloseable {
     private final long size;
     private final int readAhead;
     private final Background background;
-    private final Arena arena = Arena.ofConfined();
+    private final Arena arena;
     private final Checksum checksum = new Checksum();
 
     private MemorySegment window = MemorySegment.NULL;
@@ -38,6 +38,7 @@ final class LogFileReader implements AutoCloseable {
         this.number = number;
         this.readAhead = readAhead;
         this.file = disk.open(path);
+        this.arena = disk.memory();
         try {
             this.size = file.size();
         } catch (IOException e) {

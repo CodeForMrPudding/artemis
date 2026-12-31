@@ -1,6 +1,7 @@
 package io.artemis.storage;
 
 import java.io.IOException;
+import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.nio.file.Path;
 import java.util.List;
@@ -37,6 +38,11 @@ interface Disk {
 
     /** Waits until every creation, rename and deletion in the directory survives a power loss. */
     void syncDirectory(Path directory) throws IOException;
+
+    /** Memory for bytes read from this disk, for one thread. Tests count what is taken from it. */
+    default Arena memory() {
+        return Arena.ofConfined();
+    }
 
     /** The bytes that may still be written to the disk of this path. */
     long freeBytes(Path path) throws IOException;

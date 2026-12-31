@@ -149,43 +149,105 @@ class LogScanTest {
     @Test
     void missingSectorsGiveTheReportOfTheTable() throws Exception {
         // TST-005 U-4, U-5, REQ-009 AC3: each combination of up to three sectors, then a changed byte as well
-        for (boolean synced : new boolean[]{true, false}) {
-            missingSectors(new Newest(synced), synced);
+        // The two logs share nothing, so they are tried together.
+        List.of(true, false).parallelStream().forEach(synced -> {
+            try {
+                missingSectors(new Newest(synced), synced);
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        });
+    }
+
+    /** One sector that holds data, in any file, and what the table says when it alone never arrived. */
+    private record Used(long file, int sector, boolean isNeeded, boolean isNewest) {
+    }
+
+    /**
+     * Every sector with data in every file. Without a first page, or a sector of a group that entries follow
+     * or lie in, an older file is damaged. Its last page may hold zeros after a crash (C-4), and nothing needs
+     * a closing group at its end.
+     */
+    private static List<Used> usedSectors(Written written) throws IOException {
+        List<Used> used = new ArrayList<>();
+        for (long number : written.numbers()) {
+            byte[] bytes = written.bytes(number);
+            ByteBuffer file = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+            int lastWithEntries = 0;
+            for (int at = PAGE; at < bytes.length - PAGE; at += PAGE) {
+                if (file.getInt(at) != 0 && file.getInt(at + 4) == 0 && file.getInt(at + LogFormat.TAG + 4) > 0) {
+                    lastWithEntries = file.getInt(at);
+                }
+            }
+            for (int at = 0; at < bytes.length; at += SECTOR) {
+                if (!LogFormat.isZero(MemorySegment.ofArray(bytes).asSlice(at, SECTOR))) {
+                    boolean isGroup = at >= PAGE && at < bytes.length - PAGE;
+                    used.add(new Used(number, at / SECTOR, at == 0 || isGroup && number != written.newest()
+                            && file.getInt(at) <= lastWithEntries, isGroup && number == written.newest()));
+                }
+            }
         }
+        return used;
     }
 
     private static void missingSectors(Newest newest, boolean synced) throws IOException {
         assertTrue(newest.groups.size() >= 4, newest.groups.toString());
+        Written written = newest.written;
+        List<Used> used = usedSectors(written);
+        assertTrue(used.stream().map(Used::file).distinct().count() >= 3, used::toString);
         Random random = new Random(SEED);
         int[] seen = new int[LogReport.State.values().length];
         int cases = 0;
-        int n = newest.sectors.size();
+        int n = used.size();
         for (int a = 0; a < n; a++) {
             for (int b = a; b < n; b++) {
                 for (int c = b; c < n; c++) {
-                    List<Integer> missing = List.of(newest.sectors.get(a), newest.sectors.get(b), newest.sectors.get(c));
-                    byte[] bytes = without(newest.bytes, missing);
-                    LogReport report = newest.reportOf(bytes);
-                    assertEquals(newest.expectedWithout(missing), report.state(), () -> "without " + missing);
+                    List<Used> missing = List.of(used.get(a), used.get(b), used.get(c));
+                    List<Integer> inNewest = missing.stream().filter(Used::isNewest).map(Used::sector).toList();
+                    LogReport.State expected = missing.stream().anyMatch(Used::isNeeded) ? LogReport.State.DAMAGED
+                            : newest.expectedWithout(inNewest);
+                    LogReport report = reportWithout(written, missing, null, 0);
+                    assertEquals(expected, report.state(), () -> "without " + missing);
                     seen[report.state().ordinal()]++;
-                    // A byte of a group that lies before the first missing sector: it was whole, so this is damage.
-                    int first = missing.getFirst();
-                    int whole = newest.sectors.stream().filter(s -> s < first && !sameGroup(newest, s, first))
-                            .reduce(-1, (x, y) -> random.nextBoolean() ? x : y);
-                    if (whole >= 0) {
-                        bytes[whole * SECTOR + random.nextInt(SECTOR)] ^= (byte) (1 << random.nextInt(8));
-                        int at = whole;
-                        assertEquals(LogReport.State.DAMAGED, newest.reportOf(bytes).state(),
-                                () -> "without " + missing + " and a changed byte in sector " + at);
+                    // A byte in what is still whole and needed. A crash never does that, so it is damage.
+                    int first = inNewest.isEmpty() ? Integer.MAX_VALUE : inNewest.getFirst();
+                    List<Used> whole = used.stream().filter(u -> !missing.contains(u) && (u.isNeeded()
+                            || u.isNewest() && u.sector() < first && !sameGroup(newest, u.sector(), first))).toList();
+                    if (!whole.isEmpty()) {
+                        Used changed = whole.get(random.nextInt(whole.size()));
+                        int bit = random.nextInt(8 * SECTOR);
+                        assertEquals(LogReport.State.DAMAGED, reportWithout(written, missing, changed, bit).state(),
+                                () -> "without " + missing + " and with bit " + bit + " of " + changed + " changed");
                     }
                     cases++;
                 }
             }
         }
-        System.out.println("U-4, synced " + synced + ": " + cases + " combinations; intact, interrupted, damaged: "
-                + java.util.Arrays.toString(seen));
-        assertTrue(seen[0] > 0 && seen[1] > 0);
-        assertEquals(synced, seen[2] > 0, "only a group that names a missing one makes it damage");
+        System.out.println("U-4, synced " + synced + ": " + n + " sectors of " + written.numbers().size() + " files, "
+                + cases + " combinations; intact, interrupted, damaged: " + java.util.Arrays.toString(seen));
+        assertTrue(seen[0] > 0 && seen[1] > 0 && seen[2] > 0);
+        // Only a group that names a missing one makes its loss damage.
+        assertEquals(synced, newest.expectedWithout(List.of(newest.groups.get(1)[0])) == LogReport.State.DAMAGED);
+    }
+
+    private static LogReport reportWithout(Written written, List<Used> missing, Used changed, int bit)
+            throws IOException {
+        TreeMap<Long, byte[]> before = new TreeMap<>();
+        TreeMap<Long, byte[]> now = new TreeMap<>();
+        for (Used sector : missing) {
+            before.computeIfAbsent(sector.file(), written::bytes);
+            now.put(sector.file(), without(now.getOrDefault(sector.file(), before.get(sector.file())),
+                    List.of(sector.sector())));
+        }
+        if (changed != null) {
+            before.computeIfAbsent(changed.file(), written::bytes);
+            now.computeIfAbsent(changed.file(), file -> before.get(file).clone())[changed.sector() * SECTOR + bit / 8]
+                    ^= (byte) (1 << bit % 8);
+        }
+        now.forEach((file, bytes) -> written.fixture().model().put(written.path(file), bytes));
+        LogReport report = written.fixture().report();
+        before.forEach((file, bytes) -> written.fixture().model().put(written.path(file), bytes));
+        return report;
     }
 
     private static boolean sameGroup(Newest newest, int a, int b) {
@@ -280,43 +342,53 @@ class LogScanTest {
 
     // ---- U-7: every flipped bit and every cut ----
 
+    /** Three files of three pages each, with one group in each: the smallest log that has every kind of page. */
+    private static Written writeSmall() throws IOException {
+        LogFixture fixture = LogFixture.inMemory(new LogSettings(3 * PAGE, 3 * PAGE, 1_000_000_000L, 1L << 30, 0,
+                60_000_000_000L, java.util.Set.of()));
+        List<LogEntry> entries = new ArrayList<>();
+        try (ShardLog log = fixture.start()) {
+            for (int i = 1; i <= 3; i++) {
+                List<LogEntry> more = LogFixture.entries(2, 200 * i, i);
+                log.append(entries.size() + 1L, more, entries.size(), true);
+                entries.addAll(more);
+            }
+            fixture.clock().run(); // Deletes file 1, which never had an entry.
+        }
+        return new Written(fixture, entries);
+    }
+
     @Test
     void everyFlippedBitAndCutIsReportedOrHarmless() throws Exception {
-        // TST-005 U-7, REQ-009 AC3, AC8: one bit in each byte that holds data, one in 97 of the others
-        Written written = write(true);
-        ModelDisk disk = written.fixture().model();
-        Random random = new Random(SEED);
-        int harmless = 0;
-        int reported = 0;
-        for (long number : written.numbers()) {
+        // TST-005 U-7, REQ-009 AC3, AC8: each bit of each file. The files share nothing, so they run together
+        assertEquals(List.of(2L, 3L, 4L), writeSmall().numbers());
+        long[] seen = List.of(2L, 3L, 4L).parallelStream().map(LogScanTest::flipEachBit)
+                .reduce(new long[2], (x, y) -> new long[]{x[0] + y[0], x[1] + y[1]});
+        System.out.println("U-7: " + seen[0] + " flipped bits reported, " + seen[1] + " harmless");
+        assertEquals(3 * 3 * PAGE * 8, seen[0] + seen[1]);
+        assertEquals(0, seen[1], "each page of these files is read, so each bit is checked");
+    }
+
+    private static long[] flipEachBit(long number) {
+        try {
+            Written written = writeSmall();
+            ModelDisk disk = written.fixture().model();
             byte[] bytes = written.bytes(number);
-            int used = 0; // Where the last group of an older file ends; nothing after it is ever read.
-            for (int at = 0; at < bytes.length - PAGE; at++) {
-                used = bytes[at] != 0 ? (int) LogFormat.upToPage(at + 1) : used;
-            }
-            for (int at = 0; at < bytes.length; at++) {
-                if (bytes[at] == 0 && at % 97 != 0 || at % 3 != 0 && at >= 80) {
-                    continue;
-                }
+            long[] seen = new long[2];
+            for (int bit = 0; bit < 8 * bytes.length; bit++) {
                 byte[] changed = bytes.clone();
-                changed[at] ^= (byte) (1 << random.nextInt(8));
+                changed[bit / 8] ^= (byte) (1 << bit % 8);
                 disk.put(written.path(number), changed);
-                if (reportedOrHarmless(written, number, "byte " + at + " of file " + number)) {
-                    reported++;
-                } else {
-                    assertTrue(number < written.newest(), "byte " + at + " of the newest file went unseen");
-                    assertTrue(at >= used && bytes[at] == 0, "byte " + at + " of file " + number + " went unseen");
-                    harmless++;
-                }
+                seen[reportedOrHarmless(written, number, "bit " + bit + " of file " + number) ? 0 : 1]++;
             }
             for (int length = 0; length < bytes.length; length += SECTOR) {
                 disk.put(written.path(number), java.util.Arrays.copyOf(bytes, length));
                 assertTrue(reportedOrHarmless(written, number, "file " + number + " cut at " + length), "cut at " + length);
             }
-            disk.put(written.path(number), bytes);
+            return seen;
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
         }
-        System.out.println("U-7: " + reported + " flipped bits reported, " + harmless + " harmless");
-        assertTrue(reported > 20 * harmless);
     }
 
     /** True when it is reported with its file. False when it is not, and every entry is still right. */
@@ -419,21 +491,48 @@ class LogScanTest {
                 {8, Long.MAX_VALUE, 1}, {16, Long.MAX_VALUE, 1}, {16, -1, 1}, {24, -1, 1}, {32, -1, 0},
                 {32, Integer.MAX_VALUE, 0}, {32, LogFormat.LARGEST_GROUP, 0}, {32, 0, 0}, {32, 10_000, 0}};
         for (long[] number : numbers) {
-            byte[] changed = withHeader(newest, (int) number[0], number[1], number[2] == 1);
-            long taken = allocatedBy(newest, changed);
-            assertEquals(LogReport.State.DAMAGED, newest.reportOf(changed).state(), () -> List.of(number[0], number[1])
-                    .toString());
-            assertTrue(taken < usual + 200_000, "took " + taken + " bytes, a whole log takes " + usual);
+            refused(newest, withHeader(newest, (int) number[0], number[1], number[2] == 1), usual,
+                    "group header " + java.util.Arrays.toString(number));
+        }
+        // An entry that is larger than its group, or than any group, inside a group whose header is right.
+        for (long size : new long[]{101, LogFormat.LARGEST_GROUP, Integer.MAX_VALUE, -1}) {
+            byte[] changed = newest.bytes.clone();
+            MemorySegment.ofArray(changed).set(RecordCodec.U32, PAGE + LogFormat.TAG + LogFormat.GROUP_HEADER, (int) size);
+            refused(newest, changed, usual, "entry size " + size);
         }
     }
 
+    @Test
+    void numbersOfTheFirstPagePastTheirLimitAreRefused() throws Exception {
+        // TST-005 S-1: shard, replica, file number, size, first position, term, manifest number
+        Newest newest = new Newest(true);
+        long usual = allocatedBy(newest, newest.bytes);
+        long[][] numbers = {{16, 8}, {16, -1}, {24, 4}, {24, -1}, {32, 1}, {32, -1}, {40, 0}, {40, -1},
+                {40, newest.bytes.length + PAGE}, {40, Long.MAX_VALUE}, {48, 0}, {48, -1}, {48, Long.MAX_VALUE},
+                {56, -1}, {64, -1}};
+        for (long[] number : numbers) {
+            byte[] changed = newest.bytes.clone();
+            MemorySegment page = MemorySegment.ofArray(changed).asSlice(0, PAGE);
+            page.set(RecordCodec.I64, number[0], number[1]);
+            page.set(RecordCodec.U32, 12, new Checksum().add(page.asSlice(0, 12)).add(page.asSlice(16)).value());
+            refused(newest, changed, usual, "first page " + java.util.Arrays.toString(number));
+        }
+    }
+
+    private static void refused(Newest newest, byte[] changed, long usual, String what) throws IOException {
+        long taken = allocatedBy(newest, changed);
+        assertEquals(LogReport.State.DAMAGED, newest.reportOf(changed).state(), what);
+        assertTrue(taken < usual + 200_000, what + " took " + taken + " bytes, a whole log takes " + usual);
+    }
+
+    /** The bytes taken on the Java heap and off it, together. */
     private static long allocatedBy(Newest newest, byte[] bytes) throws IOException {
         var threads = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
         LogFixture fixture = newest.written.fixture();
         fixture.model().put(newest.path, bytes);
-        long before = threads.getCurrentThreadAllocatedBytes();
+        long before = threads.getCurrentThreadAllocatedBytes() + fixture.model().memoryTaken();
         fixture.report();
-        long taken = threads.getCurrentThreadAllocatedBytes() - before;
+        long taken = threads.getCurrentThreadAllocatedBytes() + fixture.model().memoryTaken() - before;
         fixture.model().put(newest.path, newest.bytes);
         return taken;
     }
