@@ -283,3 +283,36 @@ To run a failed crash case again, use the command that the failure prints. It se
 - I-1 and I-6: each of 36 disk operations of a segment failed once and three times, and the disk filled up. The same work succeeded after that. No file was left, except a temporary one whose deletion failed.
 - Memtable: four threads read 212,000 times while 60,000 records were written, and saw no part of a record.
 - 44 defects were put back one at a time, and a test found each. One more was not found: the swapped steps of S1-1.
+
+**Part 3, the store,** on branch `cr-013-storage-store`.
+
+| Path in `storage/src/main/java/io/artemis/storage/` | What it is |
+|---|---|
+| `Manifest` | Which files belong to a replica, and what the shard was at the flushed position |
+| `ShardStore`, `StoreParts`, `StoreShared`, `StoreSettings` | Check, apply, counts, range, flush, and the memory that the stores of a node share |
+| `ShardView` | The shard at one position: one key, rows, or everything in order |
+| `Replica`, `ReplicaReport` | Creating and opening a replica, and what was found |
+| `AppliedEntry`, `ShardIndex` | What `replication` gives, and what `index` is told |
+
+`StoreFixture` and `StoreCrashRun` in the tests drive a store beside a plain map, also through crashes.
+
+**Links of part 3.** Code and test paths went into DES-005, DES-013, TST-005, TST-013, REQ-001 to REQ-004, REQ-009, REQ-013, REQ-020 and REQ-022. They stay approved (AGENTS.md).
+
+**Checks of part 3, 2026-12-31,** on the same machine, with six cores:
+
+- `gradlew.bat build --rerun-tasks`: 353 tests passed, none skipped; 38 of them are new in part 3.
+- Crash simulator with stores: 3 programs, 322 stops, 14,051 disks. After each one, records and counts equalled those of a plain map, and the store went on. It found M-1 to M-4 and M-9.
+- U-26: 16 threads read 263 million records and 12,185 whole views while 10 million entries were applied. None saw a part of a record. This ran on x86; ARM is CR-014.
+- F-1 without the power cut: a real process was killed six times during flushes. No confirmed record was lost.
+- I-1: each of 93 disk operations of three flushes failed once, and then three times in a row. Six left a manifest that nobody can know, and ended the log. The others were tried again and succeeded.
+- I-6: the disk filled up at 87 places of a flush. Each flush succeeded once there was space.
+- S-1: 300,000 random or changed manifests gave a manifest or `Damaged`, and took less than 1 MiB of memory each.
+- 36 defects were put back one at a time. Tests found 30 at first. Five cases were made stronger and one was added, and they found the other six.
+
+**Defects that these tests found in part 3 itself,** all fixed:
+
+- The 1,001st segment gave a manifest that the next start would have refused. The flush now fails before it writes one.
+- The helpers of a batch had no limit, so a slow disk could have filled the memory with waiting batches.
+- `apply` waited for ever, and told nobody, when no memory for memtables came free.
+
+**For DES-005 at its next change,** beside the choices: `apply` needs its row for the wait of 10 s.

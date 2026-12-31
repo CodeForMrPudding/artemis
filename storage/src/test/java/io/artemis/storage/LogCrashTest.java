@@ -28,6 +28,10 @@ class LogCrashTest {
 
     private static final long SEED = 20261231L;
 
+    /** The others need a store; {@link StoreCrashTest} finds them. */
+    private static final List<Mistake> OF_THE_LOG = List.of(Mistake.RENAME_BEFORE_SYNC, Mistake.NO_DIRECTORY_SYNC,
+            Mistake.LAST_PAGE_NOT_SYNCED, Mistake.CHANGED_BYTE_IS_INTERRUPTION);
+
     /** Small groups, new files, an idle time, and a second start, as `replication` uses them per write. */
     private static final LogCrashRun.Program PER_WRITE = session -> {
         session.start();
@@ -130,7 +134,7 @@ class LogCrashTest {
     }
 
     private static LogFixture fixture(String name) throws IOException {
-        for (Mistake mistake : Mistake.values()) {
+        for (Mistake mistake : OF_THE_LOG) {
             if (mistake.name().equals(name)) {
                 return LogFixture.inMemory().with(mistake);
             }
@@ -182,7 +186,7 @@ class LogCrashTest {
     @TestFactory
     Stream<DynamicTest> theSimulatorFindsEveryMistake() {
         // TST-005 M-1, M-2, M-5, M-8: a failure must be found, and the replay must find it again
-        return Stream.of(Mistake.values()).map(mistake -> DynamicTest.dynamicTest(mistake.name(), () -> find(mistake)));
+        return OF_THE_LOG.stream().map(mistake -> DynamicTest.dynamicTest(mistake.name(), () -> find(mistake)));
     }
 
     private static void find(Mistake mistake) throws Exception {
