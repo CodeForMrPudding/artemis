@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.lang.foreign.SegmentAllocator;
 import java.lang.management.ManagementFactory;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -482,6 +483,63 @@ class SegmentTest {
             }
             rewrite(disk, BlockFileType.RECORDS, MemorySegment.ofArray(changed));
             assertThrows(Damaged.class, () -> readAll(disk, 5), () -> Arrays.toString(field));
+        }
+    }
+
+    @Test
+    void theLargestRowIsReadAndOneThatClaimsMoreIsRefusedBeforeMemoryIsTaken() throws Exception {
+        // TST-005 S-1: the file is long enough, so only the limits of DES-013 can refuse
+        VectorRecord largest = RecordCodecTest.largestRecord();
+        MemorySegment entry = MemorySegment.ofArray(new byte[RecordCodec.MAX_ENTRY_SIZE]);
+        RecordCodec.encodePut(largest, 1, entry, 0);
+        RecordView record = RecordCodec.open(entry, 0, entry.byteSize());
+        assertEquals(Key.MAX_LENGTH, record.keySize());
+        int dimension = record.dimension();
+        ModelDisk disk = SegmentFixture.disk();
+        SegmentFixture.write(disk, dimension, List.of(record));
+        assertTrue(SegmentFixture.same(record, readAll(disk, dimension).getFirst()));
+
+        byte[] content = disk.content(path(BlockFileType.RECORDS));
+        int part = RecordCodec.MAX_ENTRY_SIZE - 4 * dimension;
+        byte[] longer = Arrays.copyOf(Arrays.copyOfRange(content, BlockFormat.HEADER, BlockFormat.HEADER + part),
+                part + (4 << 20));
+        SegmentAllocator none = (size, alignment) -> {
+            throw new AssertionError("memory for " + size + " bytes was taken");
+        };
+        long payload = record.payloadSize();
+        long[][] fields = {{2, Key.MAX_LENGTH + 1, 2}, {2, 0xFFFF, 2}, {12, payload + 1, 4}, {12, payload + (2 << 20), 4}};
+        for (long[] field : fields) {
+            byte[] changed = longer.clone();
+            if (field[0] == 2) { // A smaller payload, so that the size of the entry is no reason.
+                Arrays.fill(changed, 12, 16, (byte) 0);
+            }
+            for (int i = 0; i < field[2]; i++) {
+                changed[(int) field[0] + i] = (byte) (field[1] >>> 8 * i);
+            }
+            rewrite(disk, BlockFileType.RECORDS, MemorySegment.ofArray(changed));
+            ManualBackground background = new ManualBackground();
+            Segment segment = open(disk, background, SegmentFixture.cache(background, 80), dimension);
+            SegmentReader reader = new SegmentReader(segment, Long.MAX_VALUE);
+            assertThrows(Damaged.class, () -> reader.read(0, none), () -> Arrays.toString(field));
+            segment.release();
+        }
+    }
+
+    @Test
+    void aWriterMayBeClosedTwice() throws Exception {
+        // DES-005, Failure handling: the second close must not hide why the first one came
+        ModelDisk disk = SegmentFixture.disk();
+        for (boolean finished : new boolean[]{false, true}) {
+            SegmentWriter writer = new SegmentWriter(disk, SegmentFixture.DIRECTORY, 5, 16);
+            for (int row = 0; row < 9; row++) {
+                writer.add(SegmentFixture.put(row, "a", 5, row));
+            }
+            if (finished) {
+                writer.finish();
+            }
+            writer.close();
+            writer.close();
+            assertEquals(finished ? 3 : 0, disk.list(SegmentFixture.DIRECTORY).size());
         }
     }
 

@@ -37,14 +37,19 @@ final class MemtableMemory {
         return ++lastName;
     }
 
-    /** A piece that has this name, or null when all are in use. The rest of it is left from its last use. */
+    /** A piece that has this name, or null when all are in use or the machine has no more memory. The rest of it is left from its last use. */
     synchronized MemorySegment take(long name) {
         if (free.isEmpty()) {
             int step = Math.min(PIECES_PER_STEP, most - made);
             if (step == 0) {
                 return null;
             }
-            MemorySegment more = arena.allocate((long) step * PIECE, 4096);
+            MemorySegment more;
+            try {
+                more = arena.allocate((long) step * PIECE, 4096);
+            } catch (OutOfMemoryError e) {
+                return null; // The machine has none now. The writer waits for a flush, as when all are in use.
+            }
             for (int i = 0; i < step; i++) {
                 free.add(more.asSlice((long) i * PIECE, PIECE));
             }

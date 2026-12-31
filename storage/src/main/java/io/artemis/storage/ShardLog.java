@@ -999,7 +999,8 @@ public final class ShardLog implements AutoCloseable {
      *
      * @throws IllegalArgumentException when the content has more than 64 MiB
      * @throws LogFailed when a write or a sync failed, now or earlier
-     * @throws IOException when too many files are open; nothing was written, and the same call may be tried again
+     * @throws IOException when its temporary file could not be made, for whatever reason; nothing was written,
+     *     and the same call may be tried again
      */
     public void writeState(byte[] content) throws IOException {
         Objects.requireNonNull(content, "content");

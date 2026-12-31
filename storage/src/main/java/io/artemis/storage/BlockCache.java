@@ -361,7 +361,7 @@ class BlockCache {
                     }
                     long left = deadline - background.nanoTime();
                     if (left <= 0) {
-                        throw new Overloaded("all " + places + " blocks of the cache were in use until the deadline");
+                        throw new Overloaded("no block of the cache came free until the deadline");
                     }
                     try {
                         letGo.awaitNanos(left);
@@ -380,27 +380,21 @@ class BlockCache {
 
     /** As {@link #claim}, or -1 when every place is held. The caller has the lock. */
     private int claimNow() {
-        if (made < places) {
+        if (made < places && (memory[made] != null || takeMemory())) {
             int place = made;
-            if (memory[place] == null) {
-                int step = Math.min(PLACES_PER_STEP, places - place);
-                MemorySegment more = arena.allocate((long) step * BlockFormat.BLOCK, 4096);
-                for (int i = 0; i < step; i++) {
-                    memory[place + i] = more.asSlice((long) i * BlockFormat.BLOCK, BlockFormat.BLOCK);
-                }
-            }
             states.set(place, CLAIMED);
             made = place + 1;
             return place;
         }
         // Round one clears the flags, round two finds a place without one; round three takes any.
-        for (int i = 0; i < 3 * places; i++) {
+        int there = made; // All of them, unless the machine has no memory for the rest.
+        for (int i = 0; i < 3 * there; i++) {
             int place = hand;
-            hand = hand + 1 == places ? 0 : hand + 1;
+            hand = hand + 1 == there ? 0 : hand + 1;
             if (states.get(place) != 0) {
                 continue;
             }
-            if (used[place] && i < 2 * places) {
+            if (used[place] && i < 2 * there) {
                 used[place] = false;
             } else if (states.compareAndSet(place, 0, CLAIMED)) {
                 forget(place);
@@ -410,7 +404,27 @@ class BlockCache {
         return -1;
     }
 
+    /** Takes the next step of memory. False when the machine has none: the cache then stays as small as it is. */
+    private boolean takeMemory() {
+        int step = Math.min(PLACES_PER_STEP, places - made);
+        MemorySegment more;
+        try {
+            more = arena.allocate((long) step * BlockFormat.BLOCK, 4096);
+        } catch (OutOfMemoryError e) {
+            return false; // Nothing is wrong with the data, so this is no error of a reader (DES-005).
+        }
+        for (int i = 0; i < step; i++) {
+            memory[made + i] = more.asSlice((long) i * BlockFormat.BLOCK, BlockFormat.BLOCK);
+        }
+        return true;
+    }
+
     // ---- Reading in advance ----
+
+    /** Where the bytes of one read in advance lie. Tests replace it. */
+    Arena readAheadMemory() {
+        return Arena.ofConfined();
+    }
 
     /**
      * Brings the blocks from {@code first} on into memory with one read, as far as there is room without
@@ -428,7 +442,7 @@ class BlockCache {
             return;
         }
         List<Load> mine = new ArrayList<>();
-        try (Arena buffers = Arena.ofConfined()) {
+        try (Arena buffers = readAheadMemory()) {
             int last = first;
             while (last < end) {
                 Load load = new Load();
@@ -442,7 +456,12 @@ class BlockCache {
                 return;
             }
             long bytes = (long) (last - 1 - first) * BlockFormat.BLOCK + file.length(last - 1);
-            MemorySegment buffer = buffers.allocate(bytes, 4096);
+            MemorySegment buffer;
+            try {
+                buffer = buffers.allocate(bytes, 4096);
+            } catch (OutOfMemoryError e) {
+                return; // The reader that needs a block reads it into the cache.
+            }
             if (!file.readUnchecked(first, buffer)) {
                 return;
             }

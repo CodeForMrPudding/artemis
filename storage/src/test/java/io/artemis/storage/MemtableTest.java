@@ -135,6 +135,33 @@ class MemtableTest {
     }
 
     @Test
+    void aMachineWithoutMemoryLooksLikeASupplyInUse() {
+        // DES-005, Failure handling: memory is short. The writer waits, and nothing is damaged
+        Memtable table = new Memtable(new MemtableMemory(withoutMemory(), 64L << 20));
+        assertEquals(Memtable.Room.NO_MEMORY, table.room(100));
+        assertEquals(0, table.usedBytes());
+        table.release();
+    }
+
+    static Arena withoutMemory() {
+        return new Arena() {
+            @Override
+            public java.lang.foreign.MemorySegment allocate(long size, long alignment) {
+                throw new OutOfMemoryError("the machine has no memory for " + size + " bytes");
+            }
+
+            @Override
+            public java.lang.foreign.MemorySegment.Scope scope() {
+                return Arena.global().scope();
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+    }
+
+    @Test
     void memoryReturnsAfterTheLastReader() {
         // DES-005, Records in memory; ADR-004
         MemtableMemory memory = memory(4);

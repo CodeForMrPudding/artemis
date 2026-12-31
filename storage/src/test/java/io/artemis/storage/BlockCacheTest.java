@@ -435,6 +435,49 @@ class BlockCacheTest {
     }
 
     @Test
+    void aMachineWithoutMemoryMakesTheCacheSmallerAndNoReaderFails() throws Exception {
+        // DES-005, Failure handling: memory is short. The first step of 64 MiB is there, the second one is not
+        Arena real = Arena.ofAuto();
+        java.util.concurrent.atomic.AtomicInteger steps = new java.util.concurrent.atomic.AtomicInteger();
+        Arena once = new Arena() {
+            @Override
+            public MemorySegment allocate(long size, long alignment) {
+                return steps.getAndIncrement() == 0 ? real.allocate(size, alignment)
+                        : MemtableTest.withoutMemory().allocate(size, alignment);
+            }
+
+            @Override
+            public MemorySegment.Scope scope() {
+                return real.scope();
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        BlockFile file = file(1, 1_100, BlockFileType.KEYS);
+        BlockCache cache = new BlockCache(once, background, 1_100L * BlockFormat.BLOCK);
+        BlockReader reader = reader(cache, file, 60 * SECOND);
+        for (int block = 0; block < 1_100; block++) {
+            int place = reader.hold(block);
+            check(reader, place, 1, block);
+            reader.release(place);
+        }
+        assertTrue(steps.get() >= 2);
+        BlockCache ahead = new BlockCache(Arena.ofAuto(), background, 4L * BlockFormat.BLOCK) {
+            @Override
+            Arena readAheadMemory() {
+                return MemtableTest.withoutMemory();
+            }
+        };
+        BlockReader scan = reader(ahead, file, SECOND);
+        scan.readAhead(0, 4);
+        check(scan, scan.hold(0), 1, 0);
+        BlockCache none = new BlockCache(MemtableTest.withoutMemory(), background, 4L * BlockFormat.BLOCK);
+        assertThrows(Overloaded.class, () -> reader(none, file, SECOND / 100).hold(0));
+    }
+
+    @Test
     void aWaiterHearsOfEveryPlaceThatBecomesFree() throws Exception {
         // TST-005 U-27, U-27b: one reader's block is damaged, and the other one waits for the only place
         BlockFile good = file(1, 1, BlockFileType.KEYS);

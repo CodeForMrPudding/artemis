@@ -38,7 +38,7 @@ final class VersionedFile {
      * Replaces the file by one with this content. It returns once the content and the name survive a power
      * loss. When it throws, the file has the old or the new content, and nothing says which.
      *
-     * @throws NotOpened when no file could be opened; then the old content is still there
+     * @throws NotOpened when its temporary file could not be made; then the old content is still there
      * @throws NameUnsure when it failed after the content was written, so either version may be there. Any other
      *     error leaves the old one
      * @throws IllegalArgumentException when the content is larger than its kind allows

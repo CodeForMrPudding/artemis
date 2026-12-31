@@ -366,9 +366,9 @@ class ShardStoreTest {
         fixture.clock().advance(2 * SECOND);
         long bytes = 0;
         for (var path : fixture.model().files()) {
-            bytes += path.startsWith(LogFixture.LOG) ? fixture.model().content(path).length : 0;
+            bytes += path.startsWith(LogFixture.LOG) && LogFormat.isNumber(path.getFileName().toString()) ? fixture.model().content(path).length : 0;
         }
-        assertEquals(16 << 10, bytes, "one small file is left");
+        assertEquals(16 << 10, bytes, "one small file is left, beside the one that is prepared");
         fixture.clock().advance(5_000 * SECOND);
         assertEquals(601, fixture.store.flushedPosition());
         fixture.close();
@@ -494,7 +494,9 @@ class ShardStoreTest {
         StoreFixture fixture = new StoreFixture(files, new ManualBackground(), 5);
         fixture.entries.addAll(start.entries);
         fixture.start();
-        fixture.cache = null;
+        LogEntry replace = StoreFixture.record(SegmentFixture.put(1, "a", 5, 2));
+        fixture.entries.add(replace);
+        fixture.log.append(2, List.of(replace), 1, true);
         List<Disk.File> others = new ArrayList<>();
         while (true) { // Others take every place, so the files of the segment are closed.
             try {
@@ -503,9 +505,6 @@ class ShardStoreTest {
                 break;
             }
         }
-        LogEntry replace = StoreFixture.record(SegmentFixture.put(1, "a", 5, 2));
-        fixture.entries.add(replace);
-        fixture.log.append(2, List.of(replace), 1, true);
         IOException error = assertThrows(IOException.class,
                 () -> fixture.store.apply(2, List.of(StoreFixture.applied(replace))));
         assertFalse(error instanceof Damaged, error::toString);
