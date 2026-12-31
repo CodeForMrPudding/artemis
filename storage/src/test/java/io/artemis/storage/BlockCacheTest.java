@@ -424,7 +424,7 @@ class BlockCacheTest {
         BlockCache.Table b = cache.add(damaged);
         java.util.concurrent.atomic.AtomicInteger round = new java.util.concurrent.atomic.AtomicInteger();
         java.util.concurrent.atomic.AtomicInteger answered = new java.util.concurrent.atomic.AtomicInteger();
-        int rounds = 40_000;
+        int rounds = 100_000;
         together(2, n -> {
             for (int i = 1; i <= rounds; i++) {
                 if (n == 0) {
@@ -437,7 +437,7 @@ class BlockCacheTest {
                     while (round.get() < i) {
                         Thread.onSpinWait();
                     }
-                    for (int spin = 0; spin < i % 100; spin++) {
+                    for (int spin = 0; spin < i % 1_000; spin++) { // Moves it along the read of the other one.
                         Thread.onSpinWait();
                     }
                     try {

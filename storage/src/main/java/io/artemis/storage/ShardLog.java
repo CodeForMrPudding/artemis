@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.LongSupplier;
 
@@ -111,8 +112,8 @@ public final class ShardLog implements AutoCloseable {
     private volatile long durable;
     /** Counts the cuts, so a reader notices one that happened while it read. Changes under `writing`. */
     private volatile int cuts;
-    private volatile long flushed;
-    private volatile long notNeededBefore;
+    private final AtomicLong flushed;
+    private final AtomicLong notNeededBefore = new AtomicLong();
     private volatile Throwable failure;
     private volatile boolean closed;
     private final AtomicBoolean syncPlanned = new AtomicBoolean();
@@ -137,7 +138,7 @@ public final class ShardLog implements AutoCloseable {
         this.lastTerm = report.term();
         this.commit = report.commit();
         this.written = new Written(report.position(), null);
-        this.flushed = manifest.flushed();
+        this.flushed = new AtomicLong(manifest.flushed());
         this.nextNumber = files.isEmpty() ? 0 : files.getLast().number() + 1;
         this.nextSize = settings.smallestFile();
     }
@@ -891,13 +892,13 @@ public final class ShardLog implements AutoCloseable {
      * have their entries too (ADR-016).
      */
     public void notNeededBefore(long position) {
-        notNeededBefore = Math.max(notNeededBefore, position);
+        notNeededBefore.accumulateAndGet(position, Math::max);
         deleteSoon();
     }
 
     /** Says that the segments have every entry up to this position. */
     void flushedTo(long position) {
-        flushed = Math.max(flushed, position);
+        flushed.accumulateAndGet(position, Math::max);
         deleteSoon();
     }
 
@@ -971,8 +972,8 @@ public final class ShardLog implements AutoCloseable {
         long end = endOf(now, 0);
         long kept = now.stream().mapToLong(LogFile::size).sum();
         boolean hasEntries = end >= now.getFirst().first(); // A cut can leave a file without any.
-        boolean needed = hasEntries && end >= notNeededBefore && kept <= settings.keepBytes();
-        return end <= flushed && !needed ? now.getFirst() : null;
+        boolean needed = hasEntries && end >= notNeededBefore.get() && kept <= settings.keepBytes();
+        return end <= flushed.get() && !needed ? now.getFirst() : null;
     }
 
     // ---- State ----

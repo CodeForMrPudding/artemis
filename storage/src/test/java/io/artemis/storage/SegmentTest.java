@@ -138,6 +138,28 @@ class SegmentTest {
     }
 
     @Test
+    void aSegmentIsNotFinishedAfterItsTemporaryFileFailed() throws Exception {
+        // DES-005, Failure handling: a second try would write some numbers twice
+        for (ModelDisk.Op op : new ModelDisk.Op[]{ModelDisk.Op.CREATE, ModelDisk.Op.WRITE, ModelDisk.Op.READ}) {
+            for (String name : new String[]{"starts.tmp", "magnitudes.tmp"}) {
+                ModelDisk disk = SegmentFixture.disk();
+                try (SegmentWriter writer = new SegmentWriter(disk, SegmentFixture.DIRECTORY, 5, 16)) {
+                    disk.failNext(1, (now, path) -> now == op && path.endsWith(name));
+                    assertThrows(IOException.class, () -> {
+                        for (int row = 0; row < 9; row++) {
+                            writer.add(SegmentFixture.put(row, "a", 5, row));
+                        }
+                        writer.finish();
+                    });
+                    assertThrows(IllegalStateException.class, () -> writer.add(SegmentFixture.put(99, "a", 5, 1)));
+                    assertThrows(IllegalStateException.class, writer::finish);
+                }
+                assertEquals(List.of(), disk.list(SegmentFixture.DIRECTORY));
+            }
+        }
+    }
+
+    @Test
     void equalOrdersAreToldApartByKeyAlsoAcrossBlocks() throws Exception {
         // TST-005 U-13a, U-13: 20,000 events at one time fill two blocks of `keys` and more
         List<RecordView> events = new ArrayList<>();

@@ -94,6 +94,7 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 - After each deleted log file the directory is synced. Otherwise a power loss could bring back an older file without the next one, which looks like a missing file. If that sync fails, the log fails, as for a rename.
 - Under `interval`, `append` checks the oldest unsynced write just before it returns, so the write it confirms is covered too.
 - A file that cannot be opened, or a new log file that cannot be made, gives a plain `IOException` from `append`, `sync` and `startFileAt`. Nothing was written then, and the same call may be tried again. Failure handling in DES-005 says so, but the Operations table names only `LogFailed`.
+- `startFileAt` can also throw `Damaged`, when the entry before the position cannot be read, and `NoLongerKept`, when its file was deleted. The log is not cut then.
 - `close` throws `LogFailed` when a write or sync failed before, also in the background. It syncs a log that was only opened, because DES-007 step 2 calls a stop clean only after a sync.
 - A leftover file that cannot be deleted stays until the next new file or start. Only a file of a manifest that was never written stops the log, because the next manifest would bring it back.
 - The last entries in memory lie off the Java heap (ADR-004), in pieces of 64 KiB from a supply for the node. A shard that gets no piece drops its own oldest entries. Each entry counts 64 bytes more, for what it takes on the Java heap.
@@ -105,7 +106,7 @@ Those of part 2:
 - Its writer keeps the start of each row's record and its magnitude in memory up to 1 MiB each. Then they go to a temporary file with checksums, until they are written at the end.
 - A new block is held from the moment it gets its name until the table names it. DES-005 sets its state to 0 before that. Another reader could then claim it in between, and the table would keep a wrong entry.
 - A file that was written stays open until its user closes it, whatever the limit. Closing it early could hide a failed write.
-- When all open files are in use, or a closed one cannot be opened again, the read fails with `NotOpened`, a plain `IOException`. DES-005 says that this is not damage.
+- When all open files are in use, or a closed one cannot be opened again, the read fails with `NotOpened`, a plain `IOException`. DES-005 says that this is not damage. `writeState` can throw it too, when no file could be opened. Nothing was written then.
 - A memtable takes memory in pieces of 2 MiB. It is full at 32 pieces, 64 MiB. An empty one takes nothing.
 - A vector in a memtable starts at a multiple of 64 bytes.
 
@@ -116,7 +117,7 @@ Those of part 2:
 - U-26 and U-27b on ARM go to CR-014.
 - P-1 to P-7 name the reference machine of REQ-021, which does not exist yet. Part 4 runs them here, and the report says so.
 
-**Traces to:** the criteria in the coverage table of TST-005; part 1 to REQ-009 AC1 to AC5 and AC7 to AC9, and REQ-015 AC1 for the cache of log entries.
+**Traces to:** the criteria in the coverage table of TST-005; part 1 to REQ-009 AC1 to AC5 and AC7 to AC9, and REQ-015 AC1 for the cache of log entries; part 2 to REQ-002 AC1 to AC3 and REQ-003 AC1, AC2 for records in memory and in segments, REQ-009 AC3 and AC8 for damage in block files, and REQ-015 AC1 for the block cache.
 
 **Risk and rollback.** No other module uses the log yet, so nothing else changes. Rolling back removes the new classes.
 
@@ -125,7 +126,7 @@ Those of part 2:
 - (smari) Confirm the four parts with a merge request each (proposed).
 - (smari) Confirm that step 4 goes on while CR-012 waits for approval. The request does not name storage; this is how the agent read it.
 - (smari) F-1 with a power cut and S-4 need a Linux machine. Which one can be used?
-- (smari) Confirm the choices of part 1 above (proposed): the new input of `append`, what the 3 MiB count, the checked zeros, the fixed place of the checksum, the place of a tag, the directory sync after each deletion, the check before `append` returns, the plain `IOException`, what `close` throws and syncs, leftover files that stay, and pieces of 64 KiB.
+- (smari) Confirm the choices of part 1 above (proposed): the new input of `append`, what the 3 MiB count, the checked zeros, the fixed place of the checksum, the place of a tag, the directory sync after each deletion, the check before `append` returns, the plain `IOException`, the errors of `startFileAt`, what `close` throws and syncs, leftover files that stay, and pieces of 64 KiB.
 - (smari) Confirm the choices of part 2 above (proposed): the limit of 1 TiB, the order in which a block gets its name, written files that stay open, `NotOpened`, and pieces of 2 MiB.
 - (smari) **Two approved designs contradict each other.** After a failed sync, DES-005 lets every later call of the log fail, `writeState` included. DES-007 step 3 needs `writeState` at that moment, to mark the replica as incomplete. The code follows DES-005 as written. The agent recommends that `writeState` still tries after the log failed, and fails only when its own write does. That changes DES-005 and case C-20, so it needs smari's word. No code calls it before step 8, `replication`.
 
@@ -169,6 +170,13 @@ Those of part 2:
 | 4 | development, part 1 | reliability | D4-2: a prepared file could be deleted under the name of a leftover, which ended the log | DES-005 Failure handling | advisory | Fixed, with a test |
 | 5 | development, part 1 | all | The fixes of round 4 verified | | | |
 | 5 | development, part 1 | reliability | D5-1: a cut read the list of files twice. A deletion in between made it take the wrong file, and so a wrong term or an error | DES-005 Cutting the log; TST-005 U-12 | blocking | Fixed: it reads the list once. The other uses of the list were checked for the same mistake. A new case tries it 100,000 times |
+| 6 | development, part 1 | all | Passed, no blocking finding; the fix of round 5 verified | | | |
+| 6 | development, part 1 | reliability, requirement-fit | D6-1 to D6-3: two threads could lower the position that is no longer needed; a failing case could hang the build; two errors of `startFileAt` were not recorded | DES-005 Keeping the log, Operations; AGENTS.md | advisory | Fixed after the round |
+| 1 | development, part 2 | reliability | S1-1: the cache could miss a waiting reader when a place became free after a failed read, because the processor may swap the two steps | AGENTS.md reliability; DES-005 Memory | blocking | Fixed. No test can show the swap; it follows from the Java memory model. A new case finds a wake-up that is missing altogether |
+| 1 | development, part 2 | reliability | S1-2: when too many files were open, a new log file or `writeState` could end the log | DES-005 Failure handling | blocking | Fixed: a file that will be written stays open from its opening on, and `writeState` can be tried again |
+| 1 | development, part 2 | requirement-fit, reliability | S1-3: no case read rows whose numbers had gone to the temporary file, nor let that file fail | TST-005 U-13a, I-1 | blocking | Fixed: 270,000 rows are written and read back, and the failing disk covers the temporary files |
+| 1 | development, part 2 | requirement-fit, reliability | S1-4: the case for a claimed block passed without the check it is for | TST-005 U-27b | blocking | Fixed: it looks at the holds of the place |
+| 1 | development, part 2 | all | S1-5 to S1-9: a writer used again after a failure; `NotOpened` counted as a failed read; rows past the end; requirements not named; a wrong criterion cited | DES-005; AGENTS.md | advisory | Fixed |
 
 ## Approvals
 
@@ -194,14 +202,14 @@ Those of part 2:
 
 **Links.** Code and test paths went into DES-005, TST-005, REQ-001, REQ-009 and REQ-015. They stay approved (AGENTS.md).
 
-**Checks, 2026-12-31,** on the i5-13600K under Windows 11, after the fixes of review round 5:
+**Checks, 2026-12-31,** on the i5-13600K under Windows 11, after the fixes of review round 6:
 
 - `gradlew.bat build --rerun-tasks`: 264 tests passed, none skipped; 94 of them are new.
 - Crash simulator: 16 programs, 1,148 stops, 89,297 disks. Each stop tries every disk that a power loss could leave, or 1,000 drawn ones when more than 8 things are open. No confirmed entry was lost. It found each of the four built-in mistakes.
 - U-4: 73,810 combinations of up to three missing sectors, in every file, gave the report of the table. A changed bit was damage each time.
 - U-7: all 294,912 bits of three small files were flipped, and each was reported.
 - I-1: each of 142 disk operations of one program failed once, and then three times in a row. I-6: the disk filled up at each of 87 steps. No case lost a confirmed entry or left a file open.
-- U-12a: about 1.2 million entries were written with 2,064 cuts, while four threads read 15.5 million. About 607,000 reads found their entries in memory, and 2 million went to files.
+- U-12a: about 1.2 million entries were written with 2,042 cuts, while four threads read 16.0 million. About 631,000 reads found their entries in memory, and 2 million went to files.
 - U-3: a real process was killed five times under a sync interval of 1 s. No confirmed entry was lost.
 - I-5: `log_model.py` tried 186,028 cases without a failure.
 - Each of the four defects of round 1 was put back in turn, with three more mistakes. A test found every one. The same was done with fifteen defects around the findings of rounds 2 to 4, and each was found.
@@ -222,13 +230,16 @@ To run a failed crash case again, use the command that the failure prints. It se
 | `Memtable`, `MemtableMemory` | Records in memory, off the Java heap |
 | `Counted`, `Keys` | Hold counts, and comparing keys where they lie |
 
+**Links of part 2.** Code and test paths went into DES-005, TST-005, REQ-002, REQ-003, REQ-009 and REQ-015. They stay approved (AGENTS.md).
+
 **Checks of part 2, 2026-12-31,** on the same machine:
 
-- `gradlew.bat build --rerun-tasks`: 301 tests passed, none skipped; 38 of them are new in part 2.
+- `gradlew.bat build --rerun-tasks`: 307 tests passed, none skipped; 43 of them are new in part 2.
 - U-7: all 102,368 bits of three small segment files were flipped, and the files were cut at each byte. Each case was reported with its file.
 - U-13a: of 20,000 look-ups of hashes among 300,000 rows, 19,566 read one block and 434 read two. For very uneven times, the most was 8.
-- U-27b: 32 threads held blocks 536,000 times in a cache of 4 blocks, while blocks were given away. Every block had the bytes of its file and number. This ran on x86; ARM is CR-014.
+- U-27b: 32 threads held blocks 526,000 times in a cache of 4 blocks, while blocks were given away. Every block had the bytes of its file and number. This ran on x86; ARM is CR-014.
 - U-29: with 4,001 files, the one not used for the longest time was closed and opened again.
-- I-1 and I-6: each disk operation of a segment failed once and three times, and the disk filled up. No file was left, and the same work succeeded after that.
-- Memtable: four threads read 154,000 times while 60,000 records were written, and saw no part of a record.
-- 25 defects were put back one at a time. A test found every one.
+- 270,000 rows were written and each one read back. That is more than the 131,072 whose numbers stay in memory.
+- I-1 and I-6: each of 36 disk operations of a segment failed once and three times, and the disk filled up. No file was left, and the same work succeeded after that.
+- Memtable: four threads read 84,000 times while 60,000 records were written, and saw no part of a record.
+- 32 defects were put back one at a time, and a test found each. One more was not found: the swapped steps of S1-1.
