@@ -587,6 +587,37 @@ class ShardLogTest {
         }
     }
 
+    @Test
+    @Timeout(60)
+    void aCutAndAnAppendDuringAReadFromMemoryShowNoPartOfAGroup() throws Exception {
+        // TST-005 U-12a: the read has its end, and before it reaches the entries, a longer group replaces them
+        LogFixture fixture = LogFixture.inMemory();
+        ShardLog log = fixture.start();
+        log.append(1, LogFixture.entries(10, 10, 1), 0, true);
+        List<LogEntry> group = LogFixture.entries(5, 10, 2);
+        java.lang.reflect.Field field = ShardLog.class.getDeclaredField("lastEntries");
+        field.setAccessible(true);
+        AtomicReference<List<LogEntry>> found = new AtomicReference<>();
+        Thread reader;
+        synchronized (field.get(log)) { // Its methods are synchronized, so the reader stops at them.
+            reader = Thread.ofPlatform().start(() -> {
+                try {
+                    found.set(log.read(8, Long.MAX_VALUE));
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            while (reader.getState() != Thread.State.BLOCKED) {
+                Thread.onSpinWait();
+            }
+            log.startFileAt(8);
+            log.append(8, group, 7, true);
+        }
+        reader.join();
+        assertNull(LogFixture.difference(group, found.get()));
+        log.close();
+    }
+
     /** An entry whose bytes follow from its position and its size, whoever wrote it. */
     private static LogEntry known(long position, int size) {
         return known(1, position, size);

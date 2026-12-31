@@ -142,6 +142,9 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 | 3 | development, part 1 | reliability | D3-2: the replay command of a failure after a kill ran another case | TST-005, The crash simulator | blocking | Fixed: `name:stop:kill`. The case also syncs before it writes, which finds a first sync that leaves files out |
 | 3 | development, part 1 | reliability | D3-3, D3-4: a directory sync tried again after the log failed; the first deletion of a run without a sync before it | DES-005 Writing to the log, Keeping the log | advisory | Fixed, each with a test |
 | 3 | development, part 1 | requirement-fit, architecture-standards | D3-5, D3-6: `close` of a damaged log after a failed `writeState`; `SyncPolicy.every(null)` | DES-007 step 2; STD-003 | advisory | Fixed |
+| 4 | development, part 1 | all | The fixes of round 3 verified | | | |
+| 4 | development, part 1 | reliability | D4-1: a read from memory could return a part of a group, when a cut and an append came between its two steps | TST-005 U-12a; AGENTS.md reliability | blocking | Fixed: it starts again after a cut, as a read from files does. A new case forces this order |
+| 4 | development, part 1 | reliability | D4-2: a prepared file could be deleted under the name of a leftover, which ended the log | DES-005 Failure handling | advisory | Fixed, with a test |
 
 ## Approvals
 
@@ -167,17 +170,17 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 
 **Links.** Code and test paths went into DES-005, TST-005, REQ-001, REQ-009 and REQ-015. They stay approved (AGENTS.md).
 
-**Checks, 2026-12-31,** on the i5-13600K under Windows 11, after the fixes of review round 3:
+**Checks, 2026-12-31,** on the i5-13600K under Windows 11, after the fixes of review round 4:
 
-- `gradlew.bat build --rerun-tasks`: 261 tests passed, none skipped; 91 of them are new.
+- `gradlew.bat build --rerun-tasks`: 263 tests passed, none skipped; 93 of them are new.
 - Crash simulator: 16 programs, 1,148 stops, 89,297 disks. Each stop tries every disk that a power loss could leave, or 1,000 drawn ones when more than 8 things are open. No confirmed entry was lost. It found each of the four built-in mistakes.
 - U-4: 73,810 combinations of up to three missing sectors, in every file, gave the report of the table. A changed bit was damage each time.
 - U-7: all 294,912 bits of three small files were flipped, and each was reported.
 - I-1: each of 142 disk operations of one program failed once, and then three times in a row. I-6: the disk filled up at each of 87 steps. No case lost a confirmed entry or left a file open.
-- U-12a: about 1.2 million entries were written with 2,050 cuts, while four threads read 19.5 million. About 848,000 reads found their entries in memory, and 2 million went to files.
+- U-12a: about 1.2 million entries were written with 2,005 cuts, while four threads read 16.2 million. About 656,000 reads found their entries in memory, and 2 million went to files.
 - U-3: a real process was killed five times under a sync interval of 1 s. No confirmed entry was lost.
 - I-5: `log_model.py` tried 186,028 cases without a failure.
-- Each of the four defects of round 1 was put back in turn, with three more mistakes. A test found every one. The same was done with thirteen defects around the findings of rounds 2 and 3, and each was found.
+- Each of the four defects of round 1 was put back in turn, with three more mistakes. A test found every one. The same was done with fifteen defects around the findings of rounds 2 to 4, and each was found.
 
 To run a failed crash case again, use the command that the failure prints. It sets `ARTEMIS_CRASH` and runs `LogCrashTest.replay`.
 
