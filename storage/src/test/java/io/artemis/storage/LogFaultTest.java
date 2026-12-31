@@ -31,7 +31,8 @@ class LogFaultTest {
     private enum Seen { NOTHING, TRY_AGAIN, DAMAGED, DISK_FULL, LOG_FAILED }
 
     /** The operation that failed first, and whether the file was still being made, so nothing depended on it. */
-    private record Failed(ModelDisk.Op op, Path path, boolean beingMade, ModelDisk.Step before) {
+    private record Failed(ModelDisk.Op op, Path path, boolean beingMade, ModelDisk.Step before,
+                          boolean inBackground) {
 
         /** A directory that could not be opened for its sync: what was not synced yet decides. */
         boolean isDirectory() {
@@ -202,7 +203,8 @@ class LogFaultTest {
                 return false;
             }
             failed[0] = new Failed(op, path, op != ModelDisk.Op.READ && op != ModelDisk.Op.OPEN
-                    && isBeingMade(disk, op, path), disk.steps().isEmpty() ? null : disk.steps().getLast());
+                    && isBeingMade(disk, op, path), disk.steps().isEmpty() ? null : disk.steps().getLast(),
+                    run.fixture.clock().isRunning());
             return true;
         });
         run.program();
@@ -219,10 +221,8 @@ class LogFaultTest {
                 if (failed[0].isDirectory() && failed[0].before().op() == ModelDisk.Op.RENAME) {
                     yield List.of(Seen.LOG_FAILED); // Nobody knows which name is on disk.
                 }
-                boolean inBackground = failed[0].isDirectory() && failed[0].before().op() == ModelDisk.Op.DELETE
-                        && !failed[0].before().path().toString().endsWith(".tmp");
                 // The background tries again after a minute, and a later call may meet the rest of the failures.
-                yield inBackground ? times == 1 ? List.of() : null : java.util.Collections.nCopies(times, Seen.TRY_AGAIN);
+                yield failed[0].isDirectory() && failed[0].inBackground() ? times == 1 ? List.of() : null : java.util.Collections.nCopies(times, Seen.TRY_AGAIN);
             }
             default -> failed[0].beingMade() && !failed[0].isState() || failed[0].op() == ModelDisk.Op.DELETE
                     ? null : List.of(Seen.LOG_FAILED);
@@ -384,6 +384,77 @@ class LogFaultTest {
             assertEquals("the disk failed at " + failing + " of " + (kind == 2 ? "log" : fixture.model().steps()
                     .getLast().path().getFileName()), error.getCause().getMessage());
             assertEquals(0, fixture.model().openFiles());
+            log.close();
+        }
+    }
+
+    @Test
+    void aFailedSyncAfterADeletionIsNotTriedAgain() throws Exception {
+        // TST-005 C-20: two deletions are planned, and the first one ends the log
+        LogFixture fixture = LogFixture.inMemory();
+        ShardLog log = fixture.start();
+        for (int i = 1; i <= 4; i++) {
+            log.append(i, LogFixture.entries(1, 9_000, i), i, true);
+        }
+        fixture.clock().run();
+        fixture.model().failNext(1, (op, path) -> op == ModelDisk.Op.SYNC_DIRECTORY
+                && fixture.model().steps().get(fixture.model().steps().size() - 2).op() == ModelDisk.Op.DELETE);
+        log.notNeededBefore(5);
+        log.flushedTo(2);
+        log.flushedTo(3);
+        fixture.clock().run();
+        List<ModelDisk.Step> steps = fixture.model().steps();
+        assertEquals(ModelDisk.Op.SYNC_DIRECTORY, steps.getLast().op());
+        assertEquals(ModelDisk.Op.DELETE, steps.get(steps.size() - 2).op());
+        assertThrows(LogFailed.class, log::close);
+    }
+
+    @Test
+    void aDeletionOfAKilledRunIsSyncedBeforeTheNextOne() throws Exception {
+        // DES-005, Keeping the log: otherwise the older file could come back without the next, which looks like damage
+        LogFixture before = LogFixture.inMemory();
+        ShardLog killed = before.start();
+        for (int i = 1; i <= 12; i++) {
+            killed.append(i, LogFixture.entries(1, 9_000, i), i, true);
+        }
+        before.clock().run();
+        String oldest = before.model().files().stream().map(p -> p.getFileName().toString())
+                .filter(LogFormat::isNumber).min(java.util.Comparator.comparingLong(Long::parseLong)).orElseThrow();
+        before.model().delete(LogFixture.LOG.resolve(oldest));
+
+        LogFixture fixture = before.on(before.model().afterKill());
+        fixture.flushed = 2; // The first file held these two.
+        ShardLog log = fixture.start();
+        log.notNeededBefore(13);
+        log.flushedTo(11);
+        fixture.clock().run();
+        for (BitSet kept : ModelDisk.combinations(Math.min(8, fixture.model().openChoices()), 256, new java.util.Random(1))) {
+            LogFixture after = before.on(fixture.model().afterPowerLoss(kept));
+            after.flushed = 11;
+            assertEquals(LogReport.State.INTACT, after.report().state(), kept::toString);
+        }
+        assertEquals(List.of(ModelDisk.Op.SYNC_DIRECTORY, ModelDisk.Op.DELETE, ModelDisk.Op.SYNC_DIRECTORY),
+                fixture.model().steps().stream().map(ModelDisk.Step::op).limit(3).toList());
+        log.close();
+    }
+
+    @Test
+    void aDamagedLogReportsAFailedStateWhenItCloses() throws Exception {
+        // DES-007 steps 1 and 2: the mark goes into `state` although the log is damaged
+        LogFixture before = LogFixture.inMemory();
+        before.start().append(1, LogFixture.entries(1, 9_000, 1), 0, true);
+        for (boolean fails : new boolean[]{false, true}) {
+            LogFixture fixture = before.on(before.model().afterKill());
+            fixture.model().remove(LogFixture.LOG.resolve("2"));
+            ShardLog log = fixture.open();
+            assertEquals(LogReport.State.DAMAGED, log.report().state());
+            fixture.model().failNext(fails ? 1 : 0, (op, path) -> op == ModelDisk.Op.SYNC);
+            if (fails) {
+                assertThrows(LogFailed.class, () -> log.writeState(new byte[1]));
+                assertThrows(LogFailed.class, log::close);
+            } else {
+                log.writeState(new byte[1]);
+            }
             log.close();
         }
     }

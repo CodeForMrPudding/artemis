@@ -500,10 +500,11 @@ class ShardLogTest {
     @Timeout(120)
     void readersSeeWholeGroupsWhileTheLogIsWritten() throws Exception {
         // TST-005 U-12a: real threads, small files, deletions, cuts of the last entries, and the interval policy
+        // Once every read goes to files, and once most find the last 192 KiB in memory.
         for (long memory : new long[]{0, 256 << 10}) {
             try (BackgroundThreads threads = new BackgroundThreads(2)) {
                 LogFixture made = LogFixture.inMemory(new LogSettings(16 << 10, 64 << 10, 50 * MILLI, 128 << 10,
-                        64 << 10, SECOND, Set.of()));
+                        256 << 10, SECOND, Set.of()));
                 LogFixture fixture = new LogFixture(made.disk, threads).every(1);
                 fixture.settings = made.settings;
                 fixture.memory = new LogMemory(Arena.ofAuto(), memory);
@@ -579,6 +580,9 @@ class ShardLogTest {
                 System.out.println("U-12a: " + position + " entries, " + cuts + " cuts, " + read.sum()
                         + " entries read, " + fixture.hits.sum() + " hits, " + fixture.misses.sum() + " misses");
                 assertTrue(position > 1_000 && read.sum() > 1_000 && cuts > 0);
+                // Without memory, only an entry without a body can be kept.
+                assertTrue(memory == 0 ? fixture.hits.sum() < 100 : fixture.hits.sum() > 1_000);
+                assertTrue(fixture.misses.sum() > 1_000);
             }
         }
     }

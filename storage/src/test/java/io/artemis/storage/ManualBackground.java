@@ -15,6 +15,7 @@ final class ManualBackground implements Background {
     private long now = 1_000_000;
     private long order;
     private long paused;
+    private boolean running;
 
     @Override
     public synchronized long nanoTime() {
@@ -44,9 +45,19 @@ final class ManualBackground implements Background {
 
     /** Runs all work that is ready, and what it adds. */
     void run() {
-        for (Runnable task = next(); task != null; task = next()) {
-            task.run();
+        running = true;
+        try {
+            for (Runnable task = next(); task != null; task = next()) {
+                task.run();
+            }
+        } finally {
+            running = false;
         }
+    }
+
+    /** Whether background work runs now, and not a call of the test. */
+    boolean isRunning() {
+        return running;
     }
 
     private synchronized Runnable next() {

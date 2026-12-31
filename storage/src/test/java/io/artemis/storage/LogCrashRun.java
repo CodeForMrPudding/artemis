@@ -102,12 +102,19 @@ final class LogCrashRun {
         }
     }
 
-    /** One failure, with all that is needed to run it again. */
-    record Failure(long seed, int stop, BitSet kept, String what) {
+    /** Stands in {@link Failure#kept} for the end of the process alone, with a power loss in the next run. */
+    private static final String KILL = "kill";
+
+    /**
+     * One failure, with all that is needed to run it again.
+     *
+     * @param kept what came through the power loss, or {@link #KILL}
+     */
+    record Failure(long seed, int stop, String kept, String what) {
 
         @Override
         public String toString() {
-            return what + "; stop " + stop + ", kept " + java.util.HexFormat.of().formatHex(kept.toByteArray());
+            return what + "; stop " + stop + ", kept " + kept;
         }
     }
 
@@ -145,13 +152,14 @@ final class LogCrashRun {
             for (BitSet kept : ModelDisk.combinations(choices, draws, random)) {
                 String what = check(session, whole, disk.afterPowerLoss(kept), disks++ % 16 == 0);
                 if (what != null) {
-                    return new Result(stop, disks, new Failure(seed, stop, kept, what));
+                    return new Result(stop, disks, new Failure(seed, stop,
+                            java.util.HexFormat.of().formatHex(kept.toByteArray()), what));
                 }
             }
             // The process alone ends, the log goes on, and then the power fails: the next run must sync the rest.
-            String lost = goesOn(session.fixture.on(disk.afterKill()));
+            String lost = afterKill(session);
             if (lost != null) {
-                return new Result(stop, disks, new Failure(seed, stop, new BitSet(), "after a kill: " + lost));
+                return new Result(stop, disks, new Failure(seed, stop, KILL, lost));
             }
             if (!disk.isStopped()) {
                 return new Result(stop, disks, null);
@@ -162,6 +170,9 @@ final class LogCrashRun {
     /** Runs exactly one case again: null when nothing is wrong. */
     String replay(int stop, String kept) throws Exception {
         Session session = runTo(stop);
+        if (kept.equals(KILL)) {
+            return afterKill(session);
+        }
         return check(session, session.fixture.model().afterKill(), session.fixture.model()
                 .afterPowerLoss(BitSet.valueOf(java.util.HexFormat.of().parseHex(kept))), true);
     }
@@ -319,6 +330,24 @@ final class LogCrashRun {
         }
         disk.put(path, bytes);
         return null;
+    }
+
+    /** The next run syncs what the killed one left unsynced, before it writes anything and while it goes on. */
+    private static String afterKill(Session session) throws IOException {
+        LogFixture after = session.fixture.on(session.fixture.model().afterKill());
+        List<LogEntry> all;
+        try (ShardLog log = after.start()) {
+            all = LogFixture.readAll(log, after.flushed + 1);
+            log.sync();
+            try (ShardLog again = after.on(after.model().afterPowerLoss(new BitSet())).open()) {
+                String lost = again.report().state() == LogReport.State.DAMAGED ? again.report().toString()
+                        : LogFixture.difference(all, LogFixture.readAll(again, after.flushed + 1));
+                if (lost != null) {
+                    return "synced after a kill, and then the power failed: " + lost;
+                }
+            }
+        }
+        return goesOn(session.fixture.on(session.fixture.model().afterKill()));
     }
 
     /** The log takes entries again after the crash, and they are there after the next start. */
