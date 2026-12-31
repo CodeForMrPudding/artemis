@@ -201,7 +201,7 @@ class BlockCache {
             afterLookup(place);
             int holds = states.getAcquire(place);
             if (holds == CLAIMED) {
-                Thread.onSpinWait(); // Its entry in the table goes next.
+                Thread.onSpinWait(); // The next step of its owner changes the table or the state, without a read before.
                 continue;
             }
             if (!states.compareAndSet(place, holds, holds + 1)) {
@@ -249,12 +249,17 @@ class BlockCache {
         }
     }
 
+    /**
+     * Gives a claimed place its new block. The table names the place first: a reader that finds it there
+     * waits for the state, which is set at once. The other way round, the place could be claimed again
+     * before the table names it, and the table would keep a wrong entry.
+     */
     private void publish(int place, Table table, int block, int holds) {
         tables[place] = table;
         blocks[place] = block;
         used[place] = true;
-        states.setRelease(place, holds);
         table.places.setRelease(block, place + 1);
+        states.setRelease(place, holds);
     }
 
     private void await(Load load, long deadline) throws Overloaded {

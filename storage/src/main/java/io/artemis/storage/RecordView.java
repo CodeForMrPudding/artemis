@@ -118,6 +118,11 @@ public final class RecordView {
         return memory.asSlice(payloadOffset(), payloadSize);
     }
 
+    /** The whole entry, as it lies in memory. */
+    MemorySegment entry() {
+        return memory.asSlice(offset, size());
+    }
+
     long keyOffset() {
         return offset + RecordCodec.HEADER_SIZE + RecordCodec.up8(4L * dimension);
     }

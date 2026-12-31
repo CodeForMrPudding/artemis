@@ -3,6 +3,8 @@ plugins {
 }
 
 dependencies {
+    // DES-011: modules log through SLF4J, and only `observability` uses Logback.
+    implementation("org.slf4j:slf4j-api")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
@@ -13,6 +15,7 @@ java {
 
 // TST-013 P-1 to P-4: the benchmarks run alone, outside `build` (CR-007).
 tasks.test {
+    systemProperty("slf4j.provider", "io.artemis.storage.RecordingLogs")
     useJUnitPlatform {
         excludeTags("performance")
     }

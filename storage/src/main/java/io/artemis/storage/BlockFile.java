@@ -44,7 +44,7 @@ final class BlockFile implements AutoCloseable {
         } catch (NoSuchFileException e) {
             throw new Damaged(path, 0, "the file is missing", e);
         }
-        try (Arena arena = Arena.ofConfined()) {
+        try (Arena arena = disk.memory()) {
             long size = file.size();
             if (size < BlockFormat.HEADER) {
                 throw new Damaged(path, size, "the file ends inside its header");

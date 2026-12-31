@@ -1,6 +1,7 @@
 package io.artemis.storage;
 
 import java.io.IOException;
+import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.nio.file.Path;
 import java.util.LinkedHashSet;
@@ -87,6 +88,11 @@ final class OpenFiles implements Disk {
     @Override
     public void syncDirectory(Path directory) throws IOException {
         disk.syncDirectory(directory);
+    }
+
+    @Override
+    public Arena memory() {
+        return disk.memory();
     }
 
     @Override
