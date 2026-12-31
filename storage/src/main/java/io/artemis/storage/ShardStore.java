@@ -1,0 +1,877 @@
+package io.artemis.storage;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.IOException;
+import java.lang.foreign.MemorySegment;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.LongFunction;
+
+/**
+ * The records of one shard replica: memtables for the newest entries, and segments for the rest (DES-005).
+ *
+ * <p>One thread applies the committed entries in order. Any number of threads read through a {@link ShardView},
+ * which takes no lock and shows the shard at one position. A flush runs in the background.
+ *
+ * <p>Two locks, always taken in this order:
+ * <ul>
+ *   <li>{@code changing}: changes of the manifest run one after another, so it is held while a segment is
+ *       written;
+ *   <li>{@code applying}: entries are applied one after another, and a flush changes over between two of them.
+ *       It is held while an entry looks for the record it replaces, which may read from disk.
+ * </ul>
+ */
+public final class ShardStore implements AutoCloseable {
+
+    private static final Logger LOG = LoggerFactory.getLogger(ShardStore.class);
+
+    static final String SEGMENTS_DIRECTORY = "segments";
+    static final String MANIFEST_FILE = "manifest";
+
+    private static final long NONE = Long.MIN_VALUE;
+    /** How many entries of a batch look for their old records at the same time. */
+    private static final int LOOKUPS = 8;
+    private static final int SMALLEST_BATCH = 4;
+    private static final long VIEW_CHECKS = 6;
+
+    /** What readers see: the applied position with everything that belongs to it. */
+    private record Shown(long position, long term, long records, long bytes, StoreParts parts) {
+    }
+
+    /** A memtable that was closed for writing, and the shard at its last entry. */
+    private record Pending(Memtable memtable, Shown at, byte[] state) {
+    }
+
+    /** The record of a key that is not gone: in a memtable, or a row of a segment. */
+    private record Old(Memtable memtable, int place, StoreParts.Part part, long row, long size) {
+    }
+
+    /** How many records there are, and their size (DES-013). */
+    public record Usage(long records, long bytes) {
+    }
+
+    private final StoreShared shared;
+    private final Disk disk;
+    private final Background background;
+    private final StoreSettings settings;
+    private final Path replica;
+    private final Path segments;
+    private final ShardLog log;
+    private final AtomicLong manifestNumber;
+    private final LongFunction<byte[]> state;
+    private final ShardIndex index;
+    private final int dimension;
+
+    private final ReentrantLock changing = new ReentrantLock();
+    private final ReentrantLock applying = new ReentrantLock();
+
+    // Guarded by `changing`.
+    private Manifest manifest;
+    private long nextSegment;
+    private IOException dead;
+
+    // Guarded by `applying`.
+    private long logBytes;
+    private long firstEntry = NONE;
+    private long lastFull;
+
+    /** Set under `applying`, and taken away under both locks. */
+    private volatile Pending pending;
+    private volatile Shown shown;
+    private volatile long flushedPosition;
+    private volatile IOException lastFailure;
+    private volatile boolean closed;
+    private final AtomicInteger failures = new AtomicInteger();
+    private final AtomicBoolean retryPlanned = new AtomicBoolean();
+
+    private final Set<ShardView> views = ConcurrentHashMap.newKeySet();
+    private final AtomicBoolean viewCheckPlanned = new AtomicBoolean();
+
+    /**
+     * @param opened the segments that the manifest names, in its order. The store takes them over
+     * @param manifestNumber gets the number of each manifest once it is on disk; the log uses it
+     * @param state the state of {@code replication} after the entry at a position. It is asked between two
+     *     entries, so a batch ends with each entry that changes the state
+     */
+    ShardStore(StoreShared shared, Path replica, Manifest manifest, List<Segment> opened, ShardLog log,
+               AtomicLong manifestNumber, LongFunction<byte[]> state, ShardIndex index) throws IOException {
+        this.shared = shared;
+        this.disk = shared.disk();
+        this.background = shared.background();
+        this.settings = shared.settings();
+        this.replica = replica;
+        this.segments = replica.resolve(SEGMENTS_DIRECTORY);
+        this.log = log;
+        this.manifestNumber = manifestNumber;
+        this.state = state;
+        this.index = index;
+        this.dimension = manifest.dimension();
+        this.flushedPosition = manifest.flushed();
+        this.manifest = manifest;
+        this.nextSegment = manifest.nextSegment();
+        this.lastFull = background.nanoTime();
+        List<StoreParts.Part> parts = new ArrayList<>();
+        for (int i = 0; i < opened.size(); i++) {
+            Manifest.Segment described = manifest.segments().get(i);
+            SegmentReader reader = new SegmentReader(opened.get(i), deadline());
+            parts.add(new StoreParts.Part(described.number(), opened.get(i), described.files(), described.gone(),
+                    reader.firstFrom(manifest.low()), endRow(reader, described.rows(), manifest.high())));
+        }
+        Memtable empty = new Memtable(shared.memory());
+        shown = new Shown(manifest.flushed(), manifest.term(), manifest.records(), manifest.bytes(),
+                new StoreParts(List.of(empty), parts, manifest.low(), manifest.high()));
+        empty.release();
+        opened.forEach(Segment::release); // The parts hold them now.
+    }
+
+    private static long endRow(SegmentReader reader, long rows, long high) throws IOException {
+        return high == -1L ? rows : reader.firstFrom(high + 1);
+    }
+
+    private long deadline() {
+        return background.nanoTime() + settings.lookupNanos();
+    }
+
+    /**
+     * Deletes what a crash left in the directory, and tells the index that the shard is ready. Called once,
+     * before the first entry is applied. The caller then applies the log from the flushed position on.
+     */
+    public void start() throws IOException {
+        changing.lock();
+        try {
+            deleteLeftovers();
+        } finally {
+            changing.unlock();
+        }
+        shared.add(this);
+        index.opened(view(Long.MAX_VALUE));
+    }
+
+    private void deleteLeftovers() throws IOException {
+        Leftover.delete(disk, replica.resolve(MANIFEST_FILE + LogFormat.UNFINISHED));
+        Map<String, Manifest.Segment> named = new HashMap<>();
+        for (Manifest.Segment segment : manifest.segments()) {
+            named.put(Long.toString(segment.number()), segment);
+        }
+        boolean deleted = false;
+        for (String name : new TreeSet<>(disk.list(segments))) {
+            Path directory = segments.resolve(name);
+            Manifest.Segment segment = named.get(name);
+            if (segment == null) {
+                if (LogFormat.isNumber(name)) {
+                    nextSegment = Math.max(nextSegment, Long.parseLong(name) + 1); // No number is used twice.
+                }
+                deleteDirectory(directory);
+                deleted = true;
+                continue;
+            }
+            for (String file : disk.list(directory)) {
+                if (segment.files().stream().noneMatch(f -> f.type().fileName().equals(file))) {
+                    Leftover.delete(disk, directory.resolve(file));
+                }
+            }
+        }
+        if (deleted) {
+            disk.syncDirectory(segments);
+        }
+    }
+
+    private void deleteDirectory(Path directory) {
+        try {
+            for (String file : disk.list(directory)) {
+                Leftover.delete(disk, directory.resolve(file));
+            }
+        } catch (IOException e) {
+            LOG.warn("The directory {} could not be read to delete it. It stays until the next start.", directory, e);
+            return;
+        }
+        Leftover.delete(disk, directory);
+    }
+
+    // ---- Checking ----
+
+    /**
+     * Checks the bytes of an entry before they enter the log: the format, and that the kind and the dimension
+     * fit this shard. A shard of events has dimension 0.
+     */
+    public void check(MemorySegment entry) throws CorruptRecordException {
+        RecordCodec.check(entry, 0, entry.byteSize());
+        RecordView view = RecordCodec.open(entry, 0, entry.byteSize());
+        boolean isEvent = view.kind() == RecordCodec.KIND_EVENT;
+        if (isEvent != (dimension == 0)) {
+            throw RecordCodec.corrupt("kind " + view.kind() + " does not fit this shard", RecordCodec.OFFSET_KIND);
+        }
+        if (view.kind() == RecordCodec.KIND_PUT && view.dimension() != dimension) {
+            throw RecordCodec.corrupt("dimension is " + view.dimension() + ", this shard has " + dimension,
+                    RecordCodec.OFFSET_DIMENSION);
+        }
+    }
+
+    // ---- Applying ----
+
+    /**
+     * Applies committed entries in their order. Entries that were applied before change nothing.
+     *
+     * @param first the position of the first entry, at most one after the applied position
+     * @return the applied position
+     * @throws Damaged when a segment that had to be read is damaged
+     * @throws IOException when a file could not be opened, no memory came free in time, or the memtables could
+     *     not be flushed three times in a row. The entry had no effect, those before it had theirs, and the
+     *     same call may be made again
+     */
+    public long apply(long first, List<AppliedEntry> entries) throws IOException {
+        readTogether(first, entries);
+        applying.lock();
+        try {
+            for (int i = 0; i < entries.size(); i++) {
+                long position = first + i;
+                if (position > shown.position()) {
+                    makeRoom(entries.get(i));
+                    if (position != shown.position() + 1) {
+                        throw new IllegalArgumentException("position is " + position + ", must be "
+                                + (shown.position() + 1));
+                    }
+                    applyOne(position, entries.get(i));
+                }
+            }
+            return shown.position();
+        } finally {
+            applying.unlock();
+        }
+    }
+
+    private void applyOne(long position, AppliedEntry entry) throws IOException {
+        Shown before = shown;
+        switch (entry.kind()) {
+            case RECORD -> applyRecord(before, position, entry);
+            case RAISE_LOW -> raiseLow(before, position, entry);
+            case NOTHING -> shown = new Shown(position, entry.term(), before.records(), before.bytes(), before.parts());
+        }
+        logBytes += entry.size();
+        if (firstEntry == NONE) {
+            firstEntry = background.nanoTime();
+            background.schedule(this::flushOld, settings.flushAfterNanos());
+        }
+    }
+
+    private void applyRecord(Shown before, long position, AppliedEntry entry) throws IOException {
+        RecordView record;
+        try {
+            record = RecordCodec.open(entry.body(), 0, entry.body().byteSize());
+        } catch (CorruptRecordException e) {
+            throw new IllegalArgumentException("the entry at position " + position + " was not checked", e);
+        }
+        StoreParts parts = before.parts();
+        long records = before.records();
+        long bytes = before.bytes();
+        if (parts.isInRange(record.order())) {
+            Memtable active = parts.memtables.getFirst();
+            MemorySegment key = record.key();
+            Old old = findOld(parts, record.order(), key, deadline()); // All that can fail comes before any change.
+            RecordView added = null;
+            if (record.kind() != RecordCodec.KIND_DELETE) {
+                added = active.record(active.add(record, position));
+                records++;
+                bytes += record.size();
+            }
+            if (old != null) {
+                markGone(active, old, position);
+                records--;
+                bytes -= old.size();
+            }
+            if (added != null || old != null) {
+                tellIndex(position, added, old == null ? null : key);
+            }
+        } else if (settings.has(Mistake.OUTSIDE_RANGE_COUNTS)) {
+            records++;
+        }
+        shown = new Shown(position, entry.term(), records, bytes, parts);
+    }
+
+    private static void markGone(Memtable active, Old old, long position) {
+        if (old.part() != null) {
+            active.markRow(old.part().number(), (int) old.row(), position);
+            return;
+        }
+        old.memtable().markGone(old.place(), position);
+        if (old.memtable() != active) {
+            active.noteGone(old.place(), position); // It is being flushed, and gets a row in a segment.
+        }
+    }
+
+    private void tellIndex(long position, RecordView added, MemorySegment goneKey) {
+        try {
+            index.applied(position, added, goneKey);
+        } catch (RuntimeException e) {
+            LOG.error("The index of {} failed at position {}.", replica, position, e);
+        }
+    }
+
+    private static Old findOld(StoreParts parts, long order, MemorySegment key, long deadline) throws IOException {
+        for (Memtable memtable : parts.memtables) {
+            int place = memtable.find(order, key);
+            if (place != 0) { // The newest record of the key. When it is gone, all older ones are too.
+                return memtable.gone(place) != 0 ? null
+                        : new Old(memtable, place, null, 0, memtable.record(place).size());
+            }
+        }
+        for (StoreParts.Part part : parts.segments.reversed()) {
+            SegmentReader reader = new SegmentReader(part.segment(), deadline);
+            long row = reader.find(order, key);
+            if (row >= part.firstRow() && row < part.endRow() && parts.gone(part, row) == 0) {
+                return new Old(null, 0, part, row, reader.sizeFromKeys(row));
+            }
+        }
+        return null;
+    }
+
+    /** Rows and records below the new end no longer count. They stay where they are until compaction. */
+    private void raiseLow(Shown before, long position, AppliedEntry entry) throws IOException {
+        StoreParts parts = before.parts();
+        long records = before.records();
+        long bytes = before.bytes();
+        if (Long.compareUnsigned(entry.low(), parts.low) > 0) {
+            List<StoreParts.Part> segmentParts = new ArrayList<>();
+            for (StoreParts.Part part : parts.segments) {
+                SegmentReader reader = new SegmentReader(part.segment(), deadline());
+                long first = Math.min(part.endRow(), Math.max(part.firstRow(), reader.firstFrom(entry.low())));
+                for (long row = part.firstRow(); row < first; row++) {
+                    if (parts.gone(part, row) == 0) {
+                        records--;
+                        bytes -= reader.sizeFromKeys(row);
+                    }
+                }
+                segmentParts.add(part.withRange(first, part.endRow()));
+            }
+            for (Memtable memtable : parts.memtables) {
+                for (int place = memtable.firstFrom(parts.low); place != 0; place = memtable.next(place)) {
+                    RecordView record = memtable.record(place);
+                    if (Long.compareUnsigned(record.order(), entry.low()) >= 0) {
+                        break;
+                    }
+                    if (memtable.gone(place) == 0) {
+                        records--;
+                        bytes -= record.size();
+                    }
+                }
+            }
+            StoreParts next = new StoreParts(parts.memtables, segmentParts, entry.low(), parts.high);
+            shown = new Shown(position, entry.term(), records, bytes, next);
+            parts.release();
+        } else {
+            shown = new Shown(position, entry.term(), records, bytes, parts);
+        }
+    }
+
+    /** Lets the blocks that the look-ups of a batch need be read at the same time, and not one after another. */
+    private void readTogether(long first, List<AppliedEntry> entries) {
+        if (entries.size() < SMALLEST_BATCH || shown.parts().segments.isEmpty()) {
+            return;
+        }
+        AtomicInteger next = new AtomicInteger(1); // The applying thread starts with the first one itself.
+        for (int i = 0; i < Math.min(LOOKUPS, entries.size() - 1); i++) {
+            background.execute(() -> {
+                for (int n = next.getAndIncrement(); n < entries.size(); n = next.getAndIncrement()) {
+                    AppliedEntry entry = entries.get(n);
+                    if (entry.kind() != AppliedEntry.Kind.RECORD || first + n <= shown.position() || closed) {
+                        continue;
+                    }
+                    try (ShardView view = view(deadline())) {
+                        RecordView record = RecordCodec.open(entry.body(), 0, entry.body().byteSize());
+                        findOld(view.parts(), record.order(), record.key(), deadline());
+                    } catch (IOException | RuntimeException e) {
+                        return; // The applying thread meets the same error and reports it.
+                    }
+                }
+            });
+        }
+    }
+
+    // ---- Room for the next entry ----
+
+    /** Waits until the entry fits. The lock is given back meanwhile, so that a flush can change over. */
+    private void makeRoom(AppliedEntry entry) throws IOException {
+        long size = entry.kind() == AppliedEntry.Kind.RECORD ? entry.body().byteSize() : 0;
+        while (true) {
+            checkOpen();
+            if (logBytes >= settings.flushAfterLogBytes() && pending == null) {
+                roll();
+                flushSoon();
+            }
+            Memtable active = shown.parts().memtables.getFirst();
+            long before = active.usedBytes();
+            Memtable.Room room = size == 0 && entry.kind() != AppliedEntry.Kind.RECORD ? Memtable.Room.YES
+                    : active.room(size);
+            switch (room) {
+                case YES -> {
+                    if (active.usedBytes() > before) {
+                        shared.memoryTaken();
+                    }
+                    return;
+                }
+                case FULL -> {
+                    lastFull = background.nanoTime();
+                    if (pending == null) {
+                        roll();
+                        flushSoon();
+                    } else {
+                        withoutLock(this::flushPatiently);
+                    }
+                }
+                case NO_MEMORY -> {
+                    throwAfterFailures();
+                    withoutLock(shared::waitForMemory);
+                }
+            }
+        }
+    }
+
+    private interface Work {
+        void run() throws IOException;
+    }
+
+    private void withoutLock(Work work) throws IOException {
+        applying.unlock();
+        try {
+            work.run();
+        } finally {
+            applying.lock();
+        }
+    }
+
+    /** Flushes on the thread that needs the room, or waits for the one that does it already. */
+    private void flushPatiently() throws IOException {
+        try {
+            flushPending();
+        } catch (LogFailed e) {
+            throw e;
+        } catch (IOException e) {
+            throwAfterFailures();
+            background.pause(settings.retryNanos());
+        }
+    }
+
+    private void throwAfterFailures() throws IOException {
+        IOException last = lastFailure;
+        if (failures.get() >= settings.failuresTold() && last != null) {
+            throw last instanceof LogFailed ? last
+                    : new IOException("the memtable of " + replica + " could not be flushed", last);
+        }
+    }
+
+    // ---- Flushing ----
+
+    /** Closes the newest memtable for writing and puts a new one before it. Under {@code applying}. */
+    private void roll() {
+        Shown now = shown;
+        byte[] stateThen = state.apply(now.position());
+        Memtable full = now.parts().memtables.getFirst();
+        Memtable next = new Memtable(shared.memory());
+        StoreParts parts = new StoreParts(List.of(next, full), now.parts().segments, now.parts().low,
+                now.parts().high);
+        next.release();
+        pending = new Pending(full, now, stateThen);
+        shown = new Shown(now.position(), now.term(), now.records(), now.bytes(), parts);
+        logBytes = 0;
+        firstEntry = NONE;
+        now.parts().release();
+    }
+
+    /**
+     * Writes everything applied so far into the segments.
+     *
+     * @return the flushed position
+     * @throws IOException when it failed; the entries stay in the log and in memory, and the flush is tried again
+     */
+    public long flush() throws IOException {
+        flushPending();
+        applying.lock();
+        try {
+            checkOpen();
+            if (pending == null && shown.position() > flushedPosition) {
+                roll();
+            }
+        } finally {
+            applying.unlock();
+        }
+        flushPending();
+        return flushedPosition;
+    }
+
+    /** The flushed position. */
+    public long flushedPosition() {
+        return flushedPosition;
+    }
+
+    private void flushSoon() {
+        background.execute(this::flushInBackground);
+    }
+
+    private void flushInBackground() {
+        try {
+            flushPending();
+        } catch (LogFailed e) {
+            LOG.error("The log of {} failed during a flush.", replica, e);
+        } catch (IOException | RuntimeException e) {
+            LOG.warn("A flush of {} failed. It is tried again.", replica, e);
+            if (retryPlanned.compareAndSet(false, true)) {
+                background.schedule(() -> {
+                    retryPlanned.set(false);
+                    flushInBackground();
+                }, settings.retryNanos());
+            }
+        }
+    }
+
+    /** Flushes a memtable whose first entry is old. */
+    private void flushOld() {
+        applying.lock();
+        try {
+            if (closed || firstEntry == NONE || background.nanoTime() - firstEntry < settings.flushAfterNanos()) {
+                return; // It was flushed for another reason, and the next first entry plans its own time.
+            }
+            if (pending == null) {
+                roll();
+            } else {
+                background.schedule(this::flushOld, settings.retryNanos());
+            }
+        } finally {
+            applying.unlock();
+        }
+        flushInBackground();
+    }
+
+    /** Runs the flush of the closed memtable, if there is one. */
+    private void flushPending() throws IOException {
+        changing.lock();
+        try {
+            Pending now = pending;
+            if (now == null || closed) {
+                return;
+            }
+            if (dead != null) {
+                throw new LogFailed("an earlier manifest of " + replica + " may or may not be on disk", dead);
+            }
+            try {
+                write(now);
+                failures.set(0);
+                lastFailure = null;
+            } catch (IOException e) {
+                lastFailure = e;
+                failures.incrementAndGet();
+                throw e;
+            }
+        } finally {
+            changing.unlock();
+        }
+        if (background.nanoTime() - lastFull >= settings.quietNanos()) {
+            try {
+                log.startSmallFile();
+            } catch (IOException e) {
+                LOG.warn("The log of {} could not start a small file.", replica, e);
+            }
+        }
+    }
+
+    /** One segment on its way: its rows by the place of their records, for the marks made meanwhile. */
+    private record Written(long number, Path directory, Segment segment, List<Manifest.File> files, int[] places) {
+    }
+
+    private void write(Pending flushed) throws IOException {
+        Shown at = flushed.at();
+        Written written = null;
+        Manifest next;
+        List<StoreParts.Part> old;
+        try {
+            written = writeSegment(flushed);
+            if (!settings.has(Mistake.MANIFEST_BEFORE_LOG_SYNC)) {
+                log.sync();
+            }
+            old = withMarks(shown.parts(), at.position());
+            next = describe(flushed, old, written);
+            VersionedFile.replace(disk, replica.resolve(MANIFEST_FILE), Manifest.KIND, next.encode(), LogSettings.DEFAULT);
+        } catch (VersionedFile.NameUnsure e) {
+            // Nobody knows which manifest is on disk, so its files stay.
+            dead = e;
+            if (written != null) {
+                written.segment().release();
+            }
+            throw log.fail(e);
+        } catch (IOException | RuntimeException e) {
+            if (written != null) {
+                written.segment().release();
+                deleteDirectory(written.directory());
+            }
+            throw e;
+        }
+        manifest = next;
+        manifestNumber.set(next.number());
+        changeOver(old, written);
+        flushedPosition = at.position();
+        log.flushedTo(at.position());
+    }
+
+    /** Writes the records that are not gone at the flushed position. Null when there are none. */
+    private Written writeSegment(Pending flushed) throws IOException {
+        Memtable memtable = flushed.memtable();
+        long position = flushed.at().position();
+        StoreParts parts = flushed.at().parts();
+        int[] places = new int[memtable.count()];
+        int rows = 0;
+        for (int place = memtable.firstFrom(parts.low); place != 0; place = memtable.next(place)) {
+            if (memtable.isVisible(place, position) && parts.isInRange(memtable.record(place).order())) {
+                places[rows++] = place;
+            }
+        }
+        if (rows == 0) {
+            return null;
+        }
+        places = Arrays.copyOf(places, rows);
+        long number = nextSegment++;
+        Path directory = segments.resolve(Long.toString(number));
+        Disk through = settings.segmentDisk().apply(disk);
+        through.createDirectory(directory);
+        try {
+            try (SegmentWriter writer = new SegmentWriter(through, directory, dimension)) {
+                for (int place : places) {
+                    writer.add(memtable.record(place));
+                }
+                writer.finish();
+            }
+            through.syncDirectory(segments);
+            // Opened before the manifest names it, so nothing can fail after that.
+            Segment segment = Segment.open(disk, background, shared.cache(), directory, dimension, deadline());
+            List<Manifest.File> files = new ArrayList<>();
+            for (BlockFileType type : List.of(BlockFileType.KEYS, BlockFileType.RECORDS, BlockFileType.VECTORS)) {
+                BlockFile file = segment.file(type);
+                files.add(new Manifest.File(type, file.fileSize(), file.checksum()));
+            }
+            return new Written(number, directory, segment, List.copyOf(files), places);
+        } catch (IOException | RuntimeException e) {
+            deleteDirectory(directory);
+            throw e;
+        }
+    }
+
+    /** The segments with new bits, for every row that is gone at this position. */
+    private static List<StoreParts.Part> withMarks(StoreParts parts, long position) {
+        Map<Long, long[]> changed = new HashMap<>();
+        Map<Long, StoreParts.Part> byNumber = new HashMap<>();
+        parts.segments.forEach(part -> byNumber.put(part.number(), part));
+        for (Memtable memtable : parts.memtables) {
+            memtable.eachMark((segment, row, since) -> {
+                StoreParts.Part part = byNumber.get(segment);
+                if (since <= position && part != null) {
+                    changed.computeIfAbsent(segment, s -> part.gone().clone())[row >>> 6] |= 1L << row;
+                }
+            });
+        }
+        return parts.segments.stream().map(part -> changed.containsKey(part.number())
+                ? part.withGone(changed.get(part.number())) : part).toList();
+    }
+
+    private Manifest describe(Pending flushed, List<StoreParts.Part> old, Written written) {
+        Shown at = flushed.at();
+        List<Manifest.Segment> described = new ArrayList<>();
+        for (StoreParts.Part part : old) {
+            described.add(new Manifest.Segment(part.number(), part.segment().rows(), part.files(), part.gone()));
+        }
+        if (written != null) {
+            long rows = written.segment().rows();
+            described.add(new Manifest.Segment(written.number(), rows, written.files(),
+                    new long[Manifest.Segment.words(rows)]));
+        }
+        return new Manifest(manifest.number() + 1, manifest.id(), manifest.collection(), manifest.dimension(),
+                at.parts().low, at.parts().high, at.position(), at.term(), at.records(), at.bytes(), flushed.state(),
+                described, nextSegment, manifest.firstLogFile());
+    }
+
+    /** Puts the new segment in the place of its memtable, between two entries. Nothing here reads a file. */
+    private void changeOver(List<StoreParts.Part> old, Written written) {
+        long[] sorted = null;
+        if (written != null) {
+            sorted = new long[written.places().length];
+            for (int row = 0; row < sorted.length; row++) {
+                sorted[row] = (long) written.places()[row] << 32 | row;
+            }
+            Arrays.sort(sorted);
+        }
+        applying.lock();
+        try {
+            Shown now = shown;
+            StoreParts parts = now.parts();
+            Memtable active = parts.memtables.getFirst();
+            Memtable flushed = parts.memtables.getLast();
+            List<StoreParts.Part> next = new ArrayList<>();
+            for (int i = 0; i < old.size(); i++) { // The range may have changed since, but not the segments.
+                next.add(parts.segments.get(i).withGone(old.get(i).gone()));
+            }
+            if (written != null) {
+                long[] byPlace = sorted;
+                active.useNotes(written.number(), place -> rowOf(byPlace, place));
+                int first = firstRowFrom(flushed, written.places(), parts.low);
+                next.add(new StoreParts.Part(written.number(), written.segment(), written.files(),
+                        new long[Manifest.Segment.words(sorted.length)], first, sorted.length));
+            }
+            StoreParts changed = new StoreParts(List.of(active), next, parts.low, parts.high);
+            shown = new Shown(now.position(), now.term(), now.records(), now.bytes(), changed);
+            pending = null;
+            parts.release();
+        } finally {
+            applying.unlock();
+        }
+        if (written != null) {
+            written.segment().release(); // The parts hold it now.
+        }
+    }
+
+    private static int rowOf(long[] byPlace, int place) {
+        int at = Arrays.binarySearch(byPlace, (long) place << 32);
+        return (int) byPlace[at < 0 ? -at - 1 : at];
+    }
+
+    private static int firstRowFrom(Memtable memtable, int[] places, long low) {
+        int from = 0;
+        int to = places.length;
+        while (from < to) {
+            int middle = from + to >>> 1;
+            if (Long.compareUnsigned(memtable.record(places[middle]).order(), low) < 0) {
+                from = middle + 1;
+            } else {
+                to = middle;
+            }
+        }
+        return from;
+    }
+
+    // ---- Reading ----
+
+    /**
+     * The shard at the applied position. The caller closes it, and soon: it keeps files and memory.
+     *
+     * @param deadline the time of {@link Background#nanoTime} until which its reads wait for memory
+     */
+    ShardView view(long deadline) {
+        while (true) {
+            checkOpen();
+            Shown now = shown;
+            if (now.parts().hold()) {
+                ShardView view = new ShardView(this, now.position(), now.parts(), background.nanoTime(), deadline);
+                views.add(view);
+                planViewCheck();
+                return view;
+            }
+        }
+    }
+
+    /** The shard at the applied position, for a reader that may wait this long for memory. */
+    public ShardView view(java.time.Duration patience) {
+        return view(background.nanoTime() + patience.toNanos());
+    }
+
+    void viewClosed(ShardView view) {
+        views.remove(view);
+    }
+
+    private void planViewCheck() {
+        if (!viewCheckPlanned.get() && viewCheckPlanned.compareAndSet(false, true)) {
+            background.schedule(this::checkViews, settings.oldViewNanos() / VIEW_CHECKS);
+        }
+    }
+
+    /** Warns once of each view that is open for too long, because it keeps files and memory. */
+    private void checkViews() {
+        viewCheckPlanned.set(false);
+        long now = background.nanoTime();
+        for (ShardView view : views) {
+            if (now - view.openedAt() >= settings.oldViewNanos() && view.warnOnce()) {
+                LOG.warn("A view of {} at position {} is open for more than {} s. It keeps files and memory.", replica,
+                        view.position(), settings.oldViewNanos() / 1_000_000_000L);
+            }
+        }
+        if (!views.isEmpty() && !closed) {
+            planViewCheck();
+        }
+    }
+
+    /** The applied position. */
+    public long position() {
+        return shown.position();
+    }
+
+    /** The size of the record of this key (DES-013), or 0 when there is none. */
+    public long storedSize(long order, MemorySegment key) throws IOException {
+        try (ShardView view = view(deadline())) {
+            StoreParts parts = view.parts();
+            if (!parts.isInRange(order)) {
+                return 0;
+            }
+            return view.sizeOf(order, key);
+        }
+    }
+
+    /** The records of the whole shard at the applied position. */
+    public Usage usage() {
+        Shown now = shown;
+        return new Usage(now.records(), now.bytes());
+    }
+
+    /** The records whose {@code order} lies between these two, both included. */
+    public Usage usage(long low, long high) throws IOException {
+        try (ShardView view = view(deadline())) {
+            return view.usage(low, high);
+        }
+    }
+
+    /** The bytes that the segments take on disk. */
+    public long diskBytes() {
+        return shown.parts().segments.stream().mapToLong(StoreParts.Part::diskBytes).sum();
+    }
+
+    long memtableBytes() {
+        return shown.parts().memtables.stream().mapToLong(Memtable::usedBytes).sum();
+    }
+
+    private void checkOpen() {
+        if (closed) {
+            throw new IllegalStateException("the store is closed");
+        }
+    }
+
+    /** Ends the use of the store. Entries that are not flushed are in the log. Views that are open stay valid. */
+    @Override
+    public void close() {
+        changing.lock();
+        applying.lock();
+        try {
+            if (closed) {
+                return;
+            }
+            closed = true;
+        } finally {
+            applying.unlock();
+            changing.unlock();
+        }
+        shared.remove(this);
+        shown.parts().release();
+        index.closed();
+    }
+
+    @Override
+    public String toString() {
+        return replica.toString();
+    }
+}

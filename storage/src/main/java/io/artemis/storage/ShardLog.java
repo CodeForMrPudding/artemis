@@ -183,6 +183,12 @@ public final class ShardLog implements AutoCloseable {
         return new ShardLog(shared, replica, id, scan, manifest, manifestNumber, mayFillDisk);
     }
 
+    /** The log of a replica whose manifest is damaged. Only its {@code state} can be used. */
+    static ShardLog unusable(LogShared shared, Path replica, ReplicaId id, Damaged damage) {
+        LogScan scan = new LogScan(LogReport.damaged(damage), List.of(), List.of());
+        return new ShardLog(shared, replica, id, scan, new LogScan.Manifest(0, 0, 0), () -> 0, false);
+    }
+
     /** What {@link #open} found. */
     LogReport report() {
         return report;
@@ -1034,8 +1040,11 @@ public final class ShardLog implements AutoCloseable {
         }
     }
 
-    /** Ends the use of the log. The first cause is the one that later calls name. */
-    private synchronized LogFailed fail(Throwable cause) {
+    /**
+     * Ends the use of the log, also when the replacement of a manifest failed: that counts as a failed sync
+     * (DES-005, Failure handling). The first cause is the one that later calls name.
+     */
+    synchronized LogFailed fail(Throwable cause) {
         if (failure == null) {
             failure = cause;
         }
