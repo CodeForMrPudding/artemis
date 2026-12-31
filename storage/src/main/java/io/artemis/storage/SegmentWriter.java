@@ -126,6 +126,9 @@ final class SegmentWriter implements AutoCloseable {
 
     @Override
     public void close() throws IOException {
+        if (!arena.scope().isAlive()) {
+            return; // It was closed before.
+        }
         IOException first = null;
         for (AutoCloseable part : new AutoCloseable[]{keys, records, vectors, starts, magnitudes}) {
             try {
@@ -138,9 +141,7 @@ final class SegmentWriter implements AutoCloseable {
                 throw new IllegalStateException(e);
             }
         }
-        if (arena.scope().isAlive()) {
-            arena.close();
-        }
+        arena.close();
         if (!finished) {
             for (BlockFileType type : new BlockFileType[]{BlockFileType.KEYS, BlockFileType.RECORDS,
                     BlockFileType.VECTORS}) {

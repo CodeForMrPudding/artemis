@@ -69,6 +69,9 @@ final class SpooledNumbers implements AutoCloseable {
 
     @Override
     public void close() throws IOException {
+        if (!arena.scope().isAlive()) {
+            return;
+        }
         arena.close();
         if (file != null) {
             try {

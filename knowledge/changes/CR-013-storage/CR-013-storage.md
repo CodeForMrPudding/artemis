@@ -106,8 +106,9 @@ Those of part 2:
 - Its writer keeps the start of each row's record and its magnitude in memory up to 1 MiB each. Then they go to a temporary file with checksums, until they are written at the end.
 - A new block is held from the moment it gets its name until the table names it. DES-005 sets its state to 0 before that. Another reader could then claim it in between, and the table would keep a wrong entry.
 - A file that was written stays open until its user closes it, whatever the limit. Closing it early could hide a failed write.
-- When all open files are in use, or a closed one cannot be opened again, the read fails with `NotOpened`, a plain `IOException`. DES-005 says that this is not damage. `writeState` can throw it too, when no file could be opened. Nothing was written then.
+- When all open files are in use, or a closed one cannot be opened again, the read fails with `NotOpened`, a plain `IOException`. DES-005 says that this is not damage. `writeState` can throw it too, when its temporary file could not be made, for whatever reason. Nothing was written then.
 - A temporary file that cannot be deleted does not fail a complete segment. It is logged, and the next start deletes it (part 3).
+- When the machine has no memory for the next step, the block cache stays as small as it is. A memtable waits, as when the supply is in use.
 - A memtable takes memory in pieces of 2 MiB. It is full at 32 pieces, 64 MiB. An empty one takes nothing.
 - A vector in a memtable starts at a multiple of 64 bytes.
 
@@ -184,6 +185,9 @@ Those of part 2:
 | 2 | development, part 2 | requirement-fit | S2-4: no test of part 2 cited REQ-002 or REQ-003 | AGENTS.md Code rules | blocking | Fixed |
 | 2 | development, part 2 | security | S2-5: no test accepted the largest block file, or refused one byte more for that reason alone | TST-005 S-1 | blocking | Fixed |
 | 2 | development, part 2 | reliability | S2-6, S2-7: no test for `NotOpened` with waiting readers; a disk that filled up during a temporary file was not named | DES-005 Failure handling; TST-005 I-6 | advisory | Fixed, with tests |
+| 3 | development, part 2 | all | The fixes of round 2 verified | | | |
+| 3 | development, part 2 | security, requirement-fit | S3-1: no test let the limits of a key and of an entry decide alone, and none read the largest row | TST-005 S-1 | blocking | Fixed: a new case reads the largest row, and refuses larger claims in a file that is long enough |
+| 3 | development, part 2 | reliability | S3-2 to S3-4: the reasons to try `writeState` again were not all named; a second close of a writer threw; a machine without memory gave an `Error` | DES-005 Failure handling; STD-003 | advisory | Fixed, with tests |
 
 ## Approvals
 
@@ -241,12 +245,12 @@ To run a failed crash case again, use the command that the failure prints. It se
 
 **Checks of part 2, 2026-12-31,** on the same machine:
 
-- `gradlew.bat build --rerun-tasks`: 311 tests passed, none skipped; 47 of them are new in part 2.
+- `gradlew.bat build --rerun-tasks`: 315 tests passed, none skipped; 51 of them are new in part 2.
 - U-7: all 102,368 bits of three small segment files were flipped, and the files were cut at each byte. Each case was reported with its file.
 - U-13a: of 20,000 look-ups of hashes among 300,000 rows, 19,566 read one block and 434 read two. For very uneven times, the most was 8.
-- U-27b: 32 threads held blocks 562,000 times in a cache of 4 blocks, while blocks were given away. Every block had the bytes of its file and number. This ran on x86; ARM is CR-014.
+- U-27b: 32 threads held blocks 406,000 times in a cache of 4 blocks, while blocks were given away. Every block had the bytes of its file and number. This ran on x86; ARM is CR-014.
 - U-29: with 4,001 files, the one not used for the longest time was closed and opened again.
 - 270,000 rows were written and each one read back. That is more than the 131,072 whose numbers stay in memory.
 - I-1 and I-6: each of 36 disk operations of a segment failed once and three times, and the disk filled up. The same work succeeded after that. No file was left, except a temporary one whose deletion failed.
-- Memtable: four threads read 135,000 times while 60,000 records were written, and saw no part of a record.
-- 39 defects were put back one at a time, and a test found each. One more was not found: the swapped steps of S1-1.
+- Memtable: four threads read 219,000 times while 60,000 records were written, and saw no part of a record.
+- 43 defects were put back one at a time, and a test found each. One more was not found: the swapped steps of S1-1.
