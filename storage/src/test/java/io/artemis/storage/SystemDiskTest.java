@@ -140,6 +140,7 @@ class SystemDiskTest {
         Path replica = java.nio.file.Files.createDirectory(above.resolve("3"));
         try (BackgroundThreads threads = new BackgroundThreads(2)) {
             storeOn(replica, threads).create();
+            MemtableMemory memory = new MemtableMemory(java.lang.foreign.Arena.ofAuto(), 160L << 20);
             long before = 0;
             for (int round = 1; round <= 6; round++) {
                 Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
@@ -159,6 +160,7 @@ class SystemDiskTest {
                 process.waitFor();
                 assertTrue(confirmed > before, "round " + round + " confirmed nothing");
                 StoreFixture fixture = storeOn(replica, threads);
+                fixture.memory = memory;
                 for (long i = 1; i <= confirmed + 1; i++) { // One more may be there that was not printed.
                     fixture.entries.add(storeEntry(i));
                 }

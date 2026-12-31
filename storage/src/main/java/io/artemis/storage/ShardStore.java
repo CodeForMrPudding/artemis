@@ -420,6 +420,7 @@ public final class ShardStore implements AutoCloseable {
     /** Waits until the entry fits. The lock is given back meanwhile, so that a flush can change over. */
     private void makeRoom(AppliedEntry entry) throws IOException {
         long size = entry.kind() == AppliedEntry.Kind.RECORD ? entry.body().byteSize() : 0;
+        long shortSince = NONE;
         while (true) {
             checkOpen();
             if (logBytes >= settings.flushAfterLogBytes() && pending == null) {
@@ -448,6 +449,12 @@ public final class ShardStore implements AutoCloseable {
                 }
                 case NO_MEMORY -> {
                     throwAfterFailures();
+                    long now = background.nanoTime();
+                    shortSince = shortSince == NONE ? now : shortSince;
+                    if (now - shortSince >= settings.retryNanos()) {
+                        throw new IOException("no memory for the records of " + replica + " came free in "
+                                + settings.retryNanos() / 1_000_000 + " ms");
+                    }
                     withoutLock(shared::waitForMemory);
                 }
             }

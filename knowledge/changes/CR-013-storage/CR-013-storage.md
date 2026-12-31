@@ -135,6 +135,7 @@ Those of part 3:
 - Leftover files are deleted by `start`, after the caller has read the report. Opening alone changes nothing on disk.
 - `index` is not told of audit events that leave by age. It has no graph for them.
 - At most 8 helpers of a shard read blocks for the next entries. Each keeps its batch in memory, so their number has a limit.
+- When no memory for memtables comes free in 10 s, `apply` throws an `IOException`, and the same call may be made again. DES-005 says that it waits. Without a limit it would wait forever, and tell nobody, when something else holds the memory.
 - A view that a caller asks for has a time limit for its reads, because they may wait for memory.
 
 **Not run in this step:**

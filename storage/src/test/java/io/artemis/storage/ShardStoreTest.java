@@ -464,6 +464,25 @@ class ShardStoreTest {
     }
 
     @Test
+    void aSupplyThatNeverComesFreeIsToldToTheWriter() throws Exception {
+        // TST-005 I-2: memory short. Others hold all of it, and no flush can free any
+        StoreFixture fixture = StoreFixture.inMemory(5);
+        fixture.memory = new MemtableMemory(Arena.ofAuto(), 2L << 20);
+        fixture.start();
+        Memtable other = new Memtable(fixture.memory);
+        assertEquals(Memtable.Room.YES, other.room(100));
+        LogEntry put = StoreFixture.record(SegmentFixture.put(1, "a", 5, 1));
+        IOException error = assertThrows(IOException.class, () -> fixture.write(put));
+        assertTrue(error.getMessage().contains("no memory"), error::toString);
+        assertEquals(10 * SECOND, fixture.clock().paused());
+        assertEquals(0, fixture.store.position());
+        other.release();
+        assertEquals(1, fixture.store.apply(1, List.of(StoreFixture.applied(put))));
+        assertNull(fixture.difference());
+        fixture.close();
+    }
+
+    @Test
     void recordsReplacedDuringAFlushAreGoneInTheNewSegment() throws Exception {
         // TST-005 U-24, DES-005 Flush step 5: the changes come between the segment and its manifest
         StoreFixture fixture = StoreFixture.inMemory(5).start();
