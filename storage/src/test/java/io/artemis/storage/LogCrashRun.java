@@ -148,6 +148,11 @@ final class LogCrashRun {
                     return new Result(stop, disks, new Failure(seed, stop, kept, what));
                 }
             }
+            // The process alone ends, the log goes on, and then the power fails: the next run must sync the rest.
+            String lost = goesOn(session.fixture.on(disk.afterKill()));
+            if (lost != null) {
+                return new Result(stop, disks, new Failure(seed, stop, new BitSet(), "after a kill: " + lost));
+            }
             if (!disk.isStopped()) {
                 return new Result(stop, disks, null);
             }

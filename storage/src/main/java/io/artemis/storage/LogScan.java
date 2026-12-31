@@ -108,7 +108,7 @@ record LogScan(LogReport report, List<LogFile> files, List<Path> leftovers) {
                 Path path = directory.resolve(name);
                 if (name.endsWith(LogFormat.UNFINISHED)) {
                     leftovers.add(path);
-                } else if (name.matches("[1-9][0-9]{0,17}")) {
+                } else if (LogFormat.isNumber(name)) {
                     numbered.put(Long.parseLong(name), path);
                 }
             }

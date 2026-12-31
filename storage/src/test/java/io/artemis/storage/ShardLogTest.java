@@ -605,8 +605,8 @@ class ShardLogTest {
 
     @Test
     void theLastEntriesAreReadFromMemory() throws Exception {
-        // TST-005 U-27a, U-28, REQ-015 AC1: 128 KiB for each log
-        LogFixture fixture = LogFixture.inMemory(new LogSettings(1 << 20, 1 << 20, SECOND, 1 << 30, 128 << 10,
+        // TST-005 U-27a, U-28, REQ-015 AC1: 192 KiB for each log, so two pieces and up to 1,024 entries
+        LogFixture fixture = LogFixture.inMemory(new LogSettings(1 << 20, 1 << 20, SECOND, 1 << 30, 192 << 10,
                 60 * SECOND, Set.of()));
         ShardLog log = fixture.start();
         for (int i = 1; i <= 300; i++) {
@@ -621,6 +621,28 @@ class ShardLogTest {
         assertEquals(128 << 10, fixture.memory.usedBytes());
         log.close();
         assertEquals(0, fixture.memory.usedBytes());
+    }
+
+    @Test
+    void smallEntriesCountWithWhatTheyTakeOnTheHeap() {
+        // TST-005 U-28 for the log: entries without a body need no piece, and there is a limit all the same
+        for (int size : new int[]{0, 30}) {
+            LogMemory memory = new LogMemory(Arena.ofAuto(), 16L * LogMemory.PIECE);
+            LogTail tail = new LogTail(memory, 1 << 20);
+            for (int i = 1; i <= 300_000; i++) {
+                tail.add(i, known(i, size));
+            }
+            int first = 1;
+            while (tail.read(first, first, 1) == null) {
+                first++;
+            }
+            int kept = 300_001 - first;
+            assertTrue(kept * (long) LogTail.ENTRY + memory.usedBytes() <= 1 << 20, kept + " entries");
+            assertTrue(kept > 10_000, kept + " entries");
+            check(tail.read(300_000, 300_000, 1).getFirst(), 300_000);
+            tail.close();
+            assertEquals(0, memory.usedBytes());
+        }
     }
 
     @Test

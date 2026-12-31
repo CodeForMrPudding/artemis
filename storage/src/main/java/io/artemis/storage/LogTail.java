@@ -15,8 +15,11 @@ final class LogTail {
     private record Item(long term, int type, long start, int size) {
     }
 
+    /** What an entry takes on the Java heap besides its body: its item, and its place in a ring half empty. */
+    static final int ENTRY = 64;
+
     private final LogMemory memory;
-    private final int mostPieces;
+    private final long limit;
 
     /** A ring: the entry at position {@code first + i} is at {@code (head + i) % items.length}. */
     private Item[] items = new Item[16];
@@ -31,7 +34,7 @@ final class LogTail {
 
     LogTail(LogMemory memory, long limitBytes) {
         this.memory = memory;
-        this.mostPieces = (int) (limitBytes / LogMemory.PIECE);
+        this.limit = limitBytes;
     }
 
     /** Adds the entry at the position after the last one. An entry that finds no room empties the tail. */
@@ -43,8 +46,8 @@ final class LogTail {
             throw new IllegalArgumentException("position is " + position + ", must be " + (first + count));
         }
         int size = Math.toIntExact(entry.body().byteSize());
-        while ((firstPiece + pieces.size()) * LogMemory.PIECE - end < size) {
-            MemorySegment piece = pieces.size() < mostPieces ? memory.take() : null;
+        while (used(pieces.size()) > limit || (firstPiece + pieces.size()) * LogMemory.PIECE - end < size) {
+            MemorySegment piece = used(pieces.size() + 1) <= limit ? memory.take() : null;
             if (piece != null) {
                 pieces.add(piece);
             } else if (count > 0) {
@@ -121,6 +124,11 @@ final class LogTail {
             dropFirst();
         }
         giveBackAll();
+    }
+
+    /** The bytes that it takes with one more entry and this many pieces. */
+    private long used(int pieces) {
+        return (count + 1L) * ENTRY + (long) pieces * LogMemory.PIECE;
     }
 
     private Item item(int i) {
