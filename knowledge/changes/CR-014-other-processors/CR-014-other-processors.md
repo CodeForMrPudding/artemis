@@ -12,7 +12,7 @@ entry_step:
 stage: intake
 handoff:
 links:
-  requirements: []
+  requirements: [REQ-004, REQ-005, REQ-019, REQ-021]
   decisions: [ADR-014]
   designs: []
   ux: []
@@ -21,7 +21,7 @@ links:
   standards: []
   plans: [PLAN-001]
   pipelines: []
-  changes: [CR-007, CR-008, CR-013]
+  changes: [CR-007, CR-008, CR-009, CR-011, CR-013]
   code: []
   tests: []
 ---
@@ -32,12 +32,12 @@ On 2026-12-22 smari accepted runs on this x86 machine in place of the other hard
 
 ## Impact assessment
 
-Tests that exist run on other hardware. No code changes unless one fails; a failure becomes a CR of its own.
+Tests that exist run on other hardware. They prove REQ-004 AC6 and AC10, REQ-005 AC5, REQ-019 AC2 and REQ-021 AC2 there. No code changes unless one fails; a failure becomes a CR of its own.
 
 | Item | What changes |
 |---|---|
 | TST-013 | U-9 and U-11 run on ARM, and with them I-1 |
-| TST-003 | U-1 and I-1 run on an x86 processor with 512-bit registers and on ARM |
+| TST-003 | U-1 and I-1, and with them U-2 and U-15, run on an x86 processor with 512-bit registers and on ARM. So do the speed and allocation cases U-19, U-20, P-3 and P-4, also on a processor with 128-bit registers, as many ARM ones have (CR-009, CR-011) |
 | TST-005 | U-26 and U-27b run on ARM, once CR-013 has built them |
 
 **Entry stage:** development, under PIPE-001. Nothing is designed or specified anew; the CR records results.
@@ -49,7 +49,7 @@ CR-013, for the cases of TST-005. The others can run at once.
 ## Implementation plan
 
 1. smari names a machine or a CI service for each kind of processor.
-2. On each, `./gradlew build` runs with Java 25 on GraalVM.
+2. On each, `./gradlew build` runs with Java 25 on GraalVM, then `./gradlew :math:performanceTest` alone.
 3. The results go into this CR's Outcome.
 
 ## Open questions
@@ -60,6 +60,8 @@ CR-013, for the cases of TST-005. The others can run at once.
 
 | Round | Stage | Lens | Finding | Cites | Severity | Decision |
 |---|---|---|---|---|---|---|
+| 1 | intake | requirement-fit | I1-1: the speed and allocation runs that CR-009 and CR-011 left were missing | CR-009; CR-011; TST-003 | blocking | Fixed |
+| 1 | intake | requirement-fit | I1-2: the criteria that the runs prove were not named | lens checklist | advisory | Fixed |
 
 ## Approvals
 

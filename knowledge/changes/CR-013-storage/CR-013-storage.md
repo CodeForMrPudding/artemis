@@ -41,6 +41,7 @@ Step 4 builds DES-005, which is approved, and implements the cases of TST-005. N
 | TST-013 F-1, F-2, I-2, I-3 | They use `ShardStore`, so they run at this step (PLAN-001) |
 | TST-013 F-1, F-2, I-2, I-3: paths | The paths of these tests go into `links.tests` of TST-013 and DES-013, which stay approved |
 | DES-005, and the requirements it covers | `links.code` gets the code paths. Part 4 removes the path of `StorageEngine.java` from REQ-009 and wherever else it stands |
+| STD-003 | It cites `StorageEngine` as an example in rules 4 to 6. Part 4 proposes another example, which smari approves |
 | CR-014 | New: the runs on ARM. smari accepted on 2026-12-22 that they become a new CR if no ARM machine or CI exists by step 4 (CR-007), and none does |
 
 **Entry stage:** development, under PIPE-002, as PLAN-001 says for each step. The log, segments, manifest and snapshots are a protected area (AGENTS.md), so they enter no lower than Design. Their design and test specification are approved, so this CR adds no design. smari merges its code.
@@ -57,9 +58,9 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 
 | Part | What it builds | Cases of TST-005 run whole | Cases run for its own files or steps |
 |---|---|---|---|
-| 1. The log | `Disk`, the crash simulator, `ShardLog`, `state` | U-1 to U-6, U-9 to U-12a, U-27a, U-33; C-1 to C-7, C-20; I-5; M-1, M-2, M-5, M-8 | U-8 but its flush; log and `state` in U-7, U-12b, U-34, U-35, S-1, C-18, I-1 and I-6 |
+| 1. The log | `Disk`, the crash simulator, `ShardLog`, `state` | U-1 to U-6, U-9 to U-12a, U-27a, U-33; I-5; M-1, M-2, M-5, M-8 | The log in C-1 to C-7 and C-20: its report and its entries; U-8 but its flush; log and `state` in U-7, U-12b, U-34, U-35, S-1, C-18, I-1 and I-6 |
 | 2. Segments and memory | Block files, writing and searching segments, the block cache, memtables, their memory | U-13a, U-27c, U-29 | U-27 but the split; U-27b on x86; block files in U-7, U-35, S-1 and I-1 |
-| 3. The store | Manifest, `apply`, views, flush, opening a shard | U-14, U-17, U-18, U-28; C-8 to C-10; I-2, I-8; M-3, M-4, M-9; TST-013 F-1, F-2, I-2, I-3 | The flush of U-8; U-13, U-15, U-16, U-23 to U-25 and I-3 with flushes only; U-26 on x86; the manifest in U-7, U-12b, U-34, U-35, S-1 and C-18; flushes in I-1 and I-6 |
+| 3. The store | Manifest, `apply`, views, flush, opening a shard | U-14, U-17, U-18, U-28; C-8 to C-10; I-2, I-8; M-3, M-4, M-9; TST-013 F-1, F-2, I-2, I-3 | Records and counts in C-1 to C-7 and C-20; the flush of U-8; U-13, U-15, U-16, U-23 to U-25 and I-3 with flushes only; U-26 on x86; the manifest in U-7, U-12b, U-34, U-35, S-1 and C-18; flushes in I-1 and I-6 |
 | 4. The node | Compaction, split, snapshots, `clear`, `Storage`, disk space, the check in the background, metrics | U-19 to U-22, U-30 to U-32, U-36, U-37; F-2 to F-4; C-11 to C-17, C-19; I-4; M-6, M-7, M-10; S-2, S-3, S-5; UC-1 | The rest of every case in the column above; P-1 to P-7 on this machine |
 
 **Part 1,** on branch `cr-013-storage`:
@@ -75,19 +76,18 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 
 **Choices inside the design** (proposed), for the reviewers. DES-005 leaves them open. They go into DES-005 at its next change, and Outcome lists them:
 
-- `append` also takes the position of its first entry. A wrong one is then refused (TST-005 U-1), instead of being stored elsewhere than the caller believes.
+- `append` also takes the position of its first entry. TST-005 U-1 expects that a wrong one is refused, and the Operations table of DES-005 names no such input. The table gets it.
 - The limit of 3 MiB for one group counts the bytes on disk, with headers and tags.
 - Every byte of a group's pages that carries no data is zero and is checked, so a flipped bit there is damage too.
-- The checksum of a first page stands at the same place in every version. A damaged version number is then damage, and not an unknown version.
+- The checksum of a first page, of `state` and of the manifest stands at the same place in every version. A damaged version number is then damage, and not an unknown version.
 - A tag must also fit its place: a group starts at a page, and its sectors follow each other. This finds a page in the wrong place more often than the tag alone.
 - After each deleted log file the directory is synced. Otherwise a power loss could bring back an older file without the next one, which looks like a missing file. If that sync fails, the log fails, as for a rename.
 - Under `interval`, `append` checks the oldest unsynced write just before it returns, so the write it confirms is covered too.
 - The last entries in memory lie off the Java heap (ADR-004), in pieces of 64 KiB from a supply for the node. A shard that gets no piece drops its own oldest entries.
-- `writeState` still works after the log failed, because the replica must then write its mark (DES-007 steps 2 and 3).
 
 **Not run in this step:**
 
-- F-1 needs a Linux disk and a virtual machine whose power can be cut. Part 1 kills the process on Windows, and the simulator stands for the power loss. The rest waits for a Linux machine.
+- F-1 needs a Linux disk and a virtual machine whose power can be cut. U-3 in part 1 and F-1 in part 3 kill the process on Windows, and the simulator stands for the power loss. The rest waits for a Linux machine.
 - S-4 needs Linux or macOS. The code is written in part 4, and the case waits for such a machine.
 - U-26 and U-27b on ARM go to CR-014.
 - P-1 to P-7 name the reference machine of REQ-021, which does not exist yet. Part 4 runs them here, and the report says so.
@@ -101,6 +101,8 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 - (smari) Confirm the four parts with a merge request each (proposed).
 - (smari) Confirm that step 4 goes on while CR-012 waits for approval. The request does not name storage; this is how the agent read it.
 - (smari) F-1 with a power cut and S-4 need a Linux machine. Which one can be used?
+- (smari) Confirm the choices of part 1 above (proposed): the new input of `append`, what the 3 MiB count, the checked zeros, the fixed place of the checksum, the place of a tag, the directory sync after each deletion, the check before `append` returns, and pieces of 64 KiB.
+- (smari) **Two approved designs contradict each other.** After a failed sync, DES-005 lets every later call of the log fail, `writeState` included. DES-007 step 3 needs `writeState` at that moment, to mark the replica as incomplete. The code follows DES-005 as written. The agent recommends that `writeState` still tries after the log failed, and fails only when its own write does. That changes DES-005 and case C-20, so it needs smari's word. No code calls it before step 8, `replication`.
 
 ## Reviews
 
@@ -111,6 +113,11 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 | 1 | intake | requirement-fit | I1-4: the last log entries were to lie on the Java heap | DES-005 Memory; ADR-004 | blocking | Fixed: off the heap |
 | 1 | intake | requirement-fit | I1-5: TST-013 and DES-013 not linked | STD-002 | blocking | Fixed |
 | 1 | intake | requirement-fit | I1-6 to I1-12: F-1 and S-4 not placed; where the choices are recorded; a failed directory sync; segments and I-5 in no part; the reading of the request; the stale path of `StorageEngine` | TST-005; DES-005; STD-002; AGENTS.md | advisory | Fixed |
+| 2 | intake | requirement-fit | I1-3 to I1-12 verified; I1-1 and I1-2 but for I2-2 | | | |
+| 2 | intake | requirement-fit | I2-1: `writeState` after a failure was a choice, though DES-005 forbids it and DES-007 needs it | DES-005; DES-007 step 3; TST-005 C-20 | blocking | Fixed: the choice is gone, the code follows DES-005, and smari is asked |
+| 2 | intake | requirement-fit | I2-2: C-1 to C-7 and C-20 also compare records and counts, which part 1 does not have | TST-005 Crash points | blocking | Fixed: part 3 takes that share |
+| 2 | intake | requirement-fit | I2-3: the choices were not under Open questions | AGENTS.md | blocking | Fixed |
+| 2 | intake | requirement-fit | I2-4 to I2-7: `append` changes a table of DES-005; the place of the checksum also for `state`; which case kills the process; STD-003 cites `StorageEngine` | DES-005; TST-005; STD-003 | advisory | Fixed |
 
 ## Approvals
 
