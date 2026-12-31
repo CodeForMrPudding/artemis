@@ -201,12 +201,13 @@ class BlockCache {
             afterLookup(place);
             int holds = states.getAcquire(place);
             if (holds == CLAIMED) {
-                Thread.onSpinWait(); // The next step of its owner changes the table or the state, without a read before.
+                Thread.onSpinWait(); // Its entry in the table goes next.
                 continue;
             }
             if (!states.compareAndSet(place, holds, holds + 1)) {
                 continue;
             }
+            afterHold(place);
             if (tables[place] == table && blocks[place] == block) {
                 if (!used[place]) {
                     used[place] = true;
@@ -219,6 +220,10 @@ class BlockCache {
 
     /** Tests put another reader in here. */
     void afterLookup(int place) {
+    }
+
+    /** And here, before the reader looks at the name. */
+    void afterHold(int place) {
     }
 
     private int load(Table table, BlockFile file, int block, long deadline, BlockName name, Load mine)
@@ -236,7 +241,7 @@ class BlockCache {
                 failedReads.increment();
                 throw e;
             }
-            publish(place, table, block, 1);
+            publish(place, table, block);
             return place;
         } catch (Overloaded e) {
             throw e; // Those who wait may have more time.
@@ -250,16 +255,15 @@ class BlockCache {
     }
 
     /**
-     * Gives a claimed place its new block. The table names the place first: a reader that finds it there
-     * waits for the state, which is set at once. The other way round, the place could be claimed again
-     * before the table names it, and the table would keep a wrong entry.
+     * Gives a claimed place its new block, which the caller then holds. Without that hold, the place could be
+     * claimed again before the table names it, and the table would keep a wrong entry.
      */
-    private void publish(int place, Table table, int block, int holds) {
+    private void publish(int place, Table table, int block) {
         tables[place] = table;
         blocks[place] = block;
         used[place] = true;
+        states.setRelease(place, 1);
         table.places.setRelease(block, place + 1);
-        states.setRelease(place, holds);
     }
 
     private void await(Load load, long deadline) throws Overloaded {
@@ -449,10 +453,8 @@ class BlockCache {
                 }
                 MemorySegment.copy(from, 0, memory[place], 0, from.byteSize());
                 memory[place].asSlice(from.byteSize()).fill((byte) 0);
-                publish(place, table, block, 0);
-                if (waiting > 0) {
-                    wakeWaiting();
-                }
+                publish(place, table, block);
+                release(place);
             }
         } finally {
             for (int i = 0; i < mine.size(); i++) {

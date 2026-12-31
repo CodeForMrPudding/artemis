@@ -311,6 +311,30 @@ class BlockCacheTest {
     }
 
     @Test
+    void aHeldBlockIsNotGivenAwayBeforeItsNameIsRead() throws Exception {
+        // TST-005 U-27b: another reader wants the only place between the hold and the look at the name
+        BlockFile file = file(1, 3, BlockFileType.KEYS);
+        BlockCache.Table[] table = new BlockCache.Table[1];
+        AtomicInteger calls = new AtomicInteger(1);
+        BlockCache cache = new BlockCache(Arena.ofAuto(), background, BlockFormat.BLOCK) {
+            @Override
+            void afterHold(int place) {
+                if (calls.incrementAndGet() == 1) {
+                    assertThrows(Overloaded.class, () -> hold(table[0], file, 2, background.nanoTime() + 20_000_000L));
+                }
+            }
+        };
+        table[0] = cache.add(file);
+        cache.release(cache.hold(table[0], file, 0, Long.MAX_VALUE));
+        calls.set(0);
+        int place = cache.hold(table[0], file, 0, Long.MAX_VALUE);
+        assertEquals(1, cache.hits(BlockFileType.KEYS), "it got the block that was there");
+        assertEquals(word(1, 0), cache.memory(place).get(RecordCodec.I64, 0));
+        cache.release(place);
+        assertTrue(calls.get() > 0);
+    }
+
+    @Test
     void aClaimedBlockCannotBeHeld() throws Exception {
         // TST-005 U-27b: the place is claimed between the look-up and the hold, and its new block is being read
         BlockFile file = file(1, 3, BlockFileType.KEYS);

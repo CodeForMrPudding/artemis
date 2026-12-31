@@ -131,7 +131,7 @@ class OpenFilesTest {
         }
         other.write(MemorySegment.ofArray(new byte[1]), 0);
         IOException error = assertThrows(NotOpened.class, () -> reader.read(1, java.lang.foreign.Arena.ofAuto()));
-        assertEquals("all 1 open files are in use, records cannot be opened", error.getMessage());
+        assertEquals("all 1 open files are in use, keys cannot be opened", error.getMessage());
         other.close();
         assertEquals(5, reader.read(1, java.lang.foreign.Arena.ofAuto()).dimension());
         // A file that is gone is damage.
