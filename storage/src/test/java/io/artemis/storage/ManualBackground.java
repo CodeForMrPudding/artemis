@@ -1,0 +1,80 @@
+package io.artemis.storage;
+
+import java.util.ArrayDeque;
+import java.util.PriorityQueue;
+
+/** Time and background work that move only when a test says so, on the thread of the test. */
+final class ManualBackground implements Background {
+
+    private record Planned(long due, long order, Runnable task) {
+    }
+
+    private final ArrayDeque<Runnable> ready = new ArrayDeque<>();
+    private final PriorityQueue<Planned> planned = new PriorityQueue<>((a, b) -> a.due() != b.due()
+            ? Long.compare(a.due(), b.due()) : Long.compare(a.order(), b.order()));
+    private long now = 1_000_000;
+    private long order;
+    private long paused;
+
+    @Override
+    public synchronized long nanoTime() {
+        return now;
+    }
+
+    @Override
+    public synchronized void execute(Runnable task) {
+        ready.add(task);
+    }
+
+    @Override
+    public synchronized void schedule(Runnable task, long delayNanos) {
+        planned.add(new Planned(now + delayNanos, order++, task));
+    }
+
+    @Override
+    public synchronized void pause(long nanos) {
+        now += nanos;
+        paused += nanos;
+    }
+
+    /** How long callers were made to wait in all. */
+    synchronized long paused() {
+        return paused;
+    }
+
+    /** Runs all work that is ready, and what it adds. */
+    void run() {
+        for (Runnable task = next(); task != null; task = next()) {
+            task.run();
+        }
+    }
+
+    private synchronized Runnable next() {
+        while (!planned.isEmpty() && planned.peek().due() <= now) {
+            ready.add(planned.poll().task());
+        }
+        return ready.poll();
+    }
+
+    /** Moves the time on, and runs each planned task when it is due. */
+    void advance(long nanos) {
+        long end = nanoTime() + nanos;
+        run();
+        while (true) {
+            synchronized (this) {
+                if (planned.isEmpty() || planned.peek().due() > end) {
+                    now = end;
+                    break;
+                }
+                now = Math.max(now, planned.peek().due());
+            }
+            run();
+        }
+        run();
+    }
+
+    /** Moves the time on, and runs nothing. */
+    synchronized void passTime(long nanos) {
+        now += nanos;
+    }
+}

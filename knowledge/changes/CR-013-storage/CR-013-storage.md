@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-002
 entry_stage: development
 entry_step:
-stage: intake
+stage: development
 handoff:
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-015, REQ-019, REQ-020, REQ-021]
@@ -22,8 +22,8 @@ links:
   plans: [PLAN-001]
   pipelines: []
   changes: [CR-007, CR-014]
-  code: []
-  tests: []
+  code: [storage/src/main/java/io/artemis/storage/Disk.java, storage/src/main/java/io/artemis/storage/SystemDisk.java, storage/src/main/java/io/artemis/storage/ShardLog.java, storage/src/main/java/io/artemis/storage/LogScan.java, storage/src/main/java/io/artemis/storage/LogFormat.java, storage/src/main/java/io/artemis/storage/LogFileReader.java, storage/src/main/java/io/artemis/storage/VersionedFile.java, storage/src/main/java/io/artemis/storage/LogTail.java, storage/src/main/java/io/artemis/storage/LogMemory.java, storage/src/main/java/io/artemis/storage/SyncPolicy.java]
+  tests: [storage/src/test/java/io/artemis/storage/ShardLogTest.java, storage/src/test/java/io/artemis/storage/LogScanTest.java, storage/src/test/java/io/artemis/storage/LogCrashTest.java, storage/src/test/java/io/artemis/storage/VersionedFileTest.java, storage/src/test/java/io/artemis/storage/SystemDiskTest.java, storage/src/test/java/io/artemis/storage/ModelDisk.java]
 ---
 
 ## Request
@@ -32,7 +32,7 @@ smari, 2026-12-31: "I want you to publish all the PRs till tokens run out. I wan
 
 ## Impact assessment
 
-Step 4 builds DES-005, which is approved, and implements the cases of TST-005. No requirement or design changes. If the code shows that DES-005 cannot work as written, the work stops there and goes back to pre-development (PIPE-002).
+Step 4 builds DES-005, which is approved, and implements the cases of TST-005. No requirement changes. DES-005 gets one addition, the position that `append` takes (Choices). If the code shows that DES-005 cannot work as written, the work stops there and goes back to pre-development (PIPE-002).
 
 | Item | What changes |
 |---|---|
@@ -41,7 +41,7 @@ Step 4 builds DES-005, which is approved, and implements the cases of TST-005. N
 | TST-013 F-1, F-2, I-2, I-3 | They use `ShardStore`, so they run at this step (PLAN-001) |
 | TST-013 F-1, F-2, I-2, I-3: paths | The paths of these tests go into `links.tests` of TST-013 and DES-013, which stay approved |
 | DES-005, and the requirements it covers | `links.code` gets the code paths. Part 4 removes the path of `StorageEngine.java` from REQ-009 and wherever else it stands |
-| STD-003 | It cites `StorageEngine` as an example in rules 4 to 6. Part 4 proposes another example, which smari approves |
+| STD-003 | It cites `StorageEngine` as an example in rules 4 to 6 and its closing paragraph. Part 4 proposes another example, which smari approves |
 | CR-014 | New: the runs on ARM. smari accepted on 2026-12-22 that they become a new CR if no ARM machine or CI exists by step 4 (CR-007), and none does |
 
 **Entry stage:** development, under PIPE-002, as PLAN-001 says for each step. The log, segments, manifest and snapshots are a protected area (AGENTS.md), so they enter no lower than Design. Their design and test specification are approved, so this CR adds no design. smari merges its code.
@@ -60,7 +60,7 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 |---|---|---|---|
 | 1. The log | `Disk`, the crash simulator, `ShardLog`, `state` | U-1 to U-6, U-9 to U-12a, U-27a, U-33; I-5; M-1, M-2, M-5, M-8 | The log in C-1 to C-7 and C-20: its report and its entries; U-8 but its flush; log and `state` in U-7, U-12b, U-34, U-35, S-1, C-18, I-1 and I-6 |
 | 2. Segments and memory | Block files, writing and searching segments, the block cache, memtables, their memory | U-13a, U-27c, U-29 | U-27 but the split; U-27b on x86; block files in U-7, U-35, S-1 and I-1 |
-| 3. The store | Manifest, `apply`, views, flush, opening a shard | U-14, U-17, U-18, U-28; C-8 to C-10; I-2, I-8; M-3, M-4, M-9; TST-013 F-1, F-2, I-2, I-3 | Records and counts in C-1 to C-7 and C-20; the flush of U-8; U-13, U-15, U-16, U-23 to U-25 and I-3 with flushes only; U-26 on x86; the manifest in U-7, U-12b, U-34, U-35, S-1 and C-18; flushes in I-1 and I-6 |
+| 3. The store | Manifest, `apply`, views, flush, opening a shard | U-14, U-17, U-18, U-28; C-8 to C-10; I-2, I-8; M-3, M-4, M-9; TST-013 F-1, F-2, I-2, I-3 | Records and counts in C-1 to C-7 and C-20; the process kill of F-1; the flush of U-8; U-13, U-15, U-16, U-23 to U-25 and I-3 with flushes only; U-26 on x86; the manifest in U-7, U-12b, U-34, U-35, S-1 and C-18; flushes in I-1 and I-6 |
 | 4. The node | Compaction, split, snapshots, `clear`, `Storage`, disk space, the check in the background, metrics | U-19 to U-22, U-30 to U-32, U-36, U-37; F-2 to F-4; C-11 to C-17, C-19; I-4; M-6, M-7, M-10; S-2, S-3, S-5; UC-1 | The rest of every case in the column above; P-1 to P-7 on this machine |
 
 **Part 1,** on branch `cr-013-storage`:
@@ -118,6 +118,8 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 | 2 | intake | requirement-fit | I2-2: C-1 to C-7 and C-20 also compare records and counts, which part 1 does not have | TST-005 Crash points | blocking | Fixed: part 3 takes that share |
 | 2 | intake | requirement-fit | I2-3: the choices were not under Open questions | AGENTS.md | blocking | Fixed |
 | 2 | intake | requirement-fit | I2-4 to I2-7: `append` changes a table of DES-005; the place of the checksum also for `state`; which case kills the process; STD-003 cites `StorageEngine` | DES-005; TST-005; STD-003 | advisory | Fixed |
+| 3 | intake | requirement-fit | Passed, no blocking finding; the reviewer of round 2 checked its own findings. smari allowed further rounds on 2026-12-31 | | | Moved to development |
+| 3 | intake | requirement-fit | I3-1 to I3-3: the kill of F-1 in no row; the addition to DES-005 against "no design changes"; the closing paragraph of STD-003 | TST-005; DES-005; STD-003 | advisory | Fixed after the round |
 
 ## Approvals
 
@@ -127,3 +129,29 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 ## Hand-off
 
 ## Outcome
+
+**Part 1, the log,** on branch `cr-013-storage`.
+
+| Path in `storage/src/main/java/io/artemis/storage/` | What it is |
+|---|---|
+| `Disk`, `SystemDisk` | Every operation on files, and the real disk |
+| `ShardLog` | Append, sync, both policies, new files, cuts, closing groups, deletion, reading, `state` |
+| `LogScan`, `LogReport`, `LogFileReader`, `LogFormat`, `LogFile`, `Checksum` | The bytes of a log, and whether it is whole, interrupted or damaged |
+| `VersionedFile` | The form that `state` and `manifest` share |
+| `LogTail`, `LogMemory` | The last entries in memory, off the Java heap |
+| `Background`, `BackgroundThreads`, `CheckedRead`, `LogShared`, `LogSettings`, `SyncPolicy`, `ReplicaId`, `LogEntry`, `Mistake`, five exceptions | What these need |
+
+`ModelDisk`, `LogCrashRun`, `LogFixture` and `ManualBackground` in the tests are the crash simulator and its clock.
+
+**Links.** Code and test paths went into DES-005, TST-005, REQ-001, REQ-009 and REQ-015. They stay approved (AGENTS.md).
+
+**Checks, 2026-12-31,** on the i5-13600K under Windows 11:
+
+- `gradlew.bat build --rerun-tasks`: 233 tests passed, none skipped; 61 of them are new.
+- Crash simulator: 151 stops in three fixed programs, each with every disk that a power loss could leave, and 12 random programs. No confirmed entry was lost. It found each of the four built-in mistakes.
+- U-4: 1,496 combinations of missing sectors gave the report of the table. U-7: 8,542 flipped bits were all reported.
+- U-12a: about 1 million entries were written with 1,757 cuts, while four threads read 7 million. The first version failed here: a read during a cut could take the old end of the log. It is fixed, and the test now also finds entries mixed from before and after a cut.
+- U-3: a real process was killed five times under a sync interval of 1 s. No confirmed entry was lost.
+- I-5: `log_model.py` tried 186,028 cases without a failure.
+
+**For DES-005 at its next change:** the choices under Implementation plan, and that a file which a cut left without entries is deleted at once.

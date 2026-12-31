@@ -1,0 +1,947 @@
+package io.artemis.storage;
+
+import java.io.IOException;
+import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.LongSupplier;
+
+/**
+ * The log of one shard replica: both its Raft log and its write-ahead log (ADR-016, DES-005 The log).
+ *
+ * <p>Entries have positions from 1. {@link #append} writes a group of them, and {@link #sync} makes
+ * everything written before it survive a power loss. A log is opened with {@link #open}, and the first
+ * append needs {@link #startFileAt} before it, so each start writes to a new file.
+ *
+ * <p>A write or sync that fails ends the use of the log: every later call throws {@link LogFailed}. A call
+ * after {@link #close}, a wrong position or a group that is too large is an error in Artemis and throws an
+ * unchecked exception.
+ *
+ * <p>All operations may be called from any thread. Reads take no lock that is held across I/O. Three locks
+ * are, each for one reason, and always taken in this order:
+ * <ul>
+ *   <li>{@code writing}: groups follow each other in the file, so one is written at a time;
+ *   <li>{@code syncing}: one sync serves every caller that waits for it, and no file is closed under it;
+ *   <li>{@code preparing}: a new file is filled by one thread, and a writer that needs it waits.
+ * </ul>
+ */
+public final class ShardLog implements AutoCloseable {
+
+    /** The most bytes one {@link #append} may write, counted on disk with headers and tags. */
+    public static final int LARGEST_APPEND = LogFormat.LARGEST_GROUP;
+
+    /** The largest content of {@code state} (DES-005, Operations). */
+    static final VersionedFile.Kind STATE = new VersionedFile.Kind(0x54415453_4D545241L, 1, 64L << 20);
+
+    static final String LOG_DIRECTORY = "log";
+    static final String STATE_FILE = "state";
+
+    private static final long NONE = Long.MIN_VALUE;
+    private static final int READ_AHEAD = 64 << 10;
+
+    /** The last position written, and the open file it was written to; null until the first append. */
+    private record Written(long position, Disk.File file) {
+    }
+
+    /** A file filled with zeros and synced, that has no name yet. */
+    private record Unfinished(long number, long size, Path path, Disk.File file) {
+    }
+
+    private final LogShared shared;
+    private final Disk disk;
+    private final Background background;
+    private final LogSettings settings;
+    private final Path replica;
+    private final Path directory;
+    private final ReplicaId id;
+    private final boolean mayFillDisk;
+    private final LongSupplier manifestNumber;
+    private final LogReport report;
+    private final LogTail lastEntries;
+
+    private final ReentrantLock writing = new ReentrantLock();
+    private final ReentrantLock syncing = new ReentrantLock();
+    private final ReentrantLock preparing = new ReentrantLock();
+    private final ReentrantLock deleting = new ReentrantLock();
+
+    // Guarded by `writing`.
+    private List<Path> leftovers;
+    private boolean started;
+    private boolean newFileNeeded = true;
+    private long offset;
+    private int group;
+    private long lastTerm;
+    private long commit;
+    private long lastAppend;
+
+    // Guarded by `syncing`.
+    private boolean wholeLogUnsynced = true;
+
+    // Guarded by `preparing`.
+    private Unfinished unfinished;
+    private long nextNumber;
+    private long nextSize;
+
+    /** Guards the next four fields; nothing else happens under it. */
+    private final Object times = new Object();
+    private volatile Written written;
+    /** When the oldest write was made that no sync has begun to cover, or NONE. */
+    private long waitingSince = NONE;
+    /** The same for the writes that the running sync covers. */
+    private long syncingSince = NONE;
+    private long lastSyncStart = NONE;
+
+    private final Object filesChange = new Object();
+    private volatile List<LogFile> files;
+    private volatile long durable;
+    /** Counts the cuts, so a reader notices one that happened while it read. Changes under `writing`. */
+    private volatile int cuts;
+    private volatile long flushed;
+    private volatile long notNeededBefore;
+    private volatile Throwable failure;
+    private volatile boolean closed;
+    private final AtomicBoolean syncPlanned = new AtomicBoolean();
+    private final AtomicBoolean closingPlanned = new AtomicBoolean();
+
+    private ShardLog(LogShared shared, Path replica, ReplicaId id, LogScan scan, LogScan.Manifest manifest,
+                     LongSupplier manifestNumber, boolean mayFillDisk) {
+        this.shared = shared;
+        this.disk = shared.disk();
+        this.background = shared.background();
+        this.settings = shared.settings();
+        this.replica = replica;
+        this.directory = replica.resolve(LOG_DIRECTORY);
+        this.id = id;
+        this.mayFillDisk = mayFillDisk;
+        this.manifestNumber = manifestNumber;
+        this.report = scan.report();
+        this.lastEntries = new LogTail(shared.memory(), settings.tailBytes());
+        this.leftovers = scan.leftovers();
+        this.files = scan.files();
+        this.lastTerm = report.term();
+        this.commit = report.commit();
+        this.written = new Written(report.position(), null);
+        this.flushed = manifest.flushed();
+        this.nextNumber = files.isEmpty() ? 0 : files.getLast().number() + 1;
+        this.nextSize = settings.smallestFile();
+    }
+
+    // ---- Making and opening ----
+
+    /**
+     * Writes the first file of an empty log, in a directory that has none. The caller syncs what lies above.
+     *
+     * @param number the number of the file
+     * @param first the position of the entry that will come first
+     * @param termBefore the term of the entry before it, 0 when there is none
+     * @param manifest the number of the manifest the file belongs to
+     */
+    static void create(LogShared shared, Path replica, ReplicaId id, long number, long first, long termBefore,
+                       long manifest) throws IOException {
+        Path directory = replica.resolve(LOG_DIRECTORY);
+        if (!shared.disk().exists(directory)) {
+            shared.disk().createDirectory(directory);
+        }
+        long size = shared.settings().smallestFile();
+        Unfinished made = makeFile(shared, directory, number, size);
+        try (Disk.File file = made.file()) {
+            nameFile(shared, directory, made, new LogFormat.FirstPage(id, number, size, first, termBefore, manifest));
+        }
+    }
+
+    /**
+     * Reads the log of a replica and reports whether it is whole. Nothing on disk changes. A damaged log can
+     * only be closed, and its {@code state} read and written.
+     *
+     * @param replica the directory of the replica
+     * @param manifest what the manifest on disk says about the log
+     * @param manifestNumber the number of the current manifest, for the files made later
+     * @param mayFillDisk whether this log may use the last part of the disk, as the cluster records do
+     * @throws UnknownFormat when an intact file has a format version that is not known
+     */
+    static ShardLog open(LogShared shared, Path replica, ReplicaId id, LogScan.Manifest manifest,
+                         LongSupplier manifestNumber, boolean mayFillDisk) throws IOException {
+        LogScan scan = LogScan.of(shared.disk(), shared.background(), replica.resolve(LOG_DIRECTORY), id, manifest,
+                shared.settings());
+        return new ShardLog(shared, replica, id, scan, manifest, manifestNumber, mayFillDisk);
+    }
+
+    /** What {@link #open} found. */
+    LogReport report() {
+        return report;
+    }
+
+    /** Deletes the files that belong to no log any more. The first append does it too. */
+    void deleteLeftovers() throws LogFailed {
+        writing.lock();
+        try {
+            checkUsable();
+            deleteLeftoversHeld();
+        } finally {
+            writing.unlock();
+        }
+    }
+
+    /** The directory is synced, so that a later manifest cannot bring an old file back to life. */
+    private void deleteLeftoversHeld() throws LogFailed {
+        if (leftovers.isEmpty()) {
+            return;
+        }
+        try {
+            for (Path path : leftovers) {
+                if (disk.exists(path)) {
+                    disk.delete(path);
+                }
+            }
+            disk.syncDirectory(directory);
+            leftovers = List.of();
+        } catch (IOException | RuntimeException e) {
+            throw fail(e);
+        }
+    }
+
+    // ---- Writing ----
+
+    /**
+     * Writes these entries as one group.
+     *
+     * <p>When it returns, the entries survive the end of the process. They survive a power loss once
+     * {@link #sync} returned their position, or at once with {@code syncNow}. Under an interval policy it
+     * waits while an earlier write has waited for its sync longer than the interval.
+     *
+     * @param first the position of the first entry, one more than the last one of the log
+     * @param commitPosition the last position known to be committed, which the group records
+     * @param syncNow whether the entries must survive a power loss before this returns
+     * @return the position of the last entry
+     * @throws DiskFull when the disk has too little free space; nothing was written
+     * @throws LogFailed when a write or a sync failed, now or earlier
+     * @throws IllegalArgumentException when the list is empty, the entries take more than
+     *     {@link #LARGEST_APPEND}, or {@code first} is not the next position
+     * @throws IllegalStateException when the log is closed, or {@link #startFileAt} was not called yet
+     */
+    public long append(long first, List<LogEntry> entries, long commitPosition, boolean syncNow)
+            throws DiskFull, LogFailed {
+        long size = LogFormat.sizeOf(entries);
+        if (entries.isEmpty()) {
+            throw new IllegalArgumentException("a group has 0 entries, min is 1");
+        }
+        if (LogFormat.bytesOnDisk(size) > LARGEST_APPEND) {
+            throw new IllegalArgumentException("a group takes " + LogFormat.bytesOnDisk(size) + " bytes, max is "
+                    + LARGEST_APPEND);
+        }
+        if (commitPosition < 0) {
+            throw new IllegalArgumentException("commit position is " + commitPosition + ", must be 0 or more");
+        }
+        long last;
+        writing.lock();
+        try {
+            checkUsable();
+            if (!started) {
+                throw new IllegalStateException("the log was opened, and startFileAt was not called");
+            }
+            if (first != written.position() + 1) {
+                throw new IllegalArgumentException("first position is " + first + ", must be "
+                        + (written.position() + 1));
+            }
+            if (!mayFillDisk && shared.isFull().getAsBoolean()) {
+                throw new DiskFull("the disk of " + directory + " is full");
+            }
+            commit = Math.max(commit, commitPosition);
+            writeGroup(LogFormat.TYPE_ENTRIES, entries);
+            last = written.position();
+            lastAppend = background.nanoTime();
+        } finally {
+            writing.unlock();
+        }
+        if (syncNow) {
+            sync();
+        } else if (!shared.policy().isPerWrite()) {
+            planSync();
+            if (oldestUnsyncedAge() > shared.policy().interval().toNanos()) {
+                sync();
+            }
+        }
+        if (closingPlanned.compareAndSet(false, true)) {
+            background.schedule(this::closeWhenIdle, settings.closingNanos());
+        }
+        return last;
+    }
+
+    /** Writes one group at the end of the log, in a new file when it does not fit. Needs {@code writing}. */
+    private void writeGroup(int type, List<LogEntry> entries) throws DiskFull, LogFailed {
+        long size = LogFormat.sizeOf(entries);
+        long onDisk = LogFormat.upToPage(LogFormat.bytesOnDisk(size));
+        if (newFileNeeded || offset + onDisk > files.getLast().size() - LogFormat.PAGE) {
+            startFile(onDisk);
+        }
+        LogFile file = files.getLast();
+        Written before = written;
+        long first = before.position() + 1;
+        long last = before.position() + entries.size();
+        try (Arena arena = Arena.ofConfined()) {
+            LogFormat.GroupHeader header = new LogFormat.GroupHeader(type, entries.size(), first, durable, commit,
+                    Math.toIntExact(size));
+            before.file().write(LogFormat.encodeGroup(arena, id, file.number(), group, header, entries), offset);
+            for (int i = 0; i < entries.size(); i++) {
+                lastEntries.add(first + i, entries.get(i));
+            }
+        } catch (IOException | RuntimeException e) {
+            throw fail(e);
+        } catch (Error e) {
+            fail(e);
+            throw e;
+        }
+        file.note(group, offset, first);
+        group++;
+        offset += onDisk;
+        if (!entries.isEmpty()) {
+            lastTerm = entries.getLast().term();
+        }
+        synchronized (times) {
+            written = new Written(last, before.file());
+            if (waitingSince == NONE) {
+                waitingSince = background.nanoTime();
+            }
+        }
+        if (offset > file.size() / 2) {
+            background.execute(this::prepareNext);
+        }
+    }
+
+    /**
+     * Makes a new file the end of the log (DES-005, A new file). When it returns, the file survives a power
+     * loss, and the file before it names it. Needs {@code writing}.
+     */
+    private void startFile(long groupBytes) throws DiskFull, LogFailed {
+        deleteLeftoversHeld();
+        Unfinished next = takeUnfinished(groupBytes);
+        syncing.lock();
+        try {
+            checkUsable();
+            syncHeld();
+            LogFile old = files.getLast();
+            Disk.File oldFile = written.file() != null ? written.file() : disk.open(old.path());
+            LogFormat.FirstPage page = new LogFormat.FirstPage(id, next.number(), next.size(),
+                    written.position() + 1, lastTerm, manifestNumber.getAsLong());
+            LogFile named = nameFile(shared, directory, next, page);
+            synchronized (filesChange) {
+                List<LogFile> more = new ArrayList<>(files);
+                more.add(named);
+                files = List.copyOf(more);
+            }
+            try (Arena arena = Arena.ofConfined()) {
+                oldFile.write(LogFormat.encodeLastPage(arena, id, old.number(), next.number()),
+                        old.size() - LogFormat.PAGE);
+            }
+            if (!settings.has(Mistake.LAST_PAGE_NOT_SYNCED)) {
+                oldFile.sync();
+            }
+            synchronized (times) {
+                written = new Written(written.position(), next.file());
+            }
+            oldFile.close();
+            offset = LogFormat.PAGE;
+            group = 1;
+            newFileNeeded = false;
+        } catch (IOException | RuntimeException e) {
+            throw fail(e);
+        } catch (Error e) {
+            fail(e);
+            throw e;
+        } finally {
+            syncing.unlock();
+        }
+        deleteSoon();
+    }
+
+    /**
+     * Cuts the log: the entry at {@code position} and all after it are dropped, and the next append writes
+     * there, in a new file. On disk the cut takes effect with that file, so a crash leaves the log either
+     * uncut or cut. At a start it is called with the position after the last usable entry.
+     *
+     * @throws IllegalArgumentException when the position is after the next one, before the first one kept, or
+     *     of an entry that the log records as committed
+     */
+    public void startFileAt(long position) throws LogFailed {
+        writing.lock();
+        try {
+            checkUsable();
+            long next = written.position() + 1;
+            long firstKept = files.getFirst().first();
+            if (position > next || position < firstKept) {
+                throw new IllegalArgumentException("position is " + position + ", must be " + firstKept + " to " + next);
+            }
+            if (position < next && position <= commit) {
+                throw new IllegalArgumentException("position is " + position + ", and entries up to " + commit
+                        + " are committed");
+            }
+            long term = position == next ? lastTerm : termBefore(position);
+            syncing.lock();
+            try {
+                lastEntries.cutFrom(position);
+                synchronized (times) {
+                    written = new Written(position - 1, written.file());
+                }
+                cuts++; // After the new end, so a reader that sees this count also sees that end.
+                durable = Math.min(durable, position - 1);
+            } finally {
+                syncing.unlock();
+            }
+            lastTerm = term;
+            newFileNeeded = true;
+            started = true;
+        } finally {
+            writing.unlock();
+        }
+    }
+
+    private long termBefore(long position) throws LogFailed {
+        LogFile file = files.get(fileOf(files, position));
+        if (file.first() == position) {
+            return file.termBefore();
+        }
+        try {
+            return readEntries(position - 1, position - 1, 1).getFirst().term();
+        } catch (IOException e) {
+            throw fail(e);
+        }
+    }
+
+    /**
+     * Starts again with the smallest file, so that the large one can be deleted once its entries are flushed.
+     * The store calls it at the first flush after 10 minutes without a full memtable.
+     */
+    void startSmallFile() throws DiskFull, LogFailed {
+        writing.lock();
+        try {
+            checkUsable();
+            preparing.lock();
+            try {
+                nextSize = settings.smallestFile();
+            } finally {
+                preparing.unlock();
+            }
+            if (started && !newFileNeeded && files.getLast().size() > settings.smallestFile()) {
+                startFile(0);
+            }
+        } finally {
+            writing.unlock();
+        }
+    }
+
+    // ---- New files ----
+
+    private void prepareNext() {
+        preparing.lock();
+        try {
+            if (!closed && failure == null && unfinished == null) {
+                unfinished = makeFile(shared, directory, nextNumber, nextSize);
+            }
+        } catch (IOException e) {
+            // Nothing depends on the file yet. The writer makes it when it needs it, and reports a failure then.
+        } finally {
+            preparing.unlock();
+        }
+    }
+
+    /** The prepared file, or one made now when there is none of the right size. */
+    private Unfinished takeUnfinished(long groupBytes) throws DiskFull, LogFailed {
+        preparing.lock();
+        try {
+            long size = nextSize;
+            while (size < 2 * groupBytes) {
+                size *= 2;
+            }
+            Unfinished next = unfinished;
+            unfinished = null;
+            if (next != null && next.size() != size) {
+                next.file().close();
+                next = null;
+            }
+            if (next == null) {
+                next = makeFile(shared, directory, nextNumber, size);
+            }
+            nextNumber++;
+            nextSize = Math.min(settings.largestFile(), 2 * size);
+            return next;
+        } catch (DiskFull e) {
+            throw e;
+        } catch (IOException | RuntimeException e) {
+            throw fail(e);
+        } finally {
+            preparing.unlock();
+        }
+    }
+
+    /** Makes a file of zeros and syncs it. When that fails, it deletes what is there. */
+    private static Unfinished makeFile(LogShared shared, Path directory, long number, long size) throws IOException {
+        Disk disk = shared.disk();
+        Path path = LogFormat.unfinished(directory, number);
+        if (disk.exists(path)) {
+            disk.delete(path);
+        }
+        if (disk.freeBytes(directory) < size) {
+            throw new DiskFull("the disk of " + directory + " has no room for a log file of " + size + " bytes");
+        }
+        Disk.File file = disk.create(path);
+        try {
+            MemorySegment zeros = LogFormat.zeros();
+            for (long at = 0; at < size; at += zeros.byteSize()) {
+                file.write(zeros.asSlice(0, Math.min(zeros.byteSize(), size - at)), at);
+            }
+            if (!shared.settings().has(Mistake.RENAME_BEFORE_SYNC)) {
+                file.sync();
+            }
+            return new Unfinished(number, size, path, file);
+        } catch (IOException | RuntimeException e) {
+            try {
+                file.close();
+                disk.delete(path);
+                if (disk.freeBytes(directory) < size) {
+                    throw new DiskFull("the disk of " + directory + " became full");
+                }
+            } catch (DiskFull full) {
+                full.addSuppressed(e);
+                throw full;
+            } catch (IOException second) {
+                e.addSuppressed(second);
+            }
+            throw e;
+        }
+    }
+
+    /** Writes the first page, syncs it, and gives the file its name for good. */
+    private static LogFile nameFile(LogShared shared, Path directory, Unfinished made, LogFormat.FirstPage page)
+            throws IOException {
+        try (Arena arena = Arena.ofConfined()) {
+            made.file().write(LogFormat.encodeFirstPage(arena, page), 0);
+        }
+        LogSettings settings = shared.settings();
+        Path path = LogFormat.file(directory, page.number());
+        if (settings.has(Mistake.RENAME_BEFORE_SYNC)) {
+            shared.disk().rename(made.path(), path);
+            made.file().sync();
+        } else {
+            made.file().sync();
+            shared.disk().rename(made.path(), path);
+        }
+        if (!settings.has(Mistake.NO_DIRECTORY_SYNC)) {
+            shared.disk().syncDirectory(directory);
+        }
+        return new LogFile(path, page);
+    }
+
+    // ---- Syncing ----
+
+    /**
+     * Makes every entry written before the call survive a power loss. Callers that wait together share one
+     * sync. The first call after {@link #open} syncs every file, because the run before may not have.
+     *
+     * @return the position up to which the log is durable
+     * @throws LogFailed when a write or a sync failed, now or earlier. A failed sync is never tried again,
+     *     because the operating system may have dropped the data
+     */
+    public long sync() throws LogFailed {
+        checkUsable();
+        long wanted = written.position();
+        syncing.lock();
+        try {
+            checkUsable();
+            if (wholeLogUnsynced || durable < Math.min(wanted, written.position())) {
+                syncHeld();
+            }
+            return durable;
+        } finally {
+            syncing.unlock();
+        }
+    }
+
+    /** Syncs everything written so far. Needs {@code syncing}. */
+    private void syncHeld() throws LogFailed {
+        Written covered;
+        long start = background.nanoTime();
+        synchronized (times) {
+            covered = written;
+            syncingSince = waitingSince;
+            waitingSince = NONE;
+            lastSyncStart = start;
+        }
+        try {
+            if (wholeLogUnsynced) {
+                for (LogFile file : files) {
+                    try (Disk.File open = disk.open(file.path())) {
+                        open.sync();
+                    }
+                }
+                disk.syncDirectory(directory);
+                wholeLogUnsynced = false;
+            } else if (covered.file() != null) {
+                covered.file().sync();
+            }
+        } catch (IOException | RuntimeException e) {
+            throw fail(e);
+        } catch (Error e) {
+            fail(e);
+            throw e;
+        }
+        durable = covered.position();
+        synchronized (times) {
+            syncingSince = NONE;
+        }
+        shared.syncTimes().accept(background.nanoTime() - start);
+    }
+
+    /** How long the oldest write has waited that is not synced, in nanoseconds; 0 when all are. */
+    private long oldestUnsyncedAge() {
+        synchronized (times) {
+            long oldest = syncingSince != NONE ? syncingSince : waitingSince;
+            return oldest == NONE ? 0 : background.nanoTime() - oldest;
+        }
+    }
+
+    /** Plans the next sync in the background, half an interval after the last one began. */
+    private void planSync() {
+        if (syncPlanned.compareAndSet(false, true)) {
+            long delay;
+            synchronized (times) {
+                delay = lastSyncStart == NONE ? 0
+                        : lastSyncStart + shared.policy().interval().toNanos() / 2 - background.nanoTime();
+            }
+            background.schedule(this::syncInBackground, Math.max(0, delay));
+        }
+    }
+
+    private void syncInBackground() {
+        syncPlanned.set(false);
+        try {
+            if (!closed && oldestUnsynced()) {
+                sync();
+            }
+            if (!closed && oldestUnsynced()) {
+                planSync();
+            }
+        } catch (LogFailed | IllegalStateException e) {
+            // Kept in `failure`, so the next call reports it; or the log was closed meanwhile, which syncs it.
+        }
+    }
+
+    private boolean oldestUnsynced() {
+        synchronized (times) {
+            return waitingSince != NONE;
+        }
+    }
+
+    /** Writes a closing group once nothing was appended for a while, and otherwise looks again later. */
+    private void closeWhenIdle() {
+        writing.lock();
+        try {
+            if (closed || failure != null || newFileNeeded) {
+                closingPlanned.set(false);
+                return;
+            }
+            long left = lastAppend + settings.closingNanos() - background.nanoTime();
+            if (left > 0) {
+                background.schedule(this::closeWhenIdle, left);
+                return;
+            }
+            closingPlanned.set(false);
+            sync(); // The closing group names what is synced, so this comes first.
+            writeGroup(LogFormat.TYPE_CLOSING, List.of());
+            syncing.lock();
+            try {
+                checkUsable();
+                syncHeld();
+            } finally {
+                syncing.unlock();
+            }
+        } catch (DiskFull e) {
+            // The group only helps to tell damage from an interruption. Without it the log stays correct.
+        } catch (LogFailed e) {
+            // Kept in `failure`: the next call reports it.
+        } finally {
+            writing.unlock();
+        }
+    }
+
+    // ---- Reading ----
+
+    /**
+     * Copies of the entries from {@code first} on, as many as {@code maxBytes} of their bytes allow and at
+     * least one. Empty when {@code first} is the next position, or when the log was cut before it during the
+     * call. The caller derives each position from its place in the list.
+     *
+     * @throws NoLongerKept when the file of the first entry was deleted
+     * @throws Damaged when an entry on disk is not what was written
+     * @throws IllegalArgumentException when {@code first} is after the next position, or a number is below 1
+     */
+    public List<LogEntry> read(long first, long maxBytes) throws IOException {
+        checkUsable();
+        long next = written.position() + 1;
+        if (first < 1 || first > next) {
+            throw new IllegalArgumentException("first position is " + first + ", must be 1 to " + next);
+        }
+        if (maxBytes < 1) {
+            throw new IllegalArgumentException("largest number of bytes is " + maxBytes + ", min is 1");
+        }
+        while (true) {
+            int before = cuts;
+            long last = written.position();
+            if (first > last) {
+                return List.of();
+            }
+            List<LogEntry> inMemory = lastEntries.read(first, last, maxBytes);
+            if (inMemory != null) {
+                shared.hits().increment();
+                return inMemory;
+            }
+            shared.misses().increment();
+            // A cut during the read could mix entries from before and after it, so the read starts again.
+            try {
+                List<LogEntry> entries = readEntries(first, last, maxBytes);
+                if (cuts == before) {
+                    return entries;
+                }
+            } catch (Damaged | NoLongerKept e) {
+                if (cuts == before) {
+                    throw e;
+                }
+            }
+        }
+    }
+
+    private List<LogEntry> readEntries(long first, long last, long maxBytes) throws IOException {
+        List<LogEntry> result = new ArrayList<>();
+        long room = maxBytes;
+        while (room > 0 && first + result.size() <= last) {
+            long position = first + result.size();
+            List<LogFile> now = files;
+            int index = fileOf(now, position);
+            if (index < 0) {
+                if (result.isEmpty()) {
+                    throw new NoLongerKept(position, now.getFirst().first());
+                }
+                return result;
+            }
+            LogFile file = now.get(index);
+            long end = Math.min(last, endOf(now, index));
+            try (LogFileReader reader = new LogFileReader(disk, background, file.path(), id, file.number(),
+                    READ_AHEAD)) {
+                room = readFile(reader, file, first, end, room, result);
+            } catch (NoSuchFileException e) {
+                if (files == now) {
+                    throw new Damaged(file.path(), 0, "the file is missing", e);
+                }
+                // It was deleted since the list was read. The new list says what is still kept.
+            }
+        }
+        return result;
+    }
+
+    private static long readFile(LogFileReader reader, LogFile file, long first, long end, long room,
+                                 List<LogEntry> result) throws IOException {
+        LogFile.Place place = file.placeBefore(first + result.size());
+        long next = place.position();
+        long at = place.offset();
+        for (int number = place.group(); room > 0 && next <= end; number++) {
+            LogFormat.GroupHeader header = reader.group(at, number, next);
+            if (header == null) {
+                throw reader.damaged(at, "group " + number + " is missing or changed");
+            }
+            next += header.count();
+            at += LogFormat.upToPage((long) header.sectors() * LogFormat.SECTOR);
+            if (next > first + result.size()) {
+                room = reader.copyEntries(header, first + result.size(), end, room, result);
+            }
+        }
+        return room;
+    }
+
+    /** The newest file that starts at or before the position, or -1. */
+    private static int fileOf(List<LogFile> files, long position) {
+        for (int i = files.size() - 1; i >= 0; i--) {
+            if (files.get(i).first() <= position) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** The last position that is read from this file: a later file replaced the rest. */
+    private static long endOf(List<LogFile> files, int index) {
+        long end = Long.MAX_VALUE;
+        for (int i = index + 1; i < files.size(); i++) {
+            end = Math.min(end, files.get(i).first() - 1);
+        }
+        return end;
+    }
+
+    // ---- Keeping ----
+
+    /**
+     * Says that no entry before this position is needed by {@code replication}. Files go once the segments
+     * have their entries too (ADR-016).
+     */
+    public void notNeededBefore(long position) {
+        notNeededBefore = Math.max(notNeededBefore, position);
+        deleteSoon();
+    }
+
+    /** Says that the segments have every entry up to this position. */
+    void flushedTo(long position) {
+        flushed = Math.max(flushed, position);
+        deleteSoon();
+    }
+
+    private void deleteSoon() {
+        if (files.size() > 1) {
+            background.execute(this::deleteOldFiles);
+        }
+    }
+
+    /**
+     * Deletes files that are no longer needed, the oldest first and never the newest. The directory is synced
+     * after each one: a power loss could otherwise bring an older file back without the one after it, which
+     * looks like a missing file.
+     */
+    private void deleteOldFiles() {
+        deleting.lock();
+        try {
+            for (LogFile oldest = nextToDelete(); oldest != null; oldest = nextToDelete()) {
+                List<LogFile> before;
+                synchronized (filesChange) {
+                    before = files;
+                    files = List.copyOf(before.subList(1, before.size()));
+                }
+                try {
+                    disk.delete(oldest.path());
+                } catch (IOException e) {
+                    synchronized (filesChange) {
+                        List<LogFile> again = new ArrayList<>(files);
+                        again.addFirst(oldest);
+                        files = List.copyOf(again);
+                    }
+                    background.schedule(this::deleteOldFiles, settings.deleteRetryNanos());
+                    return;
+                }
+                disk.syncDirectory(directory);
+            }
+        } catch (IOException | RuntimeException e) {
+            fail(e);
+        } finally {
+            deleting.unlock();
+        }
+    }
+
+    private LogFile nextToDelete() {
+        List<LogFile> now = files;
+        if (closed || failure != null || now.size() < 2) {
+            return null;
+        }
+        long end = endOf(now, 0);
+        long kept = now.stream().mapToLong(LogFile::size).sum();
+        boolean hasEntries = end >= now.getFirst().first(); // A cut can leave a file without any.
+        boolean needed = hasEntries && end >= notNeededBefore && kept <= settings.keepBytes();
+        return end <= flushed && !needed ? now.getFirst() : null;
+    }
+
+    // ---- State ----
+
+    /**
+     * The content of the file {@code state}, which {@code replication} reads.
+     *
+     * @throws Damaged when it is missing or not what was written
+     */
+    public byte[] readState() throws IOException {
+        checkNotFailed();
+        return VersionedFile.read(disk, background, replica.resolve(STATE_FILE), STATE);
+    }
+
+    /**
+     * Replaces the content of the file {@code state}. When it returns, the new content survives a power loss.
+     *
+     * @throws IllegalArgumentException when the content has more than 64 MiB
+     */
+    public void writeState(byte[] content) throws LogFailed {
+        Objects.requireNonNull(content, "content");
+        if (content.length > STATE.largest()) {
+            throw new IllegalArgumentException("state has " + content.length + " bytes, max is " + STATE.largest());
+        }
+        syncing.lock(); // Two writers would use the same unfinished file.
+        try {
+            checkNotFailed();
+            try {
+                VersionedFile.replace(disk, replica.resolve(STATE_FILE), STATE, content, settings);
+            } catch (IOException | RuntimeException e) {
+                throw fail(e);
+            }
+        } finally {
+            syncing.unlock();
+        }
+    }
+
+    // ---- Failing and closing ----
+
+    private void checkNotFailed() throws LogFailed {
+        if (closed) {
+            throw new IllegalStateException("the log is closed");
+        }
+        Throwable cause = failure;
+        if (cause != null) {
+            throw new LogFailed("the log in " + directory + " failed and is not used again", cause);
+        }
+    }
+
+    private void checkUsable() throws LogFailed {
+        checkNotFailed();
+        if (report.state() == LogReport.State.DAMAGED) {
+            throw new LogFailed("the log in " + directory + " is damaged and is not used", report.damage());
+        }
+    }
+
+    /** Ends the use of the log. The first cause is the one that later calls name. */
+    private synchronized LogFailed fail(Throwable cause) {
+        if (failure == null) {
+            failure = cause;
+        }
+        return cause instanceof LogFailed failed ? failed
+                : new LogFailed("a write or sync of the log in " + directory + " failed", cause);
+    }
+
+    /**
+     * Syncs what is written, and closes the files. A second call does nothing.
+     *
+     * @throws LogFailed when that sync fails
+     */
+    @Override
+    public void close() throws IOException {
+        writing.lock();
+        syncing.lock();
+        preparing.lock();
+        try {
+            if (closed) {
+                return;
+            }
+            try {
+                if (failure == null && started && durable < written.position()) {
+                    syncHeld();
+                }
+            } finally {
+                closed = true;
+                lastEntries.close();
+                try (Disk.File current = written.file(); Disk.File next = unfinished == null ? null : unfinished.file()) {
+                    unfinished = null; // Its file is left over, and the next start deletes it.
+                }
+            }
+        } finally {
+            preparing.unlock();
+            syncing.unlock();
+            writing.unlock();
+        }
+    }
+}

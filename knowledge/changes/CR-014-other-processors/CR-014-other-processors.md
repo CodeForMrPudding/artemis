@@ -9,10 +9,10 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: development
 entry_step:
-stage: intake
-handoff:
+stage: development
+handoff: smari
 links:
-  requirements: [REQ-004, REQ-005, REQ-019, REQ-021]
+  requirements: [REQ-004, REQ-005, REQ-009, REQ-019, REQ-021]
   decisions: [ADR-014]
   designs: []
   ux: []
@@ -32,7 +32,7 @@ On 2026-12-22 smari accepted runs on this x86 machine in place of the other hard
 
 ## Impact assessment
 
-Tests that exist run on other hardware. They prove REQ-004 AC6 and AC10, REQ-005 AC5, REQ-019 AC2 and REQ-021 AC2 there. No code changes unless one fails; a failure becomes a CR of its own.
+Tests that exist run on other hardware. They prove REQ-004 AC6 and AC10, REQ-005 AC5, REQ-009 AC3 and AC8, REQ-019 AC2 and REQ-021 AC2 there. No code changes unless one fails; a failure becomes a CR of its own.
 
 | Item | What changes |
 |---|---|
@@ -62,6 +62,8 @@ CR-013, for the cases of TST-005. The others can run at once.
 |---|---|---|---|---|---|---|
 | 1 | intake | requirement-fit | I1-1: the speed and allocation runs that CR-009 and CR-011 left were missing | CR-009; CR-011; TST-003 | blocking | Fixed |
 | 1 | intake | requirement-fit | I1-2: the criteria that the runs prove were not named | lens checklist | advisory | Fixed |
+| 2 | intake | requirement-fit | Passed, no blocking finding | | | Moved to development, and to smari for the machines |
+| 2 | intake | requirement-fit | I2-1: REQ-009 AC3 and AC8, which U-27b proves, were not named | TST-005 | advisory | Fixed after the round |
 
 ## Approvals
 
@@ -69,5 +71,7 @@ CR-013, for the cases of TST-005. The others can run at once.
 |---|---|---|---|---|
 
 ## Hand-off
+
+To smari, 2026-12-31: the runs need machines, and smari decides which. See Open questions.
 
 ## Outcome

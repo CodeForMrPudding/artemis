@@ -1,0 +1,143 @@
+package io.artemis.storage;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.lang.foreign.MemorySegment;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** The real disk, and a log on it whose process is killed (TST-005 U-3, U-12). */
+class SystemDiskTest {
+
+    private static LogFixture on(Path directory, Background background) throws Exception {
+        LogFixture fixture = new LogFixture(new SystemDisk(), background).every(1_000);
+        fixture.settings = LogSettings.DEFAULT;
+        return fixture;
+    }
+
+    private static ShardLog start(LogFixture fixture, Path replica) throws Exception {
+        ShardLog log = ShardLog.open(fixture.shared(), replica, LogFixture.ID, new LogScan.Manifest(1, 1, 0),
+                () -> 1, false);
+        log.startFileAt(log.report().position() + 1);
+        return log;
+    }
+
+    @Test
+    void operationsDoWhatTheirContractSays(@TempDir Path directory) throws Exception {
+        // DES-005 Parts: `Disk`
+        Disk disk = new SystemDisk();
+        Path sub = directory.resolve("sub");
+        disk.createDirectory(sub);
+        Path file = sub.resolve("a");
+        byte[] bytes = {1, 2, 3, 4, 5};
+        try (Disk.File open = disk.create(file)) {
+            open.write(MemorySegment.ofArray(bytes), 3);
+            open.sync();
+            assertEquals(8, open.size());
+            byte[] read = new byte[10];
+            assertEquals(6, open.read(MemorySegment.ofArray(read), 2));
+            assertArrayEquals(new byte[]{0, 1, 2, 3, 4, 5, 0, 0, 0, 0}, read);
+            assertEquals(0, open.read(MemorySegment.ofArray(read), 8));
+        }
+        assertThrows(FileAlreadyExistsException.class, () -> disk.create(file));
+        assertThrows(NoSuchFileException.class, () -> disk.open(sub.resolve("b")));
+        disk.create(sub.resolve("b")).close();
+        disk.rename(file, sub.resolve("b"));
+        disk.syncDirectory(sub);
+        assertEquals(List.of("b"), disk.list(sub));
+        assertEquals(8, Files.size(sub.resolve("b")));
+        assertTrue(disk.freeBytes(sub) > 0);
+        disk.delete(sub.resolve("b"));
+        assertTrue(!disk.exists(sub.resolve("b")) && disk.exists(sub));
+        assertThrows(NoSuchFileException.class, () -> disk.delete(sub.resolve("b")));
+    }
+
+    @Test
+    void aLogOnTheRealDiskComesBack(@TempDir Path replica) throws Exception {
+        // TST-005 U-12, REQ-009 AC2
+        try (BackgroundThreads threads = new BackgroundThreads(2)) {
+            LogFixture fixture = on(replica, threads);
+            ShardLog.create(fixture.shared(), replica, LogFixture.ID, 1, 1, 0, 1);
+            List<LogEntry> entries = LogFixture.entries(200, 5_000, 1);
+            try (ShardLog log = start(fixture, replica)) {
+                for (int i = 0; i < 200; i += 4) {
+                    log.append(i + 1, entries.subList(i, i + 4), i, i % 16 == 0);
+                }
+                log.writeState(new byte[]{1, 2, 3});
+            }
+            try (ShardLog log = start(fixture, replica)) {
+                assertEquals(200, log.report().position());
+                assertNull(LogFixture.difference(entries, LogFixture.readAll(log, 1)));
+                assertArrayEquals(new byte[]{1, 2, 3}, log.readState());
+            }
+        }
+    }
+
+    /** Appends until it is killed, and prints each position once the log has confirmed it. */
+    static final class Writer {
+        public static void main(String[] args) throws Exception {
+            Path replica = Path.of(args[0]);
+            LogFixture fixture = on(replica, new BackgroundThreads(2));
+            ShardLog log = start(fixture, replica);
+            for (long i = log.report().position() + 1; ; i++) {
+                log.append(i, List.of(LogFixture.entry(1, 1_000, i)), 0, false);
+                System.out.println(i);
+                System.out.flush();
+            }
+        }
+    }
+
+    @Test
+    @Timeout(120)
+    void aKilledProcessLosesNoConfirmedEntry(@TempDir Path replica) throws Exception {
+        // TST-005 U-3, REQ-009 AC9: under an interval of 1 s, five times on the same log
+        try (BackgroundThreads threads = new BackgroundThreads(2)) {
+            LogFixture fixture = on(replica, threads);
+            ShardLog.create(fixture.shared(), replica, LogFixture.ID, 1, 1, 0, 1);
+            long before = 0;
+            for (int round = 1; round <= 5; round++) {
+                Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                        "-Xmx256m", "-cp", System.getProperty("java.class.path"), Writer.class.getName(),
+                        replica.toString()).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+                long confirmed = 0;
+                try (BufferedReader output = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+                    long wanted = before + 300L * round;
+                    for (String line = output.readLine(); line != null; line = output.readLine()) {
+                        confirmed = Long.parseLong(line);
+                        if (confirmed == wanted) {
+                            process.destroyForcibly();
+                        }
+                    }
+                }
+                process.waitFor();
+                assertTrue(confirmed > before, "round " + round + " confirmed nothing");
+                try (ShardLog log = ShardLog.open(fixture.shared(), replica, LogFixture.ID,
+                        new LogScan.Manifest(1, 1, 0), () -> 1, false)) {
+                    long found = log.report().position();
+                    assertTrue(log.report().state() != LogReport.State.DAMAGED, log.report()::toString);
+                    assertTrue(found >= confirmed, confirmed + " confirmed, " + found + " found");
+                    List<LogEntry> entries = LogFixture.readAll(log, 1);
+                    for (int i = 0; i < entries.size(); i++) {
+                        assertNull(LogFixture.difference(List.of(LogFixture.entry(1, 1_000, i + 1)),
+                                entries.subList(i, i + 1)), "entry " + (i + 1));
+                    }
+                    System.out.println("U-3: killed after " + confirmed + " confirmed, " + found + " found");
+                    before = found;
+                }
+            }
+        }
+    }
+}
