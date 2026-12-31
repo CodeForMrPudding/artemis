@@ -42,7 +42,11 @@ final class SpooledNumbers implements AutoCloseable {
                 }
                 file = disk.create(path);
             }
-            file.write(buffer, (long) checksums.size() * size);
+            try {
+                file.write(buffer, (long) checksums.size() * size);
+            } catch (IOException e) {
+                throw DiskFull.orSame(e, disk, path, size);
+            }
             checksums.add(new Checksum().add(buffer).value());
             buffered = 0;
         }
@@ -67,8 +71,11 @@ final class SpooledNumbers implements AutoCloseable {
     public void close() throws IOException {
         arena.close();
         if (file != null) {
-            file.close();
-            disk.delete(path);
+            try {
+                file.close();
+            } finally {
+                Leftover.delete(disk, path);
+            }
         }
     }
 }

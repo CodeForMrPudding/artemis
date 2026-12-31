@@ -111,12 +111,7 @@ final class BlockFileWriter implements AutoCloseable {
             file.write(bytes, offset);
         } catch (IOException e) {
             failed = true;
-            if (disk.freeBytes(path.getParent()) < bytes.byteSize()) {
-                DiskFull full = new DiskFull("the disk of " + path + " became full");
-                full.addSuppressed(e);
-                throw full;
-            }
-            throw e;
+            throw DiskFull.orSame(e, disk, path, bytes.byteSize());
         }
     }
 
@@ -164,8 +159,8 @@ final class BlockFileWriter implements AutoCloseable {
         try {
             file.close();
         } finally {
-            if (!finished && disk.exists(unfinished)) {
-                disk.delete(unfinished);
+            if (!finished) {
+                Leftover.delete(disk, unfinished);
             }
         }
     }

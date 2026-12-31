@@ -31,7 +31,7 @@ class MemtableTest {
 
     @Test
     void recordsAreFoundInTheirOrderWithTheNewestOfAKeyFirst() {
-        // TST-005 U-13, U-15 for a memtable: random puts, replacements and deletes against a sorted map
+        // TST-005 U-13, U-15 for a memtable, REQ-002 AC1 to AC3, REQ-003 AC1, AC2: random puts, replacements and deletes against a sorted map
         record Version(RecordView record, long start, long gone) {
         }
         Random random = new Random(20261231L);

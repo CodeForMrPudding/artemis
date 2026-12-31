@@ -69,6 +69,9 @@ final class BlockFile implements AutoCloseable {
             } catch (IOException second) {
                 e.addSuppressed(second);
             }
+            if (e instanceof NoSuchFileException) {
+                throw new Damaged(path, 0, "the file is missing", e);
+            }
             throw e;
         }
     }
@@ -109,7 +112,11 @@ final class BlockFile implements AutoCloseable {
      */
     void read(int block, MemorySegment target) throws IOException {
         MemorySegment bytes = target.asSlice(0, length(block));
-        CheckedRead.fill(file, path, background, bytes, offset(block));
+        try {
+            CheckedRead.fill(file, path, background, bytes, offset(block));
+        } catch (NoSuchFileException e) {
+            throw new Damaged(path, offset(block), "the file is missing", e);
+        }
         if (!matches(block, bytes)) {
             throw new Damaged(path, offset(block), "the checksum of block " + block + " does not match");
         }

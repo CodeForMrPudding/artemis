@@ -190,6 +190,72 @@ class OpenFilesTest {
     }
 
     @Test
+    void aLogFileDeletedBetweenTwoReadsIsNotDamage() throws Exception {
+        // TST-005 U-12a, U-29: the file was closed for another one, and deleted before it was opened again
+        LogSettings large = new LogSettings(256 << 10, 256 << 10, 1_000_000_000L, 1L << 30, 0, 60_000_000_000L,
+                java.util.Set.of());
+        for (long from : new long[]{1, 100}) {
+            LogFixture start = LogFixture.inMemory(large);
+            start.model().with(DIRECTORY).put(file(1), new byte[]{1});
+            OpenFiles files = new OpenFiles(start.disk, 3);
+            Runnable[] before = {() -> { }};
+            LogFixture fixture = new LogFixture(watched(files, () -> before[0].run()), new ManualBackground());
+            fixture.settings = large;
+            fixture.memory = new LogMemory(java.lang.foreign.Arena.ofAuto(), 0);
+            ShardLog log = fixture.start();
+            List<LogEntry> all = LogFixture.entries(400, 1_000, 1);
+            for (int i = 0; i < all.size(); i += 10) {
+                log.append(i + 1, all.subList(i, i + 10), i, true);
+                fixture.clock().run();
+            }
+            int[] reads = {0};
+            before[0] = () -> {
+                if (++reads[0] == (from == 1 ? 2 : 1)) { // Between two reads, or between the opening and the first one.
+                    log.flushedTo(400);
+                    log.notNeededBefore(401);
+                    fixture.clock().run();
+                    try (Disk.File other = files.openToWrite(file(1))) { // The log holds two files, and this is the third.
+                        assertEquals(1, other.size());
+                    } catch (IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                }
+            };
+            if (from == 1) {
+                List<LogEntry> some = log.read(1, 10 << 20);
+                assertTrue(!some.isEmpty() && some.size() < 400, "read " + some.size());
+                assertEquals(null, LogFixture.difference(all.subList(0, some.size()), some));
+            } else {
+                assertThrows(NoLongerKept.class, () -> log.read(from, 1_000));
+            }
+            assertTrue(reads[0] >= (from == 1 ? 2 : 1));
+            before[0] = () -> { };
+            log.close();
+        }
+    }
+
+    /** The same disk, but something happens before each read of a file. */
+    private static Disk watched(Disk disk, Runnable beforeRead) {
+        return (Disk) proxy(Disk.class, disk, result -> result instanceof Disk.File file
+                ? proxy(Disk.File.class, file, r -> r, beforeRead) : result, () -> { });
+    }
+
+    private static Object proxy(Class<?> type, Object target, java.util.function.UnaryOperator<Object> result,
+                                Runnable beforeRead) {
+        return java.lang.reflect.Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
+                (proxy, method, arguments) -> {
+                    if (method.getName().equals("read")) {
+                        beforeRead.run();
+                    }
+                    try {
+                        return result.apply(method.invoke(target, arguments));
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
+    }
+
+    @Test
     void theOldLogFileStaysOpenUntilItNamesTheNextOne() throws Exception {
         // DES-005, A new file: another reader wants its place between its opening and its last write
         LogFixture before = LogFixture.inMemory();

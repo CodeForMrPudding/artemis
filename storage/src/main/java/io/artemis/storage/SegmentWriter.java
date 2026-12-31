@@ -144,14 +144,7 @@ final class SegmentWriter implements AutoCloseable {
         if (!finished) {
             for (BlockFileType type : new BlockFileType[]{BlockFileType.KEYS, BlockFileType.RECORDS,
                     BlockFileType.VECTORS}) {
-                try {
-                    Path file = directory.resolve(type.fileName());
-                    if (disk.exists(file)) {
-                        disk.delete(file);
-                    }
-                } catch (IOException e) {
-                    first = keepFirst(first, e);
-                }
+                Leftover.delete(disk, directory.resolve(type.fileName()));
             }
         }
         if (first != null) {

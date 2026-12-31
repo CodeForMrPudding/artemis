@@ -411,6 +411,30 @@ class BlockCacheTest {
     }
 
     @Test
+    void aFileThatCannotBeOpenedAgainIsNoFailedRead() throws Exception {
+        // TST-005 U-27b, I-1; DES-005 Failure handling: nothing is wrong with the data
+        BlockCache cache = cache(1);
+        BlockFile first = file(1, 2, BlockFileType.KEYS);
+        OpenFiles files = new OpenFiles(disk, 1);
+        BlockFile file = BlockFile.open(files, background, first.path(), BlockFileType.KEYS);
+        file(2, 1, BlockFileType.KEYS);
+        files.open(DIRECTORY.resolve("2")).close(); // It takes the only place, so the first one is closed.
+        disk.failNext(1, (op, path) -> {
+            waitUntilMissed(cache, BlockFileType.KEYS, 4);
+            return op == ModelDisk.Op.OPEN;
+        });
+        AtomicInteger errors = new AtomicInteger();
+        together(4, n -> {
+            assertThrows(NotOpened.class, () -> reader(cache, file, 60 * SECOND).hold(1));
+            errors.incrementAndGet();
+        });
+        assertEquals(4, errors.get());
+        assertEquals(0, cache.failedReads());
+        BlockReader after = reader(cache, file, SECOND);
+        check(after, after.hold(1), 1, 1);
+    }
+
+    @Test
     void aWaiterHearsOfEveryPlaceThatBecomesFree() throws Exception {
         // TST-005 U-27, U-27b: one reader's block is damaged, and the other one waits for the only place
         BlockFile good = file(1, 1, BlockFileType.KEYS);

@@ -131,6 +131,7 @@ class VersionedFileTest {
             file.write(header, 0);
             file.write(MemorySegment.ofArray(new byte[1]), VersionedFile.HEADER + (64L << 20));
         }
+        takenByRefusal(fixture, log); // The first one loads classes.
         assertTrue(takenByRefusal(fixture, log) < 200_000);
     }
 
@@ -165,8 +166,8 @@ class VersionedFileTest {
     @Test
     void aFailedReplacementEndsTheLog() throws Exception {
         // TST-005 C-18, I-1: each step fails once
-        for (ModelDisk.Op op : new ModelDisk.Op[]{ModelDisk.Op.CREATE, ModelDisk.Op.WRITE, ModelDisk.Op.SYNC,
-                ModelDisk.Op.RENAME, ModelDisk.Op.SYNC_DIRECTORY}) {
+        for (ModelDisk.Op op : new ModelDisk.Op[]{ModelDisk.Op.WRITE, ModelDisk.Op.SYNC, ModelDisk.Op.RENAME,
+                ModelDisk.Op.SYNC_DIRECTORY}) {
             LogFixture fixture = LogFixture.inMemory();
             ShardLog log = fixture.start();
             log.writeState(content(900, 1));
@@ -175,6 +176,23 @@ class VersionedFileTest {
             assertThrows(LogFailed.class, log::sync, op::toString);
             byte[] state = fixture.on(fixture.model().afterKill()).open().readState();
             assertTrue(Arrays.equals(state, content(900, 1)) || Arrays.equals(state, content(1_100, 2)));
+        }
+    }
+
+    @Test
+    void aReplacementThatCouldNotBeginIsTriedAgain() throws Exception {
+        // DES-005, Failure handling: no file could be made, or an old unfinished one stays, and nothing was written
+        for (ModelDisk.Op op : new ModelDisk.Op[]{ModelDisk.Op.CREATE, ModelDisk.Op.DELETE}) {
+            LogFixture fixture = LogFixture.inMemory();
+            ShardLog log = fixture.start();
+            log.writeState(content(900, 1));
+            fixture.model().put(LogFixture.REPLICA.resolve("state.tmp"), new byte[]{1});
+            fixture.model().failNext(1, (failing, path) -> failing == op);
+            assertThrows(NotOpened.class, () -> log.writeState(content(1_100, 2)), op::toString);
+            assertArrayEquals(content(900, 1), log.readState());
+            log.writeState(content(1_100, 2));
+            assertArrayEquals(content(1_100, 2), log.readState());
+            log.close();
         }
     }
 

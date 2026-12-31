@@ -34,7 +34,7 @@ class SegmentTest {
 
     @Test
     void everyRowComesBackAndNoVectorCrossesABlock() throws Exception {
-        // TST-005 U-13a: and the largest and smallest dimensions
+        // TST-005 U-13a, REQ-002 AC1, REQ-003 AC1: also with the largest and smallest dimensions
         int[][] sizes = {{768, 300}, {3_277, 40}, {4_096, 20}, {1, 1_000}, {3, 1_000}, {768, 1}, {768, 0}};
         int[] vectorsPerBlock = {21, 4, 4, 16_384, 5_461, 21, 21};
         for (int i = 0; i < sizes.length; i++) {
@@ -438,6 +438,23 @@ class SegmentTest {
         assertEquals(1L << 24, BlockFormat.blocks(BlockFormat.LARGEST_CONTENT));
     }
 
+    @Test
+    void theLargestContentIsAcceptedAndOneByteMoreIsNot() throws Exception {
+        // TST-005 S-1: the header and the size of the file agree, so only the limit can refuse
+        Path file = path(BlockFileType.KEYS);
+        for (long size : new long[]{0, 8, BlockFormat.LARGEST_CONTENT}) {
+            assertEquals(size, BlockFormat.decodeHeader(header(size), file, BlockFileType.KEYS,
+                    BlockFormat.fileSize(size)).contentSize());
+        }
+        assertThrows(Damaged.class, () -> BlockFormat.decodeHeader(header(BlockFormat.LARGEST_CONTENT + 1), file,
+                BlockFileType.KEYS, BlockFormat.fileSize(BlockFormat.LARGEST_CONTENT + 1)));
+    }
+
+    private static MemorySegment header(long size) {
+        return BlockFormat.encodeHeader(Arena.ofAuto(), BlockFileType.KEYS,
+                new BlockFormat.Header(FileId.random(), size, 0));
+    }
+
     /** Files whose checksums are right, but whose rows name places and sizes that cannot be. */
     @Test
     void placesAndSizesOfRowsAreChecked() throws Exception {
@@ -490,7 +507,7 @@ class SegmentTest {
                     if (failed[0] == null && --left[0] == 0) {
                         failed[0] = op;
                     }
-                    return op == failed[0] && op != ModelDisk.Op.DELETE;
+                    return op == failed[0];
                 });
                 if (left[0] == n && n > 200) {
                     throw new AssertionError("too many operations");
@@ -507,6 +524,10 @@ class SegmentTest {
                     }
                 }
                 assertTrue(done, "failed " + failed[0]);
+                for (String name : disk.list(SegmentFixture.DIRECTORY)) { // The caller hears nothing of a leftover.
+                    assertTrue(List.of("keys", "records", "vectors").contains(name)
+                            || failed[0] == ModelDisk.Op.DELETE && name.endsWith(".tmp"), failed[0] + " left " + name);
+                }
                 assertEquals(30, readAll(disk.afterPowerLoss(new BitSet()), 768).size(), "synced once it is finished");
                 if (failed[0] == null) {
                     System.out.println("I-1: each of " + (n - 1) + " operations of a segment failed " + times + " times");
@@ -535,6 +556,8 @@ class SegmentTest {
             ModelDisk disk = SegmentFixture.disk();
             disk.capacity(room);
             assertThrows(DiskFull.class, () -> SegmentFixture.write(disk, 768, records));
+            assertEquals(List.of(), disk.list(SegmentFixture.DIRECTORY));
+            assertThrows(DiskFull.class, () -> writeWithSpool(disk, records));
             assertEquals(List.of(), disk.list(SegmentFixture.DIRECTORY));
             disk.capacity(Long.MAX_VALUE);
             SegmentFixture.write(disk, 768, records);
