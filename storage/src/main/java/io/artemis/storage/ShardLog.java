@@ -208,18 +208,26 @@ public final class ShardLog implements AutoCloseable {
             return;
         }
         List<Path> stay = new ArrayList<>();
-        for (Path path : leftovers) {
-            try {
-                if (disk.exists(path)) {
-                    disk.delete(path);
+        preparing.lock(); // The next file may be prepared under the name of a leftover, and then it is none.
+        try {
+            for (Path path : leftovers) {
+                if (unfinished != null && path.equals(unfinished.path())) {
+                    continue;
                 }
-            } catch (IOException e) {
-                if (LogFormat.isNumber(path.getFileName().toString())
-                        && Long.parseLong(path.getFileName().toString()) > files.getFirst().number()) {
-                    throw e;
+                try {
+                    if (disk.exists(path)) {
+                        disk.delete(path);
+                    }
+                } catch (IOException e) {
+                    if (LogFormat.isNumber(path.getFileName().toString())
+                            && Long.parseLong(path.getFileName().toString()) > files.getFirst().number()) {
+                        throw e;
+                    }
+                    stay.add(path);
                 }
-                stay.add(path);
             }
+        } finally {
+            preparing.unlock();
         }
         try {
             disk.syncDirectory(directory);
@@ -781,12 +789,16 @@ public final class ShardLog implements AutoCloseable {
                 return List.of();
             }
             List<LogEntry> inMemory = lastEntries.read(first, last, maxBytes);
+            // A cut during the read could mix entries from before and after it, or show a part of a group that
+            // is written there now, so the read starts again.
             if (inMemory != null) {
+                if (cuts != before) {
+                    continue;
+                }
                 shared.hits().increment();
                 return inMemory;
             }
             shared.misses().increment();
-            // A cut during the read could mix entries from before and after it, so the read starts again.
             try {
                 List<LogEntry> entries = readEntries(first, last, maxBytes);
                 if (cuts == before) {

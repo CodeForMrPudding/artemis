@@ -389,6 +389,29 @@ class LogFaultTest {
     }
 
     @Test
+    void aPreparedFileUnderTheNameOfALeftoverIsNotDeleted() throws Exception {
+        // DES-005, Failure handling: the deletion fails, then an opening, and neither says anything about the data
+        LogFixture before = LogFixture.inMemory();
+        try (ShardLog log = before.start()) {
+            log.append(1, LogFixture.entries(1, 100, 1), 0, true);
+        }
+        LogFixture fixture = before.on(before.model().afterKill());
+        Path next = LogFixture.LOG.resolve("3.tmp");
+        assertTrue(fixture.model().exists(LogFixture.LOG.resolve("2")));
+        fixture.model().put(next, new byte[10]);
+        ShardLog log = fixture.start();
+        fixture.model().failNext(1, (op, path) -> op == ModelDisk.Op.DELETE && path.equals(next));
+        fixture.model().failNext(1, (op, path) -> op == ModelDisk.Op.OPEN && path.endsWith("2")
+                && fixture.model().steps().stream().anyMatch(s -> s.op() == ModelDisk.Op.CREATE)
+                && fixture.model().steps().getLast().path().equals(LogFixture.LOG));
+        assertThrows(IOException.class, () -> log.append(2, LogFixture.entries(1, 100, 2), 1, true));
+        assertTrue(fixture.model().exists(next), "the file is prepared for the next try");
+        assertEquals(2, log.append(2, LogFixture.entries(1, 100, 2), 1, true));
+        assertEquals(2, LogFixture.readAll(log, 1).size());
+        log.close();
+    }
+
+    @Test
     void aFailedSyncAfterADeletionIsNotTriedAgain() throws Exception {
         // TST-005 C-20: two deletions are planned, and the first one ends the log
         LogFixture fixture = LogFixture.inMemory();
