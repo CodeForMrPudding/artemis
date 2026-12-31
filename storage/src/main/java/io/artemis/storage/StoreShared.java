@@ -5,7 +5,9 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -94,17 +96,20 @@ final class StoreShared {
         }
     }
 
+    /** Flushes the store with the largest memtables. When that fails, the next one, so one shard stops no other. */
     private boolean flushLargest() {
-        ShardStore largest = stores.stream().max(Comparator.comparingLong(ShardStore::memtableBytes)).orElse(null);
-        if (largest == null || largest.memtableBytes() == 0) {
-            return false;
+        Map<ShardStore, Long> sizes = new HashMap<>(); // Read once, because they change while the list is sorted.
+        stores.forEach(store -> sizes.put(store, store.memtableBytes()));
+        List<ShardStore> largestFirst = sizes.keySet().stream().filter(store -> sizes.get(store) > 0)
+                .sorted(Comparator.comparing(sizes::get).reversed()).toList();
+        for (ShardStore store : largestFirst) {
+            try {
+                store.flush();
+                return true;
+            } catch (IOException | RuntimeException e) {
+                LOG.warn("The memtable of {} could not be flushed to free memory.", store, e);
+            }
         }
-        try {
-            largest.flush();
-            return true;
-        } catch (IOException | RuntimeException e) {
-            LOG.warn("The memtable of {} could not be flushed to free memory.", largest, e);
-            return false;
-        }
+        return false;
     }
 }

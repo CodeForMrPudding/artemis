@@ -5,6 +5,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -18,7 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.function.LongFunction;
+import java.util.function.Supplier;
 
 /**
  * The records of one shard replica: memtables for the newest entries, and segments for the rest (DES-005).
@@ -48,11 +49,22 @@ public final class ShardStore implements AutoCloseable {
     private static final long VIEW_CHECKS = 6;
 
     /** What readers see: the applied position with everything that belongs to it. */
-    private record Shown(long position, long term, long records, long bytes, StoreParts parts) {
+    private record Shown(long position, long term, long records, long bytes, StoreParts parts,
+                         Supplier<byte[]> state) {
+
+        Shown with(StoreParts other) {
+            return new Shown(position, term, records, bytes, other, state);
+        }
+
+        /** After an entry, which may bring a new state of {@code replication}. */
+        Shown after(long at, AppliedEntry entry, long recordsNow, long bytesNow, StoreParts partsNow) {
+            return new Shown(at, entry.term(), recordsNow, bytesNow, partsNow,
+                    entry.state() == null ? state : entry.state());
+        }
     }
 
     /** A memtable that was closed for writing, and the shard at its last entry. */
-    private record Pending(Memtable memtable, Shown at, byte[] state) {
+    private record Pending(Memtable memtable, Shown at) {
     }
 
     /** The record of a key that is not gone: in a memtable, or a row of a segment. */
@@ -71,7 +83,6 @@ public final class ShardStore implements AutoCloseable {
     private final Path segments;
     private final ShardLog log;
     private final AtomicLong manifestNumber;
-    private final LongFunction<byte[]> state;
     private final ShardIndex index;
     private final int dimension;
 
@@ -105,11 +116,9 @@ public final class ShardStore implements AutoCloseable {
     /**
      * @param opened the segments that the manifest names, in its order. The store takes them over
      * @param manifestNumber gets the number of each manifest once it is on disk; the log uses it
-     * @param state the state of {@code replication} after the entry at a position. It is asked between two
-     *     entries, so a batch ends with each entry that changes the state
      */
     ShardStore(StoreShared shared, Path replica, Manifest manifest, List<Segment> opened, ShardLog log,
-               AtomicLong manifestNumber, LongFunction<byte[]> state, ShardIndex index) throws IOException {
+               AtomicLong manifestNumber, ShardIndex index) throws IOException {
         this.shared = shared;
         this.disk = shared.disk();
         this.background = shared.background();
@@ -118,7 +127,6 @@ public final class ShardStore implements AutoCloseable {
         this.segments = replica.resolve(SEGMENTS_DIRECTORY);
         this.log = log;
         this.manifestNumber = manifestNumber;
-        this.state = state;
         this.index = index;
         this.dimension = manifest.dimension();
         this.flushedPosition = manifest.flushed();
@@ -134,7 +142,7 @@ public final class ShardStore implements AutoCloseable {
         }
         Memtable empty = new Memtable(shared.memory());
         shown = new Shown(manifest.flushed(), manifest.term(), manifest.records(), manifest.bytes(),
-                new StoreParts(List.of(empty), parts, manifest.low(), manifest.high()));
+                new StoreParts(List.of(empty), parts, manifest.low(), manifest.high()), manifest::state);
         empty.release();
         opened.forEach(Segment::release); // The parts hold them now.
     }
@@ -260,7 +268,7 @@ public final class ShardStore implements AutoCloseable {
         switch (entry.kind()) {
             case RECORD -> applyRecord(before, position, entry);
             case RAISE_LOW -> raiseLow(before, position, entry);
-            case NOTHING -> shown = new Shown(position, entry.term(), before.records(), before.bytes(), before.parts());
+            case NOTHING -> shown = before.after(position, entry, before.records(), before.bytes(), before.parts());
         }
         logBytes += entry.size();
         if (firstEntry == NONE) {
@@ -300,7 +308,7 @@ public final class ShardStore implements AutoCloseable {
         } else if (settings.has(Mistake.OUTSIDE_RANGE_COUNTS)) {
             records++;
         }
-        shown = new Shown(position, entry.term(), records, bytes, parts);
+        shown = before.after(position, entry, records, bytes, parts);
     }
 
     private static void markGone(Memtable active, Old old, long position) {
@@ -371,28 +379,45 @@ public final class ShardStore implements AutoCloseable {
                 }
             }
             StoreParts next = new StoreParts(parts.memtables, segmentParts, entry.low(), parts.high);
-            shown = new Shown(position, entry.term(), records, bytes, next);
+            shown = before.after(position, entry, records, bytes, next);
             parts.release();
         } else {
-            shown = new Shown(position, entry.term(), records, bytes, parts);
+            shown = before.after(position, entry, records, bytes, parts);
         }
+    }
+
+    /** The key that an entry writes, copied, so that nobody needs the entry after {@code apply} returns. */
+    private record Wanted(long position, long order, MemorySegment key) {
     }
 
     /**
      * Lets the blocks that the look-ups of a batch need be read at the same time, and not one after another.
-     * A shard has at most {@link #LOOKUPS} such helpers in all, because each keeps its batch in memory, and the
-     * background may be far behind.
+     * A shard has at most {@link #LOOKUPS} such helpers in all, because each keeps the keys of its batch in
+     * memory, and the background may be far behind.
      */
     private void readTogether(long first, List<AppliedEntry> entries) {
-        if (entries.size() < SMALLEST_BATCH || shown.parts().segments.isEmpty()) {
+        if (entries.size() < SMALLEST_BATCH || helpers.get() >= LOOKUPS || shown.parts().segments.isEmpty()) {
             return;
         }
-        AtomicInteger next = new AtomicInteger(1); // The applying thread starts with the first one itself.
-        for (int i = 0; i < entries.size() - 1 && helpers.get() < LOOKUPS; i++) {
+        List<Wanted> wanted = new ArrayList<>();
+        for (int i = 1; i < entries.size(); i++) { // The applying thread starts with the first one itself.
+            AppliedEntry entry = entries.get(i);
+            if (entry.kind() == AppliedEntry.Kind.RECORD) {
+                try {
+                    RecordView record = RecordCodec.open(entry.body(), 0, entry.body().byteSize());
+                    wanted.add(new Wanted(first + i, record.order(),
+                            MemorySegment.ofArray(record.key().toArray(ValueLayout.JAVA_BYTE))));
+                } catch (CorruptRecordException e) {
+                    return; // The applying thread meets it too.
+                }
+            }
+        }
+        AtomicInteger next = new AtomicInteger();
+        for (int i = 0; i < wanted.size() && helpers.get() < LOOKUPS; i++) {
             helpers.incrementAndGet();
             background.execute(() -> {
                 try {
-                    lookUp(next, first, entries);
+                    lookUp(next, wanted);
                 } finally {
                     helpers.decrementAndGet();
                 }
@@ -400,15 +425,14 @@ public final class ShardStore implements AutoCloseable {
         }
     }
 
-    private void lookUp(AtomicInteger next, long first, List<AppliedEntry> entries) {
-        for (int n = next.getAndIncrement(); n < entries.size(); n = next.getAndIncrement()) {
-            AppliedEntry entry = entries.get(n);
-            if (entry.kind() != AppliedEntry.Kind.RECORD || first + n <= shown.position() || closed) {
+    private void lookUp(AtomicInteger next, List<Wanted> wanted) {
+        for (int n = next.getAndIncrement(); n < wanted.size(); n = next.getAndIncrement()) {
+            Wanted one = wanted.get(n);
+            if (one.position() <= shown.position() || closed) {
                 continue;
             }
             try (ShardView view = view(deadline())) {
-                RecordView record = RecordCodec.open(entry.body(), 0, entry.body().byteSize());
-                findOld(view.parts(), record.order(), record.key(), deadline());
+                findOld(view.parts(), one.order(), one.key(), deadline());
             } catch (IOException | RuntimeException e) {
                 return; // The applying thread meets the same error and reports it.
             }
@@ -450,10 +474,12 @@ public final class ShardStore implements AutoCloseable {
                 case NO_MEMORY -> {
                     throwAfterFailures();
                     long now = background.nanoTime();
-                    shortSince = shortSince == NONE ? now : shortSince;
-                    if (now - shortSince >= settings.retryNanos()) {
-                        throw new IOException("no memory for the records of " + replica + " came free in "
-                                + settings.retryNanos() / 1_000_000 + " ms");
+                    if (shortSince == NONE || now - shortSince >= settings.retryNanos()) {
+                        if (shortSince != NONE) {
+                            LOG.warn("{} waits for memory for its records. No flush has made any free for {} ms.",
+                                    replica, settings.retryNanos() / 1_000_000);
+                        }
+                        shortSince = now;
                     }
                     withoutLock(shared::waitForMemory);
                 }
@@ -501,14 +527,13 @@ public final class ShardStore implements AutoCloseable {
     /** Closes the newest memtable for writing and puts a new one before it. Under {@code applying}. */
     private void roll() {
         Shown now = shown;
-        byte[] stateThen = state.apply(now.position());
         Memtable full = now.parts().memtables.getFirst();
         Memtable next = new Memtable(shared.memory());
         StoreParts parts = new StoreParts(List.of(next, full), now.parts().segments, now.parts().low,
                 now.parts().high);
         next.release();
-        pending = new Pending(full, now, stateThen);
-        shown = new Shown(now.position(), now.term(), now.records(), now.bytes(), parts);
+        pending = new Pending(full, now);
+        shown = now.with(parts);
         logBytes = 0;
         firstEntry = NONE;
         now.parts().release();
@@ -720,7 +745,7 @@ public final class ShardStore implements AutoCloseable {
                     new long[Manifest.Segment.words(rows)]));
         }
         return new Manifest(manifest.number() + 1, manifest.id(), manifest.collection(), manifest.dimension(),
-                at.parts().low, at.parts().high, at.position(), at.term(), at.records(), at.bytes(), flushed.state(),
+                at.parts().low, at.parts().high, at.position(), at.term(), at.records(), at.bytes(), at.state().get(),
                 described, nextSegment, manifest.firstLogFile());
     }
 
@@ -752,7 +777,7 @@ public final class ShardStore implements AutoCloseable {
                         new long[Manifest.Segment.words(sorted.length)], first, sorted.length));
             }
             StoreParts changed = new StoreParts(List.of(active), next, parts.low, parts.high);
-            shown = new Shown(now.position(), now.term(), now.records(), now.bytes(), changed);
+            shown = now.with(changed);
             pending = null;
             parts.release();
         } finally {

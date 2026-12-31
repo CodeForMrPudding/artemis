@@ -5,7 +5,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.LongFunction;
 
 /**
  * One shard replica on this node, as it was opened: its log, its store and what was found.
@@ -45,12 +44,12 @@ public record Replica(ReplicaReport report, ShardLog log, ShardStore store, byte
      * (DES-007), starts the log and the store, and applies the log from the flushed position on.
      *
      * @param mayFillDisk whether its log may use the last part of the disk, as the cluster records do
-     * @param replicationState the state of {@code replication} after the entry at a position, for a flush
+     * @throws LogFailed when a sync of the log failed after something else did; nobody may open it again
      * @throws UnknownFormat when an intact file has a format version that is not known
      * @throws IOException when a file could not be opened, which says nothing about damage
      */
     static Replica open(LogShared logShared, StoreShared shared, Path directory, ReplicaId id, boolean mayFillDisk,
-                        LongFunction<byte[]> replicationState, ShardIndex index) throws IOException {
+                        ShardIndex index) throws IOException {
         Disk disk = shared.disk();
         if (!disk.exists(directory)) {
             return new Replica(ReplicaReport.missing(), null, null, null);
@@ -78,14 +77,16 @@ public record Replica(ReplicaReport report, ShardLog log, ShardStore store, byte
                 segments.forEach(Segment::release);
                 return new Replica(ReplicaReport.of(log.report()), log, null, null);
             }
-            ShardStore store = new ShardStore(shared, directory, manifest, segments, log, number, replicationState,
-                    index);
+            ShardStore store = new ShardStore(shared, directory, manifest, segments, log, number, index);
             return new Replica(ReplicaReport.of(log.report()), log, store, manifest.state());
         } catch (IOException | RuntimeException e) {
             segments.forEach(Segment::release);
             if (log != null) {
                 try {
-                    log.close();
+                    log.close(); // It syncs what an earlier run of the node wrote.
+                } catch (LogFailed failed) {
+                    failed.addSuppressed(e);
+                    throw failed; // It counts more than any other error, and it must not be tried again (ADR-016).
                 } catch (IOException second) {
                     e.addSuppressed(second);
                 }

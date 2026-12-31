@@ -331,6 +331,21 @@ class ShardStoreTest {
                     wrong.compareAndSet(null, e);
                 }
             }));
+            AtomicLong flushes = new AtomicLong();
+            readers.add(Thread.ofPlatform().start(() -> { // Flushes run while entries are applied.
+                try {
+                    while (!done.get()) {
+                        if (fixture.store.position() - fixture.store.flushedPosition() >= 40_000) {
+                            fixture.store.flush();
+                            flushes.incrementAndGet();
+                        } else {
+                            Thread.sleep(1);
+                        }
+                    }
+                } catch (Throwable e) {
+                    wrong.compareAndSet(null, e);
+                }
+            }));
             long position = 0;
             while (position < 10_000_000 && wrong.get() == null) {
                 List<AppliedEntry> batch = new ArrayList<>();
@@ -338,9 +353,6 @@ class ShardStoreTest {
                     batch.add(AppliedEntry.record(1, repeating(position + i, (position + i) % keys)));
                 }
                 position = fixture.store.apply(position + 1, batch);
-                if (position % 40_000 == 0) {
-                    fixture.store.flush();
-                }
             }
             done.set(true);
             for (Thread reader : readers) {
@@ -350,7 +362,7 @@ class ShardStoreTest {
                 throw new AssertionError(wrong.get());
             }
             System.out.println("U-26: " + position + " entries applied while " + reads + " records and " + scans
-                    + " whole views were read");
+                    + " whole views were read, with " + flushes + " flushes beside them");
             assertEquals(keys, fixture.store.usage().records());
             assertTrue(reads.get() > 10_000 && scans.get() > 100);
             fixture.close();
@@ -442,7 +454,7 @@ class ShardStoreTest {
         second.memory = first.memory;
         second.open();
         ShardStore other = Replica.open(second.logs.shared(), first.shared, StoreFixture.REPLICA, LogFixture.ID, false,
-                StoreFixture::stateAt, ShardIndex.NONE).store();
+                ShardIndex.NONE).store();
         other.start();
         AppliedEntry large = AppliedEntry.record(1, SegmentFixture.event(1, "e", 1_100_000 - 200_000).entry());
         first.store.apply(1, List.of(large));
@@ -464,21 +476,139 @@ class ShardStoreTest {
     }
 
     @Test
-    void aSupplyThatNeverComesFreeIsToldToTheWriter() throws Exception {
-        // TST-005 I-2: memory short. Others hold all of it, and no flush can free any
+    @Timeout(60)
+    void aWriterWaitsForMemoryAndTheLogSaysSo() throws Exception {
+        // TST-005 U-28, DES-005 Failure handling: others hold all of it, and no flush can free any
         StoreFixture fixture = StoreFixture.inMemory(5);
         fixture.memory = new MemtableMemory(Arena.ofAuto(), 2L << 20);
         fixture.start();
         Memtable other = new Memtable(fixture.memory);
         assertEquals(Memtable.Room.YES, other.room(100));
         LogEntry put = StoreFixture.record(SegmentFixture.put(1, "a", 5, 1));
-        IOException error = assertThrows(IOException.class, () -> fixture.write(put));
-        assertTrue(error.getMessage().contains("no memory"), error::toString);
-        assertEquals(10 * SECOND, fixture.clock().paused());
+        RecordingLogs.clear();
+        AtomicReference<Throwable> error = new AtomicReference<>();
+        Thread writer = Thread.ofPlatform().daemon().start(() -> {
+            try {
+                fixture.write(put);
+            } catch (Throwable e) {
+                error.set(e);
+            }
+        });
+        while (writer.isAlive() && RecordingLogs.lines().stream().noneMatch(l -> l.message().contains("waits for memory"))) {
+            Thread.onSpinWait();
+        }
+        assertTrue(writer.isAlive(), () -> "it gave up: " + error.get());
+        assertTrue(fixture.clock().paused() >= 10 * SECOND);
         assertEquals(0, fixture.store.position());
         other.release();
-        assertEquals(1, fixture.store.apply(1, List.of(StoreFixture.applied(put))));
+        writer.join();
+        assertNull(error.get());
         assertNull(fixture.difference());
+        fixture.close();
+    }
+
+    @Test
+    void aShardThatCannotFlushDoesNotStopTheRelief() throws Exception {
+        // DES-005, Records in memory: the next largest one makes room
+        ModelDisk disk = new ModelDisk().with(StoreFixture.REPLICA).with(java.nio.file.Path.of("shards", "8", "3"));
+        StoreFixture broken = new StoreFixture(disk, new ManualBackground(), 0);
+        broken.memory = new MemtableMemory(Arena.ofAuto(), 16L << 20);
+        broken.create();
+        broken.start();
+        StoreFixture other = new StoreFixture(disk, broken.background, 0);
+        other.directory = java.nio.file.Path.of("shards", "8", "3");
+        other.create();
+        ShardStore small = Replica.open(other.logs.shared(), broken.shared, other.directory, LogFixture.ID, false,
+                ShardIndex.NONE).store();
+        small.start();
+        disk.failNext(1_000, (op, path) -> op == ModelDisk.Op.CREATE_DIRECTORY && path.startsWith(StoreFixture.SEGMENTS));
+        small.apply(1, List.of(AppliedEntry.record(1, SegmentFixture.event(1, "e", 1 << 20).entry())));
+        for (int i = 1; i <= 6; i++) {
+            broken.store.apply(i, List.of(AppliedEntry.record(1, SegmentFixture.event(i, "e", 1 << 20).entry())));
+        }
+        broken.clock().run();
+        assertEquals(0, broken.store.flushedPosition());
+        assertEquals(1, small.flushedPosition());
+        small.close();
+        broken.store.close();
+    }
+
+    @Test
+    void viewsStayRightWhileEntriesComeDuringAFlush() throws Exception {
+        // TST-005 U-24, DES-005 Flush step 5: random entries and a view before each step of each flush
+        for (long seed = 1; seed <= 20; seed++) {
+            Random random = new Random(seed);
+            StoreFixture fixture = StoreFixture.inMemory(3).start();
+            List<ShardView> views = new ArrayList<>();
+            int[] during = {0, 0};
+            for (int round = 0; round < 6; round++) {
+                for (int i = 0; i < 40; i++) {
+                    fixture.write(small(random, during));
+                }
+                Runnable end = StoreFixture.atEachStepOfAFlush(fixture.model(), () -> {
+                    views.add(fixture.store.view(Long.MAX_VALUE));
+                    for (int i = random.nextInt(4); i > 0; i--) {
+                        fixture.write(small(random, during));
+                        during[1]++;
+                    }
+                });
+                fixture.store.flush();
+                end.run();
+                assertNull(fixture.difference(), "seed " + seed + ", round " + round);
+            }
+            assertTrue(during[1] > 60, during[1] + " entries during flushes");
+            for (ShardView view : views) {
+                assertNull(StoreFixture.difference(fixture.modelAt(view.position()), view), "seed " + seed);
+                view.close();
+            }
+            fixture.close();
+            StoreFixture again = fixture.on(fixture.model().afterKill()).start();
+            assertNull(again.difference());
+            again.close();
+        }
+    }
+
+    /** Few keys, so that most entries meet an older record. The low end rises slowly. */
+    private static LogEntry small(Random random, int[] low) {
+        int id = random.nextInt(60);
+        return switch (random.nextInt(20)) {
+            case 0 -> StoreFixture.raiseLow(low[0] += random.nextInt(3));
+            case 1, 2, 3, 4, 5 -> StoreFixture.delete(id, "key-" + id);
+            default -> StoreFixture.record(SegmentFixture.put(id, "key-" + id, 3, random.nextLong()));
+        };
+    }
+
+    @Test
+    void aScanLeavesOutNoRecordAfterAFailedRead() throws Exception {
+        // DES-005 Views, REQ-004 AC7: each key once, also when a read failed and the caller asks again
+        StoreFixture written = StoreFixture.inMemory(4_096).start();
+        for (int i = 0; i < 40; i++) {
+            written.write(StoreFixture.record(SegmentFixture.put(i, "a", 4_096, i)));
+        }
+        written.store.flush();
+        written.close();
+        StoreFixture fixture = written.on(written.model().afterKill()).start();
+        try (ShardView view = fixture.store.view(Long.MAX_VALUE)) {
+            ShardView.Scan scan = view.scan();
+            fixture.model().failNext(6, (op, path) -> op == ModelDisk.Op.READ && path.endsWith("vectors"));
+            int errors = 0;
+            long expected = 0;
+            while (true) {
+                RecordView record;
+                try {
+                    record = scan.next();
+                } catch (Damaged e) {
+                    errors++;
+                    continue;
+                }
+                if (record == null) {
+                    break;
+                }
+                assertEquals(expected++, record.order());
+            }
+            assertEquals(40, expected);
+            assertEquals(3, errors);
+        }
         fixture.close();
     }
 
@@ -503,7 +633,7 @@ class ShardStoreTest {
             if (op == ModelDisk.Op.SYNC && path.toString().contains("segments") && syncs[0]++ == 0) {
                 Thread applier = Thread.ofPlatform().start(() -> {
                     try {
-                        store.apply(81, during.stream().map(StoreFixture::applied).toList());
+                        store.apply(81, StoreFixture.applied(81, during));
                     } catch (IOException e) {
                         throw new java.io.UncheckedIOException(e);
                     }

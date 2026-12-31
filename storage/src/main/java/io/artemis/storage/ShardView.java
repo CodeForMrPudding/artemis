@@ -204,7 +204,10 @@ public final class ShardView implements AutoCloseable {
     /** Every record of the view, one after another. */
     public interface Scan {
 
-        /** The next record, valid until the next call, or null after the last one. */
+        /**
+         * The next record, valid until the next call, or null after the last one. After an error the same call
+         * may be made again, and no record is left out.
+         */
         RecordView next() throws IOException;
     }
 
@@ -251,7 +254,8 @@ public final class ShardView implements AutoCloseable {
                     while (row < part.endRow() && !parts.isVisible(part, row, position)) {
                         row++;
                     }
-                    current = row < part.endRow() ? reader.read(row++, this::room) : null;
+                    current = row < part.endRow() ? reader.read(row, this::room) : null;
+                    row++; // Only now: after an error, the next call reads the same row again.
                 }
 
                 private MemorySegment room(long size, long alignment) {

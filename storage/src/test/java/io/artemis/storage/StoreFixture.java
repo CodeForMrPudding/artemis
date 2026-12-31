@@ -113,15 +113,25 @@ final class StoreFixture {
 
     Replica open() throws IOException {
         shared = new StoreShared(disk, background, cache, memory, settings);
-        replica = Replica.open(logs.shared(), shared, directory, LogFixture.ID, false, StoreFixture::stateAt, index);
+        replica = Replica.open(logs.shared(), shared, directory, LogFixture.ID, false, index);
         store = replica.store();
         log = replica.log();
         return replica;
     }
 
-    /** What {@code replication} would keep: something that names the position. */
+    /** What {@code replication} would keep after a position. Each third entry changes it. */
     static byte[] stateAt(long position) {
-        return ("state " + position).getBytes(StandardCharsets.UTF_8);
+        return position < 3 ? new byte[0] : ("state " + position / 3 * 3).getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** Entries from this position on, each third with a new state. */
+    static List<AppliedEntry> applied(long first, List<LogEntry> entries) {
+        List<AppliedEntry> all = new ArrayList<>();
+        for (LogEntry entry : entries) {
+            long position = first + all.size();
+            all.add(position % 3 == 0 ? applied(entry).withState(() -> stateAt(position)) : applied(entry));
+        }
+        return all;
     }
 
     /** Opens the replica and applies the log up to its last usable entry, as a start does. */
@@ -129,15 +139,14 @@ final class StoreFixture {
         open();
         assertTrue(replica.report().state() == ReplicaReport.State.INTACT
                 || replica.report().state() == ReplicaReport.State.INTERRUPTED, replica.report()::toString);
-        if (store.position() > 0) {
-            assertEquals("state " + store.position(), new String(replica.state(), StandardCharsets.UTF_8));
-        }
+        assertEquals(new String(stateAt(store.position()), StandardCharsets.UTF_8),
+                new String(replica.state(), StandardCharsets.UTF_8));
         log.sync();
         log.startFileAt(replica.report().position() + 1);
         store.start();
         long first = store.position() + 1;
         List<LogEntry> kept = LogFixture.readAll(log, first);
-        store.apply(first, kept.stream().map(StoreFixture::applied).toList());
+        store.apply(first, applied(first, kept));
         assertEquals(replica.report().position(), store.position());
         return this;
     }
@@ -179,11 +188,39 @@ final class StoreFixture {
         long first = entries.size() + 1L;
         entries.addAll(more);
         log.append(first, more, first - 1, syncNow);
-        store.apply(first, more.stream().map(StoreFixture::applied).toList());
+        store.apply(first, applied(first, more));
     }
 
     void write(LogEntry... more) throws IOException {
         write(false, List.of(more));
+    }
+
+    /**
+     * Runs this before each step that a flush takes on the disk, but not inside another one. Reads are left out,
+     * because the block that is being read cannot be read again on the same thread.
+     */
+    static Runnable atEachStepOfAFlush(ModelDisk disk, Work work) {
+        boolean[] state = {true, false};
+        disk.failNext(1, (op, path) -> {
+            boolean ofFlush = path.startsWith(SEGMENTS) || path.startsWith(MANIFEST)
+                    || path.getFileName().toString().startsWith("manifest") || path.equals(REPLICA);
+            if (state[0] && !state[1] && ofFlush && op != ModelDisk.Op.READ) {
+                state[1] = true;
+                try {
+                    work.run();
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                } finally {
+                    state[1] = false;
+                }
+            }
+            return false;
+        });
+        return () -> state[0] = false;
+    }
+
+    interface Work {
+        void run() throws IOException;
     }
 
     // ---- Comparing ----

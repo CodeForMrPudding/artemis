@@ -57,6 +57,21 @@ class StoreCrashTest {
         session.flush();
     };
 
+    /** Entries between the steps of two flushes: every kind of change to rows that are being written. */
+    private static final StoreCrashRun.Program DURING = session -> {
+        session.start();
+        session.write(true, put(1, 1), put(2, 2), put(3, 3), put(4, 4), put(5, 5));
+        session.flush();
+        session.write(true, put(1, 6), put(6, 7), put(7, 8), put(8, 9), put(9, 10));
+        session.flushWhile(put(6, 11), StoreFixture.delete(7 % 4, "key-7"), put(2, 12), StoreFixture.delete(3, "key-3"),
+                put(10, 13), put(6, 14), StoreFixture.delete(10 % 4, "key-10"), put(7, 15), StoreFixture.raiseLow(1),
+                put(1, 16), put(8, 17));
+        session.write(false, put(9, 18), put(11, 19));
+        session.flushWhile(StoreFixture.delete(9 % 4, "key-9"), put(11, 20), StoreFixture.raiseLow(2), put(6, 21),
+                StoreFixture.delete(2, "key-6"), put(2, 22));
+        session.write(true, put(3, 23));
+    };
+
     private static final StoreCrashRun.Program EVENTS = session -> {
         session.start();
         for (int i = 0; i < 6; i++) {
@@ -86,8 +101,8 @@ class StoreCrashTest {
     void aStopAtAnyStepLosesNoConfirmedEntryAndNoCount() throws Exception {
         // TST-005 C-1 to C-10, C-18 for the manifest, I-3 with flushes, REQ-009 AC1, AC2, AC5, REQ-001 AC10
         List<Callable<StoreCrashRun.Result>> runs = List.of(() -> crashes(FLUSHES, 3).run(),
-                () -> crashes(STARTS, 3).run(), () -> crashes(EVENTS, 0).run());
-        try (ExecutorService threads = Executors.newFixedThreadPool(3)) {
+                () -> crashes(STARTS, 3).run(), () -> crashes(EVENTS, 0).run(), () -> crashes(DURING, 3).run());
+        try (ExecutorService threads = Executors.newFixedThreadPool(4)) {
             for (Future<StoreCrashRun.Result> run : threads.invokeAll(runs)) {
                 StoreCrashRun.Result result = run.get();
                 assertNull(result.failure());
@@ -175,13 +190,14 @@ class StoreCrashTest {
     }
 
     /** Three batches with a flush after each; the background tries again what failed. Null when the log ended. */
-    private static IOException program(StoreFixture fixture, long[] durable) throws IOException {
+    private static IOException program(StoreFixture fixture, long[] durable, boolean[] flushing) throws IOException {
         fixture.start();
         for (int i = 0; i < 3; i++) {
             fixture.write(true, List.of(put(i, i), put(i + 1, i + 10), StoreFixture.delete(i - 1 & 3, "key-" + (i - 1))));
             durable[0] = fixture.entries.size();
             for (int attempt = 0; ; attempt++) {
                 try {
+                    flushing[0] = true;
                     fixture.store.flush();
                     break;
                 } catch (LogFailed e) {
@@ -189,6 +205,8 @@ class StoreCrashTest {
                 } catch (IOException e) {
                     assertTrue(attempt < 4, e::toString);
                     fixture.clock().advance(10_000_000_000L);
+                } finally {
+                    flushing[0] = false;
                 }
             }
             fixture.clock().run();
@@ -208,12 +226,12 @@ class StoreCrashTest {
                 int[] left = {n};
                 ModelDisk.Op[] failed = {null};
                 java.nio.file.Path[] where = {null};
-                boolean[] inFlush = {false};
+                boolean[] flushing = {false};
                 long[] durable = {0};
                 fixture.model().failNext(times, (op, path) -> {
                     boolean ofFlush = path.startsWith(StoreFixture.SEGMENTS) || path.toString().contains("manifest")
                             || path.equals(StoreFixture.REPLICA) && op == ModelDisk.Op.SYNC_DIRECTORY;
-                    if (fixture.store == null || !ofFlush || op == ModelDisk.Op.READ) {
+                    if (fixture.store == null || !ofFlush || op == ModelDisk.Op.READ && !flushing[0]) {
                         return false;
                     }
                     if (failed[0] == null && --left[0] == 0) {
@@ -222,7 +240,7 @@ class StoreCrashTest {
                     }
                     return failed[0] == op && role(where[0]).equals(role(path));
                 });
-                IOException end = program(fixture, durable);
+                IOException end = program(fixture, durable, flushing);
                 String what = "operation " + n + ", " + failed[0] + " of " + where[0] + ", " + times + " times";
                 if (failed[0] == null) {
                     break;
@@ -252,6 +270,34 @@ class StoreCrashTest {
             System.out.println("I-1: each of " + (n - 1) + " operations of flushes failed " + times + " times, "
                     + ended + " ended the log");
             assertTrue(n > 60 && ended > 0);
+        }
+    }
+
+    @Test
+    void aReadOfAnOldRecordIsTriedOnceMoreAndThenIsDamage() throws Exception {
+        // TST-005 I-1, DES-005 Failure handling: the read of `apply`, once and three times
+        for (int times : new int[]{1, 3}) {
+            StoreFixture written = fixture(3).start();
+            written.write(true, List.of(put(1, 1), put(2, 2)));
+            written.store.flush();
+            written.close();
+            StoreFixture fixture = written.on(written.model().afterKill()).start();
+            LogEntry replace = put(1, 3);
+            fixture.entries.add(replace);
+            fixture.log.append(3, List.of(replace), 2, true);
+            List<AppliedEntry> applied = StoreFixture.applied(3, List.of(replace));
+            int[] failed = {0};
+            fixture.model().failNext(times, (op, path) -> op == ModelDisk.Op.READ
+                    && path.startsWith(StoreFixture.SEGMENTS) && ++failed[0] > 0);
+            if (times == 3) {
+                assertThrows(Damaged.class, () -> fixture.store.apply(3, applied));
+                assertEquals(2, fixture.store.position());
+                assertEquals(2, fixture.store.usage().records());
+            }
+            assertEquals(3, fixture.store.apply(3, applied));
+            assertEquals(times, failed[0]);
+            assertNull(fixture.difference());
+            fixture.close();
         }
     }
 

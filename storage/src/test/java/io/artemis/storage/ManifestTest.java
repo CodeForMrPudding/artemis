@@ -260,8 +260,100 @@ class ManifestTest {
     }
 
     @Test
+    void everyFlippedBitAndCutOfAManifestIsDamage() throws Exception {
+        // TST-005 U-7, REQ-009 AC3
+        StoreFixture written = flushed();
+        byte[] bytes = written.model().content(PATH);
+        assertTrue(bytes.length < 400, "a small one");
+        for (int n = 0; n <= 8 * bytes.length + bytes.length; n++) {
+            byte[] changed = bytes.clone();
+            if (n < 8 * bytes.length) {
+                changed[n / 8] ^= (byte) (1 << n % 8);
+            } else {
+                int length = n - 8 * bytes.length;
+                changed = Arrays.copyOf(bytes, length < bytes.length ? length : length + 1);
+            }
+            ModelDisk disk = written.model().afterKill();
+            disk.put(PATH, changed);
+            StoreFixture fixture = written.on(disk);
+            ReplicaReport report = fixture.open().report();
+            assertEquals(ReplicaReport.Part.MANIFEST, report.part(), "change " + n);
+            assertEquals(PATH, report.damage().file());
+        }
+    }
+
+    @Test
+    void theLargestManifestIsAcceptedAndOneMoreIsRefused() throws Exception {
+        // TST-005 S-1: the content is as long as it claims, so only the limits can refuse it
+        long[] gone = new long[Manifest.Segment.words(Manifest.MOST_ROWS - 65)];
+        Manifest.Segment most = new Manifest.Segment(1, Manifest.MOST_ROWS - 65, segment(1, 1).files(), gone);
+        byte[] rows = manifest(List.of(most, segment(2, 65)), new byte[0]).encode();
+        assertEquals(Manifest.MOST_ROWS, Manifest.decode(rows, PATH).segments().stream()
+                .mapToLong(Manifest.Segment::rows).sum());
+        int second = rows.length - 16 - 32 - 24;
+        ByteBuffer.wrap(rows).order(ByteOrder.LITTLE_ENDIAN).putLong(second + 8, 66); // It has bits for 128 rows.
+        assertRefusedWithoutMemory(rows, "rows in all");
+
+        byte[] state = manifest(List.of(), new byte[Manifest.MOST_STATE]).encode();
+        assertEquals(Manifest.MOST_STATE, Manifest.decode(state, PATH).state().length);
+        byte[] longer = Arrays.copyOf(state, state.length + 1);
+        ByteBuffer.wrap(longer).order(ByteOrder.LITTLE_ENDIAN).putInt(104, Manifest.MOST_STATE + 1);
+        assertRefusedWithoutMemory(longer, "size of the state");
+
+        List<Manifest.Segment> many = new ArrayList<>();
+        for (int i = 1; i <= 1_001; i++) {
+            many.add(segment(i, 1));
+        }
+        byte[] segments = manifest(many.subList(0, 1_000), new byte[0]).encode();
+        assertEquals(1_000, Manifest.decode(segments, PATH).segments().size());
+        byte[] more = Arrays.copyOf(segments, segments.length + 64);
+        System.arraycopy(segments, segments.length - 64, more, segments.length, 64);
+        ByteBuffer.wrap(more).order(ByteOrder.LITTLE_ENDIAN).putInt(36, 1_001).putLong(segments.length, 1_001);
+        assertRefusedWithoutMemory(more, "number of segments");
+
+        byte[] dimension = manifest(List.of(), new byte[0]).encode();
+        ByteBuffer.wrap(dimension).order(ByteOrder.LITTLE_ENDIAN).putInt(32, 4_096);
+        assertEquals(4_096, Manifest.decode(dimension, PATH).dimension());
+    }
+
+    private static void assertRefusedWithoutMemory(byte[] content, String what) {
+        var threads = (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        long before = threads.getCurrentThreadAllocatedBytes();
+        Damaged error = assertThrows(Damaged.class, () -> Manifest.decode(content, PATH));
+        assertTrue(error.getMessage().contains(what), error::toString);
+        assertTrue(threads.getCurrentThreadAllocatedBytes() - before < (33 << 20), "at most the bits before it");
+    }
+
+    @Test
+    void aFailedSyncWhileOpeningIsNotHidden() throws Exception {
+        // DES-005, Failure handling; ADR-016: the log is closed because a segment cannot be read, and its sync fails
+        StoreFixture written = StoreFixture.inMemory(0).start();
+        List<LogEntry> events = new ArrayList<>();
+        for (int i = 0; i < 20_000; i++) { // Several blocks of `keys`, and the range begins inside one.
+            events.add(StoreFixture.record(SegmentFixture.event(i, "event", 1)));
+        }
+        for (int i = 0; i < events.size(); i += 1_000) {
+            written.write(true, events.subList(i, i + 1_000));
+        }
+        written.store.flush();
+        written.write(true, List.of(StoreFixture.raiseLow(10_000)));
+        written.store.flush();
+        written.close();
+        ModelDisk disk = written.model().afterKill();
+        boolean[] logIsOpen = {false};
+        disk.failNext(100, (op, path) -> {
+            logIsOpen[0] |= path.startsWith(LogFixture.LOG);
+            return logIsOpen[0] && op == ModelDisk.Op.READ && path.startsWith(StoreFixture.SEGMENTS);
+        });
+        disk.failNext(1, (op, path) -> op == ModelDisk.Op.SYNC && path.startsWith(LogFixture.LOG));
+        LogFailed error = assertThrows(LogFailed.class, () -> written.on(disk).open());
+        assertTrue(Arrays.stream(error.getSuppressed()).anyMatch(e -> e instanceof Damaged), "the first error too");
+        assertEquals(0, disk.openFiles());
+    }
+
+    @Test
     void anUnknownVersionIsNotDamage() throws Exception {
-        // TST-005 U-34: an older node must not take a newer format for damage
+        // TST-005 U-35: an older node must not take a newer format for damage
         StoreFixture written = flushed();
         ModelDisk disk = written.model().afterKill();
         VersionedFile.replace(disk, PATH, new VersionedFile.Kind(Manifest.KIND.name(), 2, 1 << 20), new byte[]{1},

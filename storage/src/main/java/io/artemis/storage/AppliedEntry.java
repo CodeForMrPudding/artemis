@@ -2,6 +2,7 @@ package io.artemis.storage;
 
 import java.lang.foreign.MemorySegment;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 /**
  * What one committed entry of the log does to a {@link ShardStore}. The log keeps the types of entries as
@@ -12,8 +13,12 @@ import java.util.Objects;
  * @param body the bytes of a record (DES-013), checked before they entered the log; otherwise empty
  * @param low the new lower end of the shard's range, for {@link Kind#RAISE_LOW}
  * @param size the bytes the entry takes in the log, which count for the time of the next flush
+ * @param state gives the state of {@code replication} after this entry, or null when the entry does not change
+ *     it. The store asks when it writes a manifest, later and from any thread, perhaps more than once. The answer
+ *     must be the same each time, whatever was applied since
  */
-public record AppliedEntry(long term, Kind kind, MemorySegment body, long low, long size) {
+public record AppliedEntry(long term, Kind kind, MemorySegment body, long low, long size,
+                           Supplier<byte[]> state) {
 
     /** What an entry does. */
     public enum Kind {
@@ -31,14 +36,19 @@ public record AppliedEntry(long term, Kind kind, MemorySegment body, long low, l
     }
 
     public static AppliedEntry record(long term, MemorySegment body) {
-        return new AppliedEntry(term, Kind.RECORD, body, 0, body.byteSize());
+        return new AppliedEntry(term, Kind.RECORD, body, 0, body.byteSize(), null);
     }
 
     public static AppliedEntry raiseLow(long term, long low, long size) {
-        return new AppliedEntry(term, Kind.RAISE_LOW, MemorySegment.NULL, low, size);
+        return new AppliedEntry(term, Kind.RAISE_LOW, MemorySegment.NULL, low, size, null);
     }
 
     public static AppliedEntry nothing(long term, long size) {
-        return new AppliedEntry(term, Kind.NOTHING, MemorySegment.NULL, 0, size);
+        return new AppliedEntry(term, Kind.NOTHING, MemorySegment.NULL, 0, size, null);
+    }
+
+    /** The same entry, after which {@code replication} has another state. */
+    public AppliedEntry withState(Supplier<byte[]> after) {
+        return new AppliedEntry(term, kind, body, low, size, after);
     }
 }
