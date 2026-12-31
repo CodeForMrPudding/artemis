@@ -31,6 +31,8 @@ final class StoreFixture {
     final Disk disk;
     final Background background;
     final LogFixture logs;
+    /** Another one on a real disk. */
+    Path directory = REPLICA;
     int dimension;
     long low = 0;
     long high = -1L;
@@ -67,7 +69,7 @@ final class StoreFixture {
     }
 
     void create() throws IOException {
-        Replica.create(logs.shared(), REPLICA, LogFixture.ID, 77, dimension, low, high, new byte[]{1});
+        Replica.create(logs.shared(), directory, LogFixture.ID, 77, dimension, low, high, new byte[]{1});
     }
 
     /** The same replica on another disk, with a clock and memory of its own. */
@@ -78,6 +80,7 @@ final class StoreFixture {
         fixture.settings = settings;
         fixture.logs.settings = logs.settings;
         fixture.logs.memory = logs.memory;
+        fixture.memory = memory;
         fixture.entries.addAll(entries);
         return fixture;
     }
@@ -110,7 +113,7 @@ final class StoreFixture {
 
     Replica open() throws IOException {
         shared = new StoreShared(disk, background, cache, memory, settings);
-        replica = Replica.open(logs.shared(), shared, REPLICA, LogFixture.ID, false, StoreFixture::stateAt, index);
+        replica = Replica.open(logs.shared(), shared, directory, LogFixture.ID, false, StoreFixture::stateAt, index);
         store = replica.store();
         log = replica.log();
         return replica;

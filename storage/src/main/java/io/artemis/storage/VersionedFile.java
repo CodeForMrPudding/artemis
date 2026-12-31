@@ -6,6 +6,7 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.Set;
 
 /**
  * A small file that is always replaced as a whole, the form that {@code state} and {@code manifest} share
@@ -43,7 +44,7 @@ final class VersionedFile {
      *     error leaves the old one
      * @throws IllegalArgumentException when the content is larger than its kind allows
      */
-    static void replace(Disk disk, Path path, Kind kind, byte[] content, LogSettings settings) throws IOException {
+    static void replace(Disk disk, Path path, Kind kind, byte[] content, Set<Mistake> mistakes) throws IOException {
         if (content.length > kind.largest()) {
             throw new IllegalArgumentException(path.getFileName() + " has " + content.length + " bytes, max is "
                     + kind.largest());
@@ -57,13 +58,13 @@ final class VersionedFile {
             MemorySegment.copy(content, 0, bytes, ValueLayout.JAVA_BYTE, HEADER, content.length);
             bytes.set(RecordCodec.U32, CHECKSUM_AT, checksum(bytes));
             file.write(bytes, 0);
-            if (!settings.has(Mistake.RENAME_BEFORE_SYNC)) {
+            if (!mistakes.contains(Mistake.RENAME_BEFORE_SYNC)) {
                 file.sync();
             }
         }
         try {
             disk.rename(unfinished, path);
-            if (!settings.has(Mistake.NO_DIRECTORY_SYNC)) {
+            if (!mistakes.contains(Mistake.NO_DIRECTORY_SYNC)) {
                 disk.syncDirectory(path.getParent());
             }
         } catch (IOException e) {

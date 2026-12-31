@@ -1,5 +1,6 @@
 package io.artemis.storage;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Path;
@@ -62,7 +63,18 @@ record Manifest(long number, ReplicaId id, long collection, int dimension, long 
         segments = List.copyOf(segments);
     }
 
-    byte[] encode() {
+    /**
+     * The content of the file.
+     *
+     * @throws IOException when it is over a limit of {@link #decode}, which would then refuse it
+     */
+    byte[] encode() throws IOException {
+        long rows = segments.stream().mapToLong(Segment::rows).sum();
+        if (segments.size() > MOST_SEGMENTS || rows > MOST_ROWS || state.length > MOST_STATE) {
+            throw new IOException("the manifest of " + id + " would have " + segments.size() + " segments, " + rows
+                    + " rows and a state of " + state.length + " bytes, max is " + MOST_SEGMENTS + ", " + MOST_ROWS
+                    + " and " + MOST_STATE);
+        }
         long size = FIXED + state.length;
         for (Segment segment : segments) {
             size += SEGMENT + (long) segment.files().size() * FILE + (long) segment.gone().length * Long.BYTES;

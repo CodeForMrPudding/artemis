@@ -63,6 +63,11 @@ class SystemDiskTest {
         disk.delete(sub.resolve("b"));
         assertTrue(!disk.exists(sub.resolve("b")) && disk.exists(sub));
         assertThrows(NoSuchFileException.class, () -> disk.delete(sub.resolve("b")));
+        disk.create(file).close();
+        assertThrows(java.nio.file.DirectoryNotEmptyException.class, () -> disk.delete(sub));
+        disk.delete(file);
+        disk.delete(sub);
+        assertTrue(!disk.exists(sub));
     }
 
     @Test
@@ -82,6 +87,90 @@ class SystemDiskTest {
                 assertEquals(200, log.report().position());
                 assertNull(LogFixture.difference(entries, LogFixture.readAll(log, 1)));
                 assertArrayEquals(new byte[]{1, 2, 3}, log.readState());
+            }
+        }
+    }
+
+    // ---- F-1 for the store ----
+
+    /** Entry i of an endless list: puts, replacements and deletes of 500 keys. */
+    private static LogEntry storeEntry(long i) {
+        int id = (int) (i * 7_919 % 500);
+        return i % 7 == 0 ? StoreFixture.delete(id % 9, "key-" + id)
+                : StoreFixture.record(SegmentFixture.put(id % 9, "key-" + id, 16, i));
+    }
+
+    private static StoreFixture storeOn(Path replica, Background background) {
+        StoreFixture fixture = new StoreFixture(new SystemDisk(), background, 16);
+        fixture.directory = replica;
+        fixture.logs.settings = LogSettings.DEFAULT;
+        fixture.logs.every(1_000);
+        return fixture;
+    }
+
+    /** Writes and flushes until it is killed, and prints each position once it is applied. */
+    static final class StoreWriter {
+        public static void main(String[] args) throws Exception {
+            StoreFixture fixture = storeOn(Path.of(args[0]), new BackgroundThreads(2));
+            for (long i = 1; i <= Long.parseLong(args[1]); i++) {
+                fixture.entries.add(storeEntry(i));
+            }
+            fixture.start();
+            Thread.ofPlatform().daemon().start(() -> {
+                try {
+                    while (true) {
+                        fixture.log.notNeededBefore(fixture.store.flush() + 1);
+                    }
+                } catch (java.io.IOException e) {
+                    e.printStackTrace();
+                }
+            });
+            for (long i = fixture.store.position() + 1; ; i++) {
+                fixture.write(storeEntry(i));
+                System.out.println(i);
+                System.out.flush();
+            }
+        }
+    }
+
+    @Test
+    @Timeout(120)
+    void aProcessThatIsKilledDuringFlushesLosesNoRecord(@TempDir Path above) throws Exception {
+        // TST-005 F-1 without the power cut, U-15, REQ-009 AC1, AC9: six times on the same replica
+        Path replica = java.nio.file.Files.createDirectory(above.resolve("3"));
+        try (BackgroundThreads threads = new BackgroundThreads(2)) {
+            storeOn(replica, threads).create();
+            long before = 0;
+            for (int round = 1; round <= 6; round++) {
+                Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                        "-Xmx256m", "-cp", System.getProperty("java.class.path"), StoreWriter.class.getName(),
+                        replica.toString(), Long.toString(before)).redirectError(ProcessBuilder.Redirect.DISCARD)
+                        .start();
+                long confirmed = 0;
+                try (BufferedReader output = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+                    long wanted = before + 1_000L * round + 37;
+                    for (String line = output.readLine(); line != null; line = output.readLine()) {
+                        confirmed = Long.parseLong(line);
+                        if (confirmed == wanted) {
+                            process.destroyForcibly();
+                        }
+                    }
+                }
+                process.waitFor();
+                assertTrue(confirmed > before, "round " + round + " confirmed nothing");
+                StoreFixture fixture = storeOn(replica, threads);
+                for (long i = 1; i <= confirmed + 1; i++) { // One more may be there that was not printed.
+                    fixture.entries.add(storeEntry(i));
+                }
+                fixture.start();
+                long flushed = fixture.store.flushedPosition();
+                before = fixture.store.position();
+                assertTrue(before >= confirmed, confirmed + " confirmed, " + before + " found");
+                assertNull(fixture.difference());
+                System.out.println("F-1: killed after " + confirmed + " confirmed, " + before + " found, flushed up to "
+                        + flushed);
+                assertTrue(flushed > 0);
+                fixture.close();
             }
         }
     }

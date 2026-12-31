@@ -1011,7 +1011,7 @@ public final class ShardLog implements AutoCloseable {
         try {
             checkNotFailed();
             try {
-                VersionedFile.replace(disk, replica.resolve(STATE_FILE), STATE, content, settings);
+                VersionedFile.replace(disk, replica.resolve(STATE_FILE), STATE, content, settings.mistakes());
             } catch (NotOpened e) {
                 throw e;
             } catch (IOException | RuntimeException e) {

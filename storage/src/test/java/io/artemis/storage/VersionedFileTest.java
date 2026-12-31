@@ -82,7 +82,7 @@ class VersionedFileTest {
         // TST-005 U-35
         LogFixture fixture = LogFixture.inMemory();
         VersionedFile.Kind later = new VersionedFile.Kind(ShardLog.STATE.name(), 2, 1 << 20);
-        VersionedFile.replace(fixture.disk, STATE, later, content(10, 1), fixture.settings);
+        VersionedFile.replace(fixture.disk, STATE, later, content(10, 1), java.util.Set.of());
         UnknownFormat error = assertThrows(UnknownFormat.class, () -> fixture.open().readState());
         assertTrue(error.getMessage().endsWith("has format version 2, this version of Artemis knows up to 1"));
     }

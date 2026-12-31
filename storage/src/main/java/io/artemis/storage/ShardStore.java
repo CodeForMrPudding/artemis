@@ -92,7 +92,7 @@ public final class ShardStore implements AutoCloseable {
     private volatile Pending pending;
     private volatile Shown shown;
     private volatile long flushedPosition;
-    private volatile IOException lastFailure;
+    private volatile Exception lastFailure;
     private volatile boolean closed;
     private final AtomicInteger failures = new AtomicInteger();
     private final AtomicBoolean retryPlanned = new AtomicBoolean();
@@ -465,10 +465,12 @@ public final class ShardStore implements AutoCloseable {
     }
 
     private void throwAfterFailures() throws IOException {
-        IOException last = lastFailure;
+        Exception last = lastFailure;
         if (failures.get() >= settings.failuresTold() && last != null) {
-            throw last instanceof LogFailed ? last
-                    : new IOException("the memtable of " + replica + " could not be flushed", last);
+            if (last instanceof LogFailed failed) {
+                throw failed;
+            }
+            throw new IOException("the memtable of " + replica + " could not be flushed", last);
         }
     }
 
@@ -569,7 +571,7 @@ public final class ShardStore implements AutoCloseable {
                 write(now);
                 failures.set(0);
                 lastFailure = null;
-            } catch (IOException e) {
+            } catch (IOException | RuntimeException e) {
                 lastFailure = e;
                 failures.incrementAndGet();
                 throw e;
@@ -602,7 +604,8 @@ public final class ShardStore implements AutoCloseable {
             }
             old = withMarks(shown.parts(), at.position());
             next = describe(flushed, old, written);
-            VersionedFile.replace(disk, replica.resolve(MANIFEST_FILE), Manifest.KIND, next.encode(), LogSettings.DEFAULT);
+            VersionedFile.replace(disk, replica.resolve(MANIFEST_FILE), Manifest.KIND, next.encode(),
+                    settings.mistakes());
         } catch (VersionedFile.NameUnsure e) {
             // Nobody knows which manifest is on disk, so its files stay.
             dead = e;
