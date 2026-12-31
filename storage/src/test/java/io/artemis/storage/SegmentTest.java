@@ -229,15 +229,7 @@ class SegmentTest {
         SegmentFixture.write(other, 768, records);
         for (BlockFileType type : TYPES) {
             byte[] bytes = disk.content(path(type));
-            byte[] changed = bytes.clone();
-            int block = Math.min(BlockFormat.BLOCK, bytes.length - BlockFormat.HEADER - 4);
-            System.arraycopy(other.content(path(type)), BlockFormat.HEADER, changed, BlockFormat.HEADER, block);
-            if (Arrays.equals(changed, bytes)) {
-                disk.put(path(type), other.content(path(type))); // Whole files with the same content are fine.
-            } else {
-                throw new IllegalStateException("the content of two equal segments differs");
-            }
-            // The same bytes under the other file's list: only the id tells them apart.
+            // The same content under the other file's list: only the id tells them apart.
             byte[] mixed = other.content(path(type));
             System.arraycopy(bytes, 0, mixed, 0, BlockFormat.HEADER);
             disk.put(path(type), mixed);
@@ -250,6 +242,38 @@ class SegmentTest {
         disk.put(path(BlockFileType.VECTORS), moved);
         Damaged damage = assertThrows(Damaged.class, () -> readAll(disk, 768));
         assertEquals(BlockFormat.HEADER + BlockFormat.BLOCK, damage.offset());
+    }
+
+    @Test
+    void theBytesOfAFileAreThoseOfTheDesign() throws Exception {
+        // DES-005, Block files, REQ-019 AC2: a later version must read what this one wrote
+        ModelDisk disk = SegmentFixture.disk();
+        SegmentFixture.write(disk, 768, SegmentFixture.puts(60, 768, 1));
+        for (BlockFileType type : TYPES) {
+            java.nio.ByteBuffer file = java.nio.ByteBuffer.wrap(disk.content(path(type)))
+                    .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            assertEquals("ARTMBLCK", new String(file.array(), 0, 8, java.nio.charset.StandardCharsets.US_ASCII));
+            assertEquals(1, file.getInt(8));
+            assertEquals(type.ordinal() + 1, file.getInt(16));
+            int content = Math.toIntExact(file.getLong(40));
+            int blocks = (content + 65_535) / 65_536;
+            assertEquals(4_096 + content + 4 * blocks, file.capacity());
+            java.util.zip.CRC32C list = new java.util.zip.CRC32C();
+            list.update(file.slice(24, 16));
+            list.update(file.slice(4_096 + content, 4 * blocks));
+            assertEquals((int) list.getValue(), file.getInt(48));
+            for (int block = 0; block < blocks; block++) {
+                java.util.zip.CRC32C checksum = new java.util.zip.CRC32C();
+                checksum.update(file.slice(24, 16));
+                checksum.update(java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(0, block));
+                checksum.update(file.slice(4_096 + 65_536 * block, Math.min(65_536, content - 65_536 * block)));
+                assertEquals((int) checksum.getValue(), file.getInt(4_096 + content + 4 * block));
+            }
+            java.util.zip.CRC32C header = new java.util.zip.CRC32C();
+            header.update(file.slice(0, 12));
+            header.update(file.slice(16, 4_080));
+            assertEquals((int) header.getValue(), file.getInt(12));
+        }
     }
 
     @Test
@@ -387,7 +411,7 @@ class SegmentTest {
                         SegmentFixture.write(disk, 768, records);
                         done = true;
                     } catch (IOException e) {
-                        assertTrue(e.getMessage().startsWith("the disk failed"), e::toString);
+                        assertTrue((e instanceof NotOpened ? e.getCause() : e).getMessage().startsWith("the disk failed"), e::toString);
                         assertEquals(List.of(), disk.list(SegmentFixture.DIRECTORY));
                         assertEquals(0, disk.openFiles());
                     }

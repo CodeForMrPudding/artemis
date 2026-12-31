@@ -3,6 +3,7 @@ package io.artemis.storage;
 import java.io.IOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -125,7 +126,15 @@ final class OpenFiles implements Disk {
         }
 
         private File acquire(boolean forWriting) throws IOException {
-            return acquire(() -> disk.open(path), forWriting);
+            return acquire(() -> {
+                try {
+                    return disk.open(path);
+                } catch (NoSuchFileException e) {
+                    throw e; // Somebody deleted it, and waiting does not bring it back.
+                } catch (IOException e) {
+                    throw new NotOpened("the file " + path.getFileName() + " could not be opened again", e);
+                }
+            }, forWriting);
         }
 
         private File acquire(Opening how, boolean forWriting) throws IOException {
@@ -151,8 +160,8 @@ final class OpenFiles implements Disk {
                     victim = oldest.real; // Its place passes to this file, so the number stays.
                     oldest.real = null;
                 } else {
-                    throw new IOException("all " + limit + " open files are in use, " + path.getFileName()
-                            + " cannot be opened");
+                    throw new NotOpened("all " + limit + " open files are in use, " + path.getFileName()
+                            + " cannot be opened", null);
                 }
                 opening = true;
             } finally {

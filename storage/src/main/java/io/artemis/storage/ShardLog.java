@@ -665,6 +665,8 @@ public final class ShardLog implements AutoCloseable {
             }
             try (open) {
                 open.sync();
+            } catch (NotOpened e) {
+                throw e;
             } catch (IOException | RuntimeException e) {
                 throw fail(e);
             }

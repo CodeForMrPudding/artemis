@@ -114,6 +114,68 @@ class OpenFilesTest {
     }
 
     @Test
+    void aFileThatCannotBeOpenedAgainIsNotDamage() throws Exception {
+        // DES-005, Failure handling: too many files are open; REQ-009 AC3 speaks of damage only
+        ModelDisk disk = SegmentFixture.disk();
+        SegmentFixture.write(disk, 5, SegmentFixture.puts(3, 5, 1));
+        disk.with(DIRECTORY).put(file(1), new byte[]{1});
+        ManualBackground background = new ManualBackground();
+        OpenFiles files = new OpenFiles(disk, 1);
+        Segment segment = Segment.open(files, background, SegmentFixture.cache(background, 1),
+                SegmentFixture.DIRECTORY, 5, Long.MAX_VALUE);
+        SegmentReader reader = new SegmentReader(segment, Long.MAX_VALUE);
+        Disk.File other = files.open(file(1));
+        for (int i = 0; i < 3; i++) {
+            disk.failNext(1, (op, path) -> op == ModelDisk.Op.OPEN);
+            assertThrows(NotOpened.class, () -> reader.read(1, java.lang.foreign.Arena.ofAuto()));
+        }
+        other.write(MemorySegment.ofArray(new byte[1]), 0);
+        IOException error = assertThrows(NotOpened.class, () -> reader.read(1, java.lang.foreign.Arena.ofAuto()));
+        assertEquals("all 1 open files are in use, records cannot be opened", error.getMessage());
+        other.close();
+        assertEquals(5, reader.read(1, java.lang.foreign.Arena.ofAuto()).dimension());
+        // A file that is gone is damage.
+        read(files.open(file(1)));
+        disk.remove(SegmentFixture.DIRECTORY.resolve("vectors"));
+        assertThrows(Damaged.class, () -> new SegmentReader(segment, Long.MAX_VALUE).magnitude(0));
+        segment.release();
+    }
+
+    @Test
+    void aLogWhoseFileWasClosedMeanwhileSyncsItLater() throws Exception {
+        // DES-005, Failure handling: the first sync after a start opens every file, and another user takes its place
+        LogFixture before = LogFixture.inMemory();
+        before.start().append(1, LogFixture.entries(1, 100, 1), 0, true);
+        ModelDisk disk = before.model().afterKill();
+        disk.with(DIRECTORY).put(file(1), new byte[]{1});
+        OpenFiles files = new OpenFiles(disk, 1);
+        Disk.File other = files.open(file(1));
+        boolean[] taking = {false};
+        // The same disk, but after a file was opened, another one takes its place, and opening it again fails.
+        Disk busy = (Disk) java.lang.reflect.Proxy.newProxyInstance(Disk.class.getClassLoader(),
+                new Class<?>[]{Disk.class}, (proxy, method, arguments) -> {
+                    Object result;
+                    try {
+                        result = method.invoke(files, arguments);
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                    if (taking[0] && method.getName().equals("open")) {
+                        taking[0] = false;
+                        assertEquals(1, other.size());
+                        disk.failNext(1, (op, path) -> op == ModelDisk.Op.OPEN);
+                    }
+                    return result;
+                });
+        LogFixture fixture = new LogFixture(busy, new ManualBackground());
+        ShardLog log = fixture.start();
+        taking[0] = true;
+        assertThrows(NotOpened.class, log::sync);
+        assertEquals(1, log.sync());
+        log.close();
+    }
+
+    @Test
     @Timeout(60)
     void manyThreadsStayUnderTheLimit() throws Exception {
         // TST-005 U-29: 6 threads, 6 places, 20 files
