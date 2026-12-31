@@ -8,7 +8,7 @@ created: 2026-12-27
 requested_by: smari
 pipeline: PIPE-001
 entry_stage: pre-development
-entry_step: design
+entry_step: architecture
 stage: pre-development
 handoff:
 links:
@@ -29,6 +29,8 @@ links:
 ## Request
 
 On 2026-12-26 an agent asked: "do you want me to open CR-012 for the slow comparisons of tiny numbers and the five-round P-1 and P-2, before step 4 (storage)?" smari answered on 2026-12-27: "Merged continue". Both points were found in CR-011.
+
+On 2026-12-31 smari asked whether the computation itself can be made faster. An agent proposed a faster `l2`, which changes ADR-014. smari answered: "I approve the faster l2. Run the review and continue with the dev".
 
 ## Impact assessment
 
@@ -69,8 +71,8 @@ Two smaller facts from the same runs, recorded only here:
 |---|---|---|---|
 | 1 and 2, `dot` and `cosine` | The query is scaled by a power of two, and its components below 2⁻⁴⁰ of its magnitude are dropped. No product is then too small, and no float64 is needed while the stored magnitude is below 2⁶² | 2.4 to 3.8 µs before; 40 to 44 ns now | 34 to 35 µs before; 0.10 to 0.11 µs now |
 | 1, `l2`, both vectors tiny | Float64 at once, by the upper limit (‖a‖ + ‖b‖)² | 4.1 to 4.9 µs before; about 1.7 µs now | 36 µs before; about 2.1 µs now |
-| 2, `l2`, a normal magnitude | Accepted, and its cost stated. A remedy would cost every normal comparison a further multiplication | 2.4 to 3.1 µs | 33 to 34 µs |
-| 2, stored components below 2⁻¹²⁶ | Accepted: only marking or changing stored rows would help | 2.5 µs | 16 µs |
+| 2, `l2`, a normal magnitude | Fused multiply-add, and lanes that start at 2⁻¹²⁰. At first this case was accepted, because only a further multiplication was considered. Changed on 2026-12-31 | 2.4 to 3.1 µs before; 48 to 62 ns now | 33 to 37 µs before; 0.10 µs now |
+| 2, components below 2⁻¹²⁶, stored ones or under `l2` differences | Accepted: only marking or changing stored rows would help | 2.4 to 2.6 µs | 16 to 41 µs |
 | 3, the counter | Counts every score computed in float64. Its text changes | | |
 | 4, `manhattan` | Accepted: slow only on slow cores | as normal | 16 to 36 µs |
 | 6, P-1 and P-2 | 2,048,000 comparisons to settle, then the median of five rounds. In 16 processes with that, P-1 in cache was 53 to 60 ns and the plain version 401 to 451 ns | | |
@@ -89,23 +91,41 @@ Two smaller facts from the same runs, recorded only here:
 - 30,000 extreme pairs: a random exponent from −140 to 59 for each vector, and components up to 2¹¹⁹ smaller in most of them. The worst error of all pairs was 9.31 × 10⁻⁸ of ‖a‖ · ‖b‖. No sum overflowed.
 - Stored components of about 10¹⁸ in all 768 dimensions did not fall back. The first review showed that components of about 10²¹ do, with a normal query. Without the scale they do not.
 
-So the aim is reached except in the two accepted cases on fast cores. Both take up to about 3 µs instead of 2.
+**The trial of the faster `l2`,** on 2026-12-31, on the same machine. A copy of `main` outside the repository got the change in its generator, its plain version and `Kernels`. One process for each version, 768 dimensions, the median of five rounds of 40 samples of 128 comparisons over 64 rows:
+
+| Vectors, in cache | 256 bits, before → now | 128 bits | Plain | 256 bits, slow core |
+|---|---|---|---|---|
+| Normal | 48 → 45 ns | 122 → 116 | 399 → 371 | 109 → 99 |
+| One normal component, the rest about 10⁻²⁰ | 2,430 → 62 | 4,787 → 95 | 19,156 → 370 | 36,643 → 98 |
+| The same with 10⁻³⁰ | 48 → 48 | 102 → 162 | 433 → 373 | 17,277 → 98 |
+| The same with 10⁻⁴⁰ | 48 → 2,409 | 101 → 4,797 | 513 → 19,398 | 36,773 → 37,789 |
+
+- **From memory,** 100,000 rows, the median of five scans. Normal: 146 → 153 ns on a fast core, and 311 → 313 on a slow one. With 10⁻²⁰: 2,673 → 133 and 41,083 → 313.
+- **At 799 dimensions,** with a rest: normal 68 → 72 ns, and 2,675 → 133 with 10⁻²⁰, at 256 bits on a fast core.
+- **One case is worse now:** components about 10⁻⁴⁰ in both vectors on fast cores. The product of two such numbers was 0, which is fast. Now the number itself is an input of the instruction. `dot` has had this cost all along.
+- **Bits and error.** 60,000 random pairs of 1 to 1,200 dimensions, and of 4,096, half of them with exponents from −140 to 59. The versions for 256 and 128 bits had the bits of the plain one for every pair. The worst relative error of a score that stayed in float32 was 9.28 × 10⁻⁸.
+- **The tests of `math`** passed on the copy, all 34, with new known answers for `l2`. Among them are U-1, U-2, U-19 and U-20.
+- **Without the instruction** (`-XX:-UseFMA`), the plain version took 214 µs for a normal pair, and up to 460 µs for tiny ones. At 256 bits a vector of 768 components stayed fast, at 66 to 163 ns. So the option may not show what a processor without the instruction does there.
+- **Not measured:** 512 bits and ARM.
+
+So the aim is reached except in the one accepted case on fast cores, which takes up to about 2.6 µs instead of 2.
 
 **The benchmarks.** P-1 in cache missed its 80 ns in 4 of 8 runs on 2026-12-26, and the plain version in P-2 its 700 ns in 6 of 8. The machine was quiet. Each takes one 95th percentile, which can fall into a short slow phase of the process. Every process came back to its normal speed when it was measured on. P-4 had the same fault and now takes the median of five rounds. Five rounds alone would still miss for 1 of 8 processes in P-1, so the design also looks at the time to settle.
 
 | Item | What changes |
 |---|---|
-| DES-003 | A new section, The scaled query. Fallback to double precision: when a score goes to float64 at once. Error bound; Security, Cost; Performance: the cost of tiny components |
-| TST-003 | U-3, which scores go to float64, and U-21, the scaled query. U-20: huge components too, since tiny ones no longer fall back under `dot` and `cosine`. S-2: each slow way, not "about five times". P-5, the time of tiny components. P-1 and P-2: five rounds. U-4 is checked, unchanged |
+| DES-003 | Two new sections, The scaled query and Small squares under `l2`. The fixed shape: the term and the start of `l2`. Fallback to double precision: when a score goes to float64 at once. Error bound; Security, Cost; Performance: the cost of tiny components |
+| TST-003 | U-3, which scores go to float64, and U-21, the scaled query. U-20: huge components too, since tiny ones no longer fall back under `dot` and `cosine`. U-22, small squares under `l2`. S-2: each slow way, not "about five times". P-5, the time of tiny components. P-1 and P-2: five rounds. U-4 is checked, unchanged |
 | DES-011 | The text of `artemis_math_fallbacks_total`: "computed in float64 instead of float32", since the first pass can be left out |
+| `Kernel`, the generated kernels, `PlainKernel` and `known-answers.txt` | At development: the faster `l2` |
 | `Kernels` and `PreparedQuery`; tests and benchmarks of `math` | At development, by a plan written at design |
 | `MetricCatalogue` in `observability` | The same text as in DES-011, which `/metrics` shows |
-| ADR-014 | Checked, unchanged: it says that a result too low to be precise is computed in float64. Skipping a float32 pass whose result is thrown away keeps that |
-| REQ-004, REQ-005 | Checked, unchanged: the same results on every node (REQ-004 AC6, AC10), within the same error (REQ-005 AC5). The bits of a score change only where a component of the query is dropped, where a product was too small or a sum overflowed before, where ‖a‖ · ‖b‖ is below 2⁻¹⁰⁰ and float64 was used before, or where the stored magnitude is 2⁶² or more. Under `l2` they can change where float64 is used at once and the rounded float32 sum would just have reached 2⁻¹⁰⁰. DES-003 shows the error |
+| ADR-014 | Changed: `l2` uses fused multiply-add, so the processor must have it. Unchanged: a result too low to be precise is computed in float64 |
+| REQ-004, REQ-005 | Checked, unchanged: the same results on every node (REQ-004 AC6, AC10), within the same error (REQ-005 AC5). The bits of a score change only where a component of the query is dropped, where a product was too small or a sum overflowed before, where ‖a‖ · ‖b‖ is below 2⁻¹⁰⁰ and float64 was used before, or where the stored magnitude is 2⁶² or more. Under `l2` they change for any pair, in the last places, since fewer roundings are made. No score is stored, and Artemis has no release, so no mixed cluster exists. DES-003 shows the error |
 | REQ-021 | Checked, unchanged: its data sets are normal embeddings |
 | DES-002, DES-004, DES-005, DES-013 | Checked, unchanged: no format, limit or message changes. DES-004 estimates with normal vectors. Stored vectors are not marked, so DES-013 stays as it is |
 
-**Entry stage:** pre-development, at design, under PIPE-001. The rules for the fallback and the budgets are in DES-003.
+**Entry stage:** pre-development, at architecture since 2026-12-31, under PIPE-001. ADR-014 ruled out fused multiply-add. Before that it was at design, since the rules for the fallback and the budgets are in DES-003.
 
 **What does not apply:** no requirement, UX or guide changes, since no request, answer or message changes. `math` is not a protected area.
 
@@ -119,8 +139,8 @@ For development, on a new branch from `main` after this stage merges.
 
 | Step | What changes | Files | Test cases | How to verify locally |
 |---|---|---|---|---|
-| 1 | The unit cases, before the code | `KernelsTest.java`, and `ScaledQueryTest.java` (new), in `math/src/test/java/io/artemis/math/` | U-3, U-21 | U-3 fails today, since tiny components fall back |
-| 2 | The scaled copy and its exponent in the prepared query; `dot` and `cosine` on it; `l2` in float64 at once. The comment in `KnownAnswers` that names the old limit. In the load of U-20, huge components for every metric, and tiny ones fall back only under `l2`. The generated kernels do not change | `PreparedQuery.java`, `Kernels.java`, `KnownAnswers.java` in `math/src/main/java/io/artemis/math/`; `MixedLoad.java`, `KernelCompilationTest.java` in the tests | U-1 to U-5, U-15 to U-21, S-1 | `gradlew.bat :math:check` |
+| 1 | The unit cases, before the code | `KernelsTest.java`, and `ScaledQueryTest.java` (new), in `math/src/test/java/io/artemis/math/` | U-3, U-21, U-22 | U-3 and U-22 fail today, since tiny components fall back and lanes start at 0 |
+| 2 | The scaled copy and its exponent in the prepared query; `dot` and `cosine` on it; `l2` in float64 at once. The comment in `KnownAnswers` that names the old limit. In the load of U-20, huge components for every metric, and tiny ones fall back only under `l2`. Also the faster `l2`: the start in `Kernel`, the terms in the generator and in the plain version, the subtraction and the warning in `Kernels`, and new known answers, written by `gradlew.bat :math:writeKnownAnswers` | `PreparedQuery.java`, `Kernels.java`, `KnownAnswers.java`, `Kernel.java`, `PlainKernel.java`, `Kernel128.java`, `Kernel256.java`, `Kernel512.java` in `math/src/main/java/io/artemis/math/`; `known-answers.txt`; `tools/math-kernels/generate.py`; `MixedLoad.java`, `KernelCompilationTest.java` in the tests | U-1 to U-5, U-15 to U-22, S-1, S-3 | `gradlew.bat :math:check` |
 | 3 | The text of the metric | `MetricCatalogue.java` in `observability`, and tests that compare it | I-2, and the cases of TST-011 that read the catalogue | `gradlew.bat build` |
 | 4 | One way to measure for P-1, P-2 and P-5 | `Bench.java`, `KernelsBenchmark.java`, `CodesBenchmark.java`, `TinyComponentsBenchmark.java` (new) | P-1, P-2, P-5; P-3 and P-4 again | `gradlew.bat :math:performanceTest`, alone, three times |
 
@@ -128,14 +148,15 @@ The new test classes go into `links.tests` of DES-003, TST-003, REQ-021 and this
 
 S-2 needs exact searches and a deadline, so it runs with `index`, step 5 of PLAN-001 (CR-008). Its cost part is now P-2 and P-5.
 
-**Traces to:** REQ-021 AC2, REQ-005 AC5 and REQ-004 AC6, through DES-003.
+**Traces to:** REQ-021 AC2, REQ-005 AC5 and REQ-004 AC6, through ADR-014 and DES-003.
 
-**Risk and rollback.** A mistake in the scaling would give wrong scores for every query. U-21 compares ordinary pairs bit for bit with the unscaled kernel, and U-2 checks the error. Rolling back restores two classes.
+**Risk and rollback.** A mistake in the scaling would give wrong scores for every query. U-21 compares ordinary pairs bit for bit with the unscaled kernel, and U-2 and U-22 check the error. Rolling back restores the classes and the known answers.
 
 ## Open questions
 
-- (smari) Confirm the aim of 2 µs on a fast core, the two accepted cases that miss it, and no budget on slow cores (proposed).
+- (smari) Confirm the aim of 2 µs on a fast core, the one accepted case that misses it, and no budget on slow cores (proposed).
 - (smari) Confirm the two numbers of the scaled query: 2⁶⁴ and 2⁻⁴⁰ (proposed).
+- (smari) Confirm the start of 2⁻¹²⁰ under `l2`, and a warning at start on a processor without fused multiply-add (proposed).
 - Processors with only slow cores, or of other makers, are not measured. The figures hold for one processor.
 
 ## Reviews
@@ -166,7 +187,9 @@ S-2 needs exact searches and a deadline, so it runs with `index`, step 5 of PLAN
 
 Handed to smari on 2026-12-27, because round 2 of the design review raised a blocking finding. smari answered on 2026-12-31: "run a third review round". Round 3 passed, so the hand-off has ended.
 
-**Waits on smari:** approval of DES-003, TST-003 and DES-011, by name. Development starts after it (PIPE-001).
+smari approved the faster `l2` as a change of the design on 2026-12-31, which starts a further review round.
+
+**Waits on smari:** approval of ADR-014, DES-003, TST-003 and DES-011, by name, after that round. Development starts after it (PIPE-001).
 
 ## Outcome
 
