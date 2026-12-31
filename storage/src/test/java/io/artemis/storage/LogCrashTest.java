@@ -144,8 +144,7 @@ class LogCrashTest {
 
     /** The one command that runs a failed case again. */
     private static String replay(String name, LogCrashRun.Failure failure) {
-        return failure + "; run again: ARTEMIS_CRASH=" + name + ":" + failure.stop() + ":"
-                + java.util.HexFormat.of().formatHex(failure.kept().toByteArray())
+        return failure + "; run again: ARTEMIS_CRASH=" + name + ":" + failure.stop() + ":" + failure.kept()
                 + " ./gradlew :storage:test --tests '*LogCrashTest.replay' --rerun";
     }
 
@@ -191,8 +190,7 @@ class LogCrashTest {
         LogCrashRun.Result result = run.run();
         assertNotNull(result.failure(), "the simulator missed " + mistake);
         System.out.println(mistake + ": " + replay(mistake.name(), result.failure()));
-        assertNotNull(run.replay(result.failure().stop(),
-                java.util.HexFormat.of().formatHex(result.failure().kept().toByteArray())));
+        assertNotNull(run.replay(result.failure().stop(), result.failure().kept()));
     }
 
     // ---- The single crash points ----

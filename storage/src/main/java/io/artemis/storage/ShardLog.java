@@ -83,8 +83,11 @@ public final class ShardLog implements AutoCloseable {
     private long commit;
     private long lastAppend;
 
-    /** Whether a file was deleted and the directory is not synced yet. Guarded by `deleting`. */
-    private boolean deletionUnsynced;
+    /**
+     * Whether a file may have been deleted without a sync of the directory after it. True at first, because
+     * the run before may have ended between the two. Guarded by `deleting`.
+     */
+    private boolean deletionUnsynced = true;
 
     // Guarded by `syncing`.
     private boolean wholeLogUnsynced = true;
@@ -894,7 +897,7 @@ public final class ShardLog implements AutoCloseable {
     private void deleteOldFiles() {
         deleting.lock();
         try {
-            while (!closed) {
+            while (!closed && failure == null) {
                 if (deletionUnsynced) {
                     try {
                         disk.syncDirectory(directory);
@@ -1037,11 +1040,9 @@ public final class ShardLog implements AutoCloseable {
                 return;
             }
             try {
-                if (report.state() != LogReport.State.DAMAGED) {
-                    checkNotFailed();
-                    if (wholeLogUnsynced || durable < written.position()) {
-                        syncHeld();
-                    }
+                checkNotFailed();
+                if (report.state() != LogReport.State.DAMAGED && (wholeLogUnsynced || durable < written.position())) {
+                    syncHeld();
                 }
             } finally {
                 closed = true;

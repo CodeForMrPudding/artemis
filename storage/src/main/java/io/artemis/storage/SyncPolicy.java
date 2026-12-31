@@ -28,6 +28,7 @@ public record SyncPolicy(Duration interval) {
 
     /** The log is synced in the background, so that a power loss takes at most this much. */
     public static SyncPolicy every(Duration interval) {
+        Objects.requireNonNull(interval, "interval");
         if (interval.isZero()) {
             throw new IllegalArgumentException("sync interval is 0 ns, must be 1 to 1000 ms");
         }

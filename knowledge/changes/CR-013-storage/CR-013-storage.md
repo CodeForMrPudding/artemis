@@ -137,6 +137,11 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 | 2 | development, part 1 | architecture-standards | D2-4: small entries in memory took heap that no limit counted | DES-005 Memory | advisory | Fixed: each entry counts 64 bytes more |
 | 2 | development, part 1 | reliability | D2-5, D2-6: a directory that could not be opened, or a leftover file that could not be deleted, stopped the log | DES-005 Failure handling | advisory | Fixed: both are tried again. Only a file of a later manifest must be gone first |
 | 2 | development, part 1 | reliability | Found by the author: the model of a killed process took all its data as synced, so no case saw a missing first sync | TST-005 Comparing | blocking | Fixed: after each stop, the process also ends alone, the log goes on, and then the power fails |
+| 3 | development, part 1 | all | The fixes of round 2 verified | | | |
+| 3 | development, part 1 | reliability | D3-1: with the new count for small entries, the test with readers and a writer never read from memory | TST-005 U-12a; AGENTS.md reliability | blocking | Fixed: its tail holds 192 KiB, and the test demands hits |
+| 3 | development, part 1 | reliability | D3-2: the replay command of a failure after a kill ran another case | TST-005, The crash simulator | blocking | Fixed: `name:stop:kill`. The case also syncs before it writes, which finds a first sync that leaves files out |
+| 3 | development, part 1 | reliability | D3-3, D3-4: a directory sync tried again after the log failed; the first deletion of a run without a sync before it | DES-005 Writing to the log, Keeping the log | advisory | Fixed, each with a test |
+| 3 | development, part 1 | requirement-fit, architecture-standards | D3-5, D3-6: `close` of a damaged log after a failed `writeState`; `SyncPolicy.every(null)` | DES-007 step 2; STD-003 | advisory | Fixed |
 
 ## Approvals
 
@@ -162,17 +167,17 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 
 **Links.** Code and test paths went into DES-005, TST-005, REQ-001, REQ-009 and REQ-015. They stay approved (AGENTS.md).
 
-**Checks, 2026-12-31,** on the i5-13600K under Windows 11, after the fixes of review round 2:
+**Checks, 2026-12-31,** on the i5-13600K under Windows 11, after the fixes of review round 3:
 
-- `gradlew.bat build --rerun-tasks`: 258 tests passed, none skipped; 88 of them are new.
-- Crash simulator: 16 programs, 1,131 stops, 89,153 disks. Each stop tries every disk that a power loss could leave, or 1,000 drawn ones when more than 8 things are open. No confirmed entry was lost. It found each of the four built-in mistakes.
+- `gradlew.bat build --rerun-tasks`: 261 tests passed, none skipped; 91 of them are new.
+- Crash simulator: 16 programs, 1,148 stops, 89,297 disks. Each stop tries every disk that a power loss could leave, or 1,000 drawn ones when more than 8 things are open. No confirmed entry was lost. It found each of the four built-in mistakes.
 - U-4: 73,810 combinations of up to three missing sectors, in every file, gave the report of the table. A changed bit was damage each time.
 - U-7: all 294,912 bits of three small files were flipped, and each was reported.
-- I-1: each of 140 disk operations of one program failed once, and then three times in a row. I-6: the disk filled up at each of 86 steps. No case lost a confirmed entry or left a file open.
-- U-12a: about 873,000 entries were written with 1,536 cuts, while four threads read 5.6 million.
+- I-1: each of 142 disk operations of one program failed once, and then three times in a row. I-6: the disk filled up at each of 87 steps. No case lost a confirmed entry or left a file open.
+- U-12a: about 1.2 million entries were written with 2,050 cuts, while four threads read 19.5 million. About 848,000 reads found their entries in memory, and 2 million went to files.
 - U-3: a real process was killed five times under a sync interval of 1 s. No confirmed entry was lost.
 - I-5: `log_model.py` tried 186,028 cases without a failure.
-- Each of the four defects of round 1 was put back in turn, with three more mistakes. A test found every one. The same was done with eight defects around the findings of round 2, and each was found.
+- Each of the four defects of round 1 was put back in turn, with three more mistakes. A test found every one. The same was done with thirteen defects around the findings of rounds 2 and 3, and each was found.
 
 To run a failed crash case again, use the command that the failure prints. It sets `ARTEMIS_CRASH` and runs `LogCrashTest.replay`.
 
