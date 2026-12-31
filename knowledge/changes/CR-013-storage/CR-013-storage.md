@@ -307,7 +307,7 @@ To run a failed crash case again, use the command that the failure prints. It se
 - I-1: each of 93 disk operations of three flushes failed once, and then three times in a row. Six left a manifest that nobody can know, and ended the log. The others were tried again and succeeded.
 - I-6: the disk filled up at 87 places of a flush. Each flush succeeded once there was space.
 - S-1: 300,000 random or changed manifests gave a manifest or `Damaged`, and took less than 1 MiB of memory each.
-- 36 defects were put back one at a time. Tests found 30 at first. Five cases were made stronger and one was added, and they found the other six.
+- 36 defects were put back one at a time. Tests found 29 at first. Four cases were made stronger and two were added, and they found the other seven.
 
 **Defects that these tests found in part 3 itself,** all fixed:
 
