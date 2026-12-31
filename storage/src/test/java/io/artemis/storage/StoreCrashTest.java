@@ -256,6 +256,29 @@ class StoreCrashTest {
     }
 
     @Test
+    void aFailedSyncOfTheLogEndsTheFlush() throws Exception {
+        // TST-005 C-20: LogFailed now and later, no manifest names what may be lost
+        StoreFixture fixture = fixture(3);
+        fixture.start();
+        fixture.write(true, List.of(put(1, 1), put(2, 2)));
+        fixture.store.flush();
+        fixture.write(false, List.of(put(3, 3), put(1, 4)));
+        byte[] manifest = fixture.model().content(StoreFixture.MANIFEST);
+        fixture.model().failNext(1, (op, path) -> op == ModelDisk.Op.SYNC && path.startsWith(LogFixture.LOG));
+        assertThrows(LogFailed.class, fixture.store::flush);
+        assertThrows(LogFailed.class, fixture.store::flush);
+        org.junit.jupiter.api.Assertions.assertArrayEquals(manifest, fixture.model().content(StoreFixture.MANIFEST));
+        assertNull(fixture.difference(), "readers go on");
+        fixture.store.close();
+        for (BitSet kept : ModelDisk.combinations(fixture.model().openChoices(), 60, new java.util.Random(SEED))) {
+            StoreFixture after = fixture.on(fixture.model().afterPowerLoss(kept)).start();
+            assertTrue(after.store.position() >= 2);
+            assertNull(after.difference());
+            after.close();
+        }
+    }
+
+    @Test
     void theDiskFillsUpAtEachStepOfAFlush() throws Exception {
         // TST-005 I-6: the space comes back, and the flush succeeds. Entries go on being applied
         StoreFixture first = fixture(3);

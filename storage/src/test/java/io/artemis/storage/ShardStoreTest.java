@@ -277,7 +277,7 @@ class ShardStoreTest {
             AtomicLong reads = new AtomicLong();
             int keys = 2_000;
             List<Thread> readers = new ArrayList<>();
-            for (int n = 0; n < 4; n++) {
+            for (int n = 0; n < 15; n++) {
                 Random random = new Random(n);
                 readers.add(Thread.ofPlatform().start(() -> {
                     try {
@@ -287,7 +287,9 @@ class ShardStoreTest {
                                     long id = random.nextInt(keys);
                                     // Position p writes key p mod keys, so the newest one is known.
                                     long newest = view.position() - Math.floorMod(view.position() - id, keys);
-                                    var found = view.get(id * 0x9E3779B97F4A7C15L, SegmentFixture.key("k" + id), Arena.ofAuto());
+                                    var found = view.get(id * 0x9E3779B97F4A7C15L, SegmentFixture.key("k" + id),
+                                            (size, alignment) -> MemorySegment.ofArray(new long[(int) size / 8 + 1])
+                                                    .asSlice(0, size));
                                     if (newest <= 0) {
                                         assertTrue(found.isEmpty());
                                         continue;
@@ -306,9 +308,29 @@ class ShardStoreTest {
                     }
                 }));
             }
-            long end = System.nanoTime() + 20 * SECOND;
+            AtomicLong scans = new AtomicLong();
+            readers.add(Thread.ofPlatform().start(() -> { // The 16th reads whole views.
+                try {
+                    while (!done.get()) {
+                        try (ShardView view = fixture.store.view(java.time.Duration.ofSeconds(30))) {
+                            ShardView.Scan scan = view.scan();
+                            long records = 0;
+                            for (RecordView record = scan.next(); record != null; record = scan.next()) {
+                                long at = record.payload().get(RecordCodec.I64, 0);
+                                assertTrue(at <= view.position() && at > view.position() - keys);
+                                assertEquals((float) at, record.component(7));
+                                records++;
+                            }
+                            assertEquals(Math.min(keys, view.position()), records);
+                            scans.incrementAndGet();
+                        }
+                    }
+                } catch (Throwable e) {
+                    wrong.compareAndSet(null, e);
+                }
+            }));
             long position = 0;
-            while (System.nanoTime() < end && wrong.get() == null) {
+            while (position < 10_000_000 && wrong.get() == null) {
                 List<AppliedEntry> batch = new ArrayList<>();
                 for (int i = 1; i <= 200; i++) {
                     batch.add(AppliedEntry.record(1, repeating(position + i, (position + i) % keys)));
@@ -325,9 +347,10 @@ class ShardStoreTest {
             if (wrong.get() != null) {
                 throw new AssertionError(wrong.get());
             }
-            System.out.println("U-26: " + position + " entries applied while " + reads + " records were read");
+            System.out.println("U-26: " + position + " entries applied while " + reads + " records and " + scans
+                    + " whole views were read");
             assertEquals(keys, fixture.store.usage().records());
-            assertTrue(reads.get() > 10_000);
+            assertTrue(reads.get() > 10_000 && scans.get() > 100);
             fixture.close();
         }
     }
@@ -477,6 +500,30 @@ class ShardStoreTest {
         assertNull(fixture.difference());
         store.flush();
         assertNull(fixture.difference());
+        fixture.close();
+    }
+
+    @Test
+    void aBackgroundThatIsBehindDoesNotCollectBatches() throws Exception {
+        // DES-005, Memory: nothing grows with the entries that were applied
+        StoreFixture fixture = StoreFixture.inMemory(5).start();
+        fixture.write(StoreFixture.record(SegmentFixture.put(1, "first", 5, 1)));
+        fixture.store.flush();
+        fixture.clock().run();
+        long position = 1;
+        for (int n = 0; n <= 50; n++) {
+            List<AppliedEntry> batch = new ArrayList<>();
+            for (int i = 0; i < 20; i++) {
+                batch.add(AppliedEntry.record(1, SegmentFixture.put(i, "key", 5, n).entry()));
+            }
+            position = fixture.store.apply(position + 1, batch);
+            assertEquals(8, fixture.clock().waiting(), "helpers of all batches together");
+            if (n == 49) {
+                fixture.clock().run(); // They come back for the last batch.
+                assertEquals(0, fixture.clock().waiting());
+            }
+        }
+        assertEquals(21, fixture.store.usage().records());
         fixture.close();
     }
 

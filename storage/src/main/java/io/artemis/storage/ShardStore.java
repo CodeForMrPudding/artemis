@@ -86,8 +86,9 @@ public final class ShardStore implements AutoCloseable {
     // Guarded by `applying`.
     private long logBytes;
     private long firstEntry = NONE;
-    private long lastFull;
 
+    /** When a memtable was full. Set under `applying`. */
+    private volatile long lastFull;
     /** Set under `applying`, and taken away under both locks. */
     private volatile Pending pending;
     private volatile Shown shown;
@@ -96,6 +97,7 @@ public final class ShardStore implements AutoCloseable {
     private volatile boolean closed;
     private final AtomicInteger failures = new AtomicInteger();
     private final AtomicBoolean retryPlanned = new AtomicBoolean();
+    private final AtomicInteger helpers = new AtomicInteger();
 
     private final Set<ShardView> views = ConcurrentHashMap.newKeySet();
     private final AtomicBoolean viewCheckPlanned = new AtomicBoolean();
@@ -376,27 +378,40 @@ public final class ShardStore implements AutoCloseable {
         }
     }
 
-    /** Lets the blocks that the look-ups of a batch need be read at the same time, and not one after another. */
+    /**
+     * Lets the blocks that the look-ups of a batch need be read at the same time, and not one after another.
+     * A shard has at most {@link #LOOKUPS} such helpers in all, because each keeps its batch in memory, and the
+     * background may be far behind.
+     */
     private void readTogether(long first, List<AppliedEntry> entries) {
         if (entries.size() < SMALLEST_BATCH || shown.parts().segments.isEmpty()) {
             return;
         }
         AtomicInteger next = new AtomicInteger(1); // The applying thread starts with the first one itself.
-        for (int i = 0; i < Math.min(LOOKUPS, entries.size() - 1); i++) {
+        for (int i = 0; i < entries.size() - 1 && helpers.get() < LOOKUPS; i++) {
+            helpers.incrementAndGet();
             background.execute(() -> {
-                for (int n = next.getAndIncrement(); n < entries.size(); n = next.getAndIncrement()) {
-                    AppliedEntry entry = entries.get(n);
-                    if (entry.kind() != AppliedEntry.Kind.RECORD || first + n <= shown.position() || closed) {
-                        continue;
-                    }
-                    try (ShardView view = view(deadline())) {
-                        RecordView record = RecordCodec.open(entry.body(), 0, entry.body().byteSize());
-                        findOld(view.parts(), record.order(), record.key(), deadline());
-                    } catch (IOException | RuntimeException e) {
-                        return; // The applying thread meets the same error and reports it.
-                    }
+                try {
+                    lookUp(next, first, entries);
+                } finally {
+                    helpers.decrementAndGet();
                 }
             });
+        }
+    }
+
+    private void lookUp(AtomicInteger next, long first, List<AppliedEntry> entries) {
+        for (int n = next.getAndIncrement(); n < entries.size(); n = next.getAndIncrement()) {
+            AppliedEntry entry = entries.get(n);
+            if (entry.kind() != AppliedEntry.Kind.RECORD || first + n <= shown.position() || closed) {
+                continue;
+            }
+            try (ShardView view = view(deadline())) {
+                RecordView record = RecordCodec.open(entry.body(), 0, entry.body().byteSize());
+                findOld(view.parts(), record.order(), record.key(), deadline());
+            } catch (IOException | RuntimeException e) {
+                return; // The applying thread meets the same error and reports it.
+            }
         }
     }
 

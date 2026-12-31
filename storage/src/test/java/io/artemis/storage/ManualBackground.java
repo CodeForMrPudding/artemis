@@ -43,6 +43,11 @@ final class ManualBackground implements Background {
         return paused;
     }
 
+    /** How much work waits for a thread. */
+    synchronized int waiting() {
+        return ready.size();
+    }
+
     /** Runs all work that is ready, and what it adds. */
     void run() {
         running = true;
