@@ -22,8 +22,8 @@ links:
   plans: [PLAN-001]
   pipelines: []
   changes: [CR-007, CR-014]
-  code: [storage/src/main/java/io/artemis/storage/Disk.java, storage/src/main/java/io/artemis/storage/SystemDisk.java, storage/src/main/java/io/artemis/storage/ShardLog.java, storage/src/main/java/io/artemis/storage/LogScan.java, storage/src/main/java/io/artemis/storage/LogFormat.java, storage/src/main/java/io/artemis/storage/LogFileReader.java, storage/src/main/java/io/artemis/storage/VersionedFile.java, storage/src/main/java/io/artemis/storage/LogTail.java, storage/src/main/java/io/artemis/storage/LogMemory.java, storage/src/main/java/io/artemis/storage/SyncPolicy.java, storage/src/main/java/io/artemis/storage/LogEntry.java, storage/src/main/java/io/artemis/storage/LogFile.java, storage/src/main/java/io/artemis/storage/LogReport.java, storage/src/main/java/io/artemis/storage/LogShared.java, storage/src/main/java/io/artemis/storage/LogSettings.java, storage/src/main/java/io/artemis/storage/Checksum.java, storage/src/main/java/io/artemis/storage/CheckedRead.java, storage/src/main/java/io/artemis/storage/ReplicaId.java, storage/src/main/java/io/artemis/storage/Background.java, storage/src/main/java/io/artemis/storage/BackgroundThreads.java, storage/src/main/java/io/artemis/storage/Mistake.java, storage/src/main/java/io/artemis/storage/Damaged.java, storage/src/main/java/io/artemis/storage/DiskFull.java, storage/src/main/java/io/artemis/storage/LogFailed.java, storage/src/main/java/io/artemis/storage/NoLongerKept.java, storage/src/main/java/io/artemis/storage/UnknownFormat.java, storage/src/main/java/io/artemis/storage/NotOpened.java]
-  tests: [storage/src/test/java/io/artemis/storage/ShardLogTest.java, storage/src/test/java/io/artemis/storage/LogScanTest.java, storage/src/test/java/io/artemis/storage/LogCrashTest.java, storage/src/test/java/io/artemis/storage/VersionedFileTest.java, storage/src/test/java/io/artemis/storage/SystemDiskTest.java, storage/src/test/java/io/artemis/storage/ModelDisk.java, storage/src/test/java/io/artemis/storage/LogFaultTest.java]
+  code: [storage/src/main/java/io/artemis/storage/Disk.java, storage/src/main/java/io/artemis/storage/SystemDisk.java, storage/src/main/java/io/artemis/storage/ShardLog.java, storage/src/main/java/io/artemis/storage/LogScan.java, storage/src/main/java/io/artemis/storage/LogFormat.java, storage/src/main/java/io/artemis/storage/LogFileReader.java, storage/src/main/java/io/artemis/storage/VersionedFile.java, storage/src/main/java/io/artemis/storage/LogTail.java, storage/src/main/java/io/artemis/storage/LogMemory.java, storage/src/main/java/io/artemis/storage/SyncPolicy.java, storage/src/main/java/io/artemis/storage/LogEntry.java, storage/src/main/java/io/artemis/storage/LogFile.java, storage/src/main/java/io/artemis/storage/LogReport.java, storage/src/main/java/io/artemis/storage/LogShared.java, storage/src/main/java/io/artemis/storage/LogSettings.java, storage/src/main/java/io/artemis/storage/Checksum.java, storage/src/main/java/io/artemis/storage/CheckedRead.java, storage/src/main/java/io/artemis/storage/ReplicaId.java, storage/src/main/java/io/artemis/storage/Background.java, storage/src/main/java/io/artemis/storage/BackgroundThreads.java, storage/src/main/java/io/artemis/storage/Mistake.java, storage/src/main/java/io/artemis/storage/Damaged.java, storage/src/main/java/io/artemis/storage/DiskFull.java, storage/src/main/java/io/artemis/storage/LogFailed.java, storage/src/main/java/io/artemis/storage/NoLongerKept.java, storage/src/main/java/io/artemis/storage/UnknownFormat.java, storage/src/main/java/io/artemis/storage/NotOpened.java, storage/src/main/java/io/artemis/storage/BlockFormat.java, storage/src/main/java/io/artemis/storage/BlockFileType.java, storage/src/main/java/io/artemis/storage/FileId.java, storage/src/main/java/io/artemis/storage/BlockFileWriter.java, storage/src/main/java/io/artemis/storage/BlockFile.java, storage/src/main/java/io/artemis/storage/OpenFiles.java, storage/src/main/java/io/artemis/storage/BlockCache.java, storage/src/main/java/io/artemis/storage/BlockReader.java, storage/src/main/java/io/artemis/storage/Overloaded.java, storage/src/main/java/io/artemis/storage/SegmentWriter.java, storage/src/main/java/io/artemis/storage/SpooledNumbers.java, storage/src/main/java/io/artemis/storage/SegmentLayout.java, storage/src/main/java/io/artemis/storage/Segment.java, storage/src/main/java/io/artemis/storage/SegmentReader.java, storage/src/main/java/io/artemis/storage/Counted.java, storage/src/main/java/io/artemis/storage/Keys.java, storage/src/main/java/io/artemis/storage/Memtable.java, storage/src/main/java/io/artemis/storage/MemtableMemory.java]
+  tests: [storage/src/test/java/io/artemis/storage/ShardLogTest.java, storage/src/test/java/io/artemis/storage/LogScanTest.java, storage/src/test/java/io/artemis/storage/LogCrashTest.java, storage/src/test/java/io/artemis/storage/VersionedFileTest.java, storage/src/test/java/io/artemis/storage/SystemDiskTest.java, storage/src/test/java/io/artemis/storage/ModelDisk.java, storage/src/test/java/io/artemis/storage/LogFaultTest.java, storage/src/test/java/io/artemis/storage/SegmentTest.java, storage/src/test/java/io/artemis/storage/BlockCacheTest.java, storage/src/test/java/io/artemis/storage/OpenFilesTest.java, storage/src/test/java/io/artemis/storage/MemtableTest.java]
 ---
 
 ## Request
@@ -74,6 +74,16 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 | 5 | `ShardLog`: append, sync, both policies, new files, cuts, closing groups, deletion, reading, the last entries in memory | `ShardLog.java`, `LogTail.java`, `LogMemory.java`, `LogEntry.java`, `LogShared.java`, `CheckedRead.java`, `ReplicaId.java`, `SyncPolicy.java`, `Background.java`, `BackgroundThreads.java`, `LogSettings.java`, and the errors `Damaged`, `LogFailed`, `DiskFull`, `NoLongerKept`, `UnknownFormat` | U-1 to U-3, U-8 to U-12a, U-27a, C-1 to C-7, C-18, C-20, I-1, I-6 | as above |
 | 6 | The mistakes that the simulator must find | `Mistake.java`, a switch only tests can set | M-1, M-2, M-5, M-8 | as above |
 
+**Part 2,** on branch `cr-013-storage-segments`. It branches from `cr-013-storage`, because it uses the disk and the simulator of part 1, and merges after it:
+
+| Step | What changes | Files in `storage/src/main/java/io/artemis/storage/` | Test cases | How to verify locally |
+|---|---|---|---|---|
+| 1 | Block files: header, blocks, list of checksums; writing and reading | `BlockFormat.java`, `BlockFileType.java`, `FileId.java`, `BlockFileWriter.java`, `BlockFile.java` | Block files in U-7, U-35, S-1, I-1, I-6 | `gradlew.bat :storage:test` |
+| 2 | The limit of open files | `OpenFiles.java`, `NotOpened.java`, `CheckedRead.java` | U-29 | as above |
+| 3 | The block cache, and a reader that holds at most 8 blocks | `BlockCache.java`, `BlockReader.java`, `Overloaded.java` | U-27 but the split, U-27b on x86 | as above |
+| 4 | Segments: writing, finding a key, reading a row | `SegmentWriter.java`, `SpooledNumbers.java`, `SegmentLayout.java`, `Segment.java`, `SegmentReader.java`, `Counted.java`, `Keys.java` | U-13a; the parts of U-7, S-1 and I-1 for rows | as above |
+| 5 | Memtables and their memory | `Memtable.java`, `MemtableMemory.java` | U-27c; finding and visibility as U-13 and U-15 need them | as above |
+
 **Choices inside the design** (proposed), for the reviewers. DES-005 leaves them open. They go into DES-005 at its next change, and Outcome lists them:
 
 - `append` also takes the position of its first entry. TST-005 U-1 expects that a wrong one is refused, and the Operations table of DES-005 names no such input. The table gets it.
@@ -87,6 +97,17 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 - `close` throws `LogFailed` when a write or sync failed before, also in the background. It syncs a log that was only opened, because DES-007 step 2 calls a stop clean only after a sync.
 - A leftover file that cannot be deleted stays until the next new file or start. Only a file of a manifest that was never written stops the log, because the next manifest would bring it back.
 - The last entries in memory lie off the Java heap (ADR-004), in pieces of 64 KiB from a supply for the node. A shard that gets no piece drops its own oldest entries. Each entry counts 64 bytes more, for what it takes on the Java heap.
+
+Those of part 2:
+
+- The checksum of a block file's header also stands at the same place in every version.
+- One block file holds at most 1 TiB, so the list of checksums that opening it reads has a limit.
+- Its writer keeps the start of each row's record and its magnitude in memory up to 1 MiB each. Then they go to a temporary file with checksums, until they are written at the end.
+- A new block is held from the moment it gets its name until the table names it. DES-005 sets its state to 0 before that. Another reader could then claim it in between, and the table would keep a wrong entry.
+- A file that was written stays open until its user closes it, whatever the limit. Closing it early could hide a failed write.
+- When all open files are in use, or a closed one cannot be opened again, the read fails with `NotOpened`, a plain `IOException`. DES-005 says that this is not damage.
+- A memtable takes memory in pieces of 2 MiB. It is full at 32 pieces, 64 MiB. An empty one takes nothing.
+- A vector in a memtable starts at a multiple of 64 bytes.
 
 **Not run in this step:**
 
@@ -105,6 +126,7 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 - (smari) Confirm that step 4 goes on while CR-012 waits for approval. The request does not name storage; this is how the agent read it.
 - (smari) F-1 with a power cut and S-4 need a Linux machine. Which one can be used?
 - (smari) Confirm the choices of part 1 above (proposed): the new input of `append`, what the 3 MiB count, the checked zeros, the fixed place of the checksum, the place of a tag, the directory sync after each deletion, the check before `append` returns, the plain `IOException`, what `close` throws and syncs, leftover files that stay, and pieces of 64 KiB.
+- (smari) Confirm the choices of part 2 above (proposed): the limit of 1 TiB, the order in which a block gets its name, written files that stay open, `NotOpened`, and pieces of 2 MiB.
 - (smari) **Two approved designs contradict each other.** After a failed sync, DES-005 lets every later call of the log fail, `writeState` included. DES-007 step 3 needs `writeState` at that moment, to mark the replica as incomplete. The code follows DES-005 as written. The agent recommends that `writeState` still tries after the log failed, and fails only when its own write does. That changes DES-005 and case C-20, so it needs smari's word. No code calls it before step 8, `replication`.
 
 ## Reviews
@@ -185,3 +207,25 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 To run a failed crash case again, use the command that the failure prints. It sets `ARTEMIS_CRASH` and runs `LogCrashTest.replay`.
 
 **For DES-005 at its next change:** the choices under Implementation plan, that a file which a cut left without entries is deleted at once, and that the oldest file may then begin after a newer one. A full disk also ends the log when it hits `writeState`, because the Operations table knows no other error there.
+
+**Part 2, segments and memory,** on branch `cr-013-storage-segments`.
+
+| Path in `storage/src/main/java/io/artemis/storage/` | What it is |
+|---|---|
+| `BlockFormat`, `BlockFileWriter`, `BlockFile`, `BlockFileType`, `FileId` | The form that every segment file shares |
+| `OpenFiles` | A `Disk` that keeps at most 4,000 files open |
+| `BlockCache`, `BlockReader`, `Overloaded` | Blocks in memory for the whole node, and one reader of a file |
+| `SegmentWriter`, `SegmentLayout`, `Segment`, `SegmentReader`, `SpooledNumbers` | The three files of a segment, and finding and reading a row |
+| `Memtable`, `MemtableMemory` | Records in memory, off the Java heap |
+| `Counted`, `Keys` | Hold counts, and comparing keys where they lie |
+
+**Checks of part 2, 2026-12-31,** on the same machine:
+
+- `gradlew.bat build --rerun-tasks`: 301 tests passed, none skipped; 38 of them are new in part 2.
+- U-7: all 102,368 bits of three small segment files were flipped, and the files were cut at each byte. Each case was reported with its file.
+- U-13a: of 20,000 look-ups of hashes among 300,000 rows, 19,566 read one block and 434 read two. For very uneven times, the most was 8.
+- U-27b: 32 threads held blocks 536,000 times in a cache of 4 blocks, while blocks were given away. Every block had the bytes of its file and number. This ran on x86; ARM is CR-014.
+- U-29: with 4,001 files, the one not used for the longest time was closed and opened again.
+- I-1 and I-6: each disk operation of a segment failed once and three times, and the disk filled up. No file was left, and the same work succeeded after that.
+- Memtable: four threads read 154,000 times while 60,000 records were written, and saw no part of a record.
+- 25 defects were put back one at a time. A test found every one.
