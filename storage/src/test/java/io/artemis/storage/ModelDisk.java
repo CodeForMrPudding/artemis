@@ -257,9 +257,25 @@ final class ModelDisk implements Disk {
 
     /** The disk after the end of the process alone: nothing written is lost, but nothing more is synced. */
     synchronized ModelDisk afterKill() {
-        BitSet all = new BitSet();
-        all.set(0, openChoices());
-        return afterPowerLoss(all);
+        ModelDisk after = new ModelDisk();
+        Map<Node, Node> copies = new HashMap<>();
+        copies.put(directory, after.directory);
+        for (Node node : nodes()) {
+            Node copy = new Node();
+            copy.synced.putAll(node.synced);
+            copy.unsynced.putAll(node.unsynced); // A write replaces these bytes and never changes them.
+            copy.dropped.addAll(node.dropped);
+            copy.syncedSize = node.syncedSize;
+            copy.size = node.size;
+            copies.put(node, copy);
+        }
+        names.forEach((path, node) -> after.names.put(path, copies.get(node)));
+        syncedNames.forEach((path, node) -> after.syncedNames.put(path, copies.get(node)));
+        for (NameChange change : pending) {
+            after.pending.add(new NameChange(change.directory(), change.removed(), change.added(),
+                    copies.get(change.node())));
+        }
+        return after;
     }
 
     /**
@@ -384,6 +400,11 @@ final class ModelDisk implements Disk {
 
     @Override
     public synchronized void syncDirectory(Path directory) throws IOException {
+        try {
+            step(Op.OPEN, directory);
+        } catch (IOException e) {
+            throw new NotOpened("the directory " + directory + " could not be opened", e);
+        }
         step(Op.SYNC_DIRECTORY, directory);
         for (Iterator<NameChange> changes = pending.iterator(); changes.hasNext(); ) {
             NameChange change = changes.next();

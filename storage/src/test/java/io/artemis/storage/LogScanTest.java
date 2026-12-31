@@ -410,15 +410,37 @@ class LogScanTest {
 
     @Test
     void openingChangesNothingOnDisk() throws Exception {
-        // TST-005 U-12b, U-34: also with files left over, and with damage
+        // TST-005 U-12b, U-34: also with files left over, with an interrupted end, and with damage
         Written written = write(true);
         ModelDisk disk = written.fixture().model();
         disk.put(LogFixture.LOG.resolve("9.tmp"), new byte[100]);
         disk.put(LogFixture.LOG.resolve("notes"), new byte[10]);
         List<Path> files = disk.files();
         int steps = disk.steps().size();
-        LogReport report = written.fixture().report();
-        assertEquals(new LogReport(LogReport.State.INTACT, written.entries().size(), 1, written.entries().size() - 2, null), report);
+        LogReport intact = new LogReport(LogReport.State.INTACT, written.entries().size(), 1, written.entries().size() - 2, null);
+        ShardLog open = written.fixture().open();
+        assertEquals(intact, open.report());
+        assertEquals(steps, disk.steps().size());
+        open.close(); // Only syncs, for the run before (DES-007, step 2).
+        assertTrue(disk.steps().subList(steps, disk.steps().size()).stream()
+                .allMatch(s -> s.op() == ModelDisk.Op.SYNC || s.op() == ModelDisk.Op.SYNC_DIRECTORY));
+
+        LogFixture cut = LogFixture.inMemory();
+        ShardLog log1 = cut.start();
+        log1.append(1, LogFixture.entries(1, 100, 1), 0, true);
+        log1.append(2, LogFixture.entries(1, 3_000, 2), 0, false);
+        ModelDisk half = cut.model().afterKill();
+        byte[] torn = half.content(LogFixture.LOG.resolve("2"));
+        java.util.Arrays.fill(torn, 2 * PAGE + 1_024, 2 * PAGE + 4_096, (byte) 0);
+        half.put(LogFixture.LOG.resolve("2"), torn);
+        int before = half.steps().size();
+        try (ShardLog log = cut.on(half).open()) {
+            assertEquals(new LogReport(LogReport.State.INTERRUPTED, 1, 1, 0, null), log.report());
+            assertEquals(before, half.steps().size());
+        }
+        assertEquals(-1, java.util.Arrays.mismatch(torn, half.content(LogFixture.LOG.resolve("2"))));
+
+        steps = disk.steps().size();
         byte[] bytes = written.bytes(2);
         bytes[PAGE + 60] ^= 1;
         disk.put(written.path(2), bytes);

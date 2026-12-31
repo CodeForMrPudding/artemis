@@ -22,7 +22,7 @@ links:
   plans: [PLAN-001]
   pipelines: []
   changes: [CR-007, CR-014]
-  code: [storage/src/main/java/io/artemis/storage/Disk.java, storage/src/main/java/io/artemis/storage/SystemDisk.java, storage/src/main/java/io/artemis/storage/ShardLog.java, storage/src/main/java/io/artemis/storage/LogScan.java, storage/src/main/java/io/artemis/storage/LogFormat.java, storage/src/main/java/io/artemis/storage/LogFileReader.java, storage/src/main/java/io/artemis/storage/VersionedFile.java, storage/src/main/java/io/artemis/storage/LogTail.java, storage/src/main/java/io/artemis/storage/LogMemory.java, storage/src/main/java/io/artemis/storage/SyncPolicy.java, storage/src/main/java/io/artemis/storage/LogEntry.java, storage/src/main/java/io/artemis/storage/LogFile.java, storage/src/main/java/io/artemis/storage/LogReport.java, storage/src/main/java/io/artemis/storage/LogShared.java, storage/src/main/java/io/artemis/storage/LogSettings.java, storage/src/main/java/io/artemis/storage/Checksum.java, storage/src/main/java/io/artemis/storage/CheckedRead.java, storage/src/main/java/io/artemis/storage/ReplicaId.java, storage/src/main/java/io/artemis/storage/Background.java, storage/src/main/java/io/artemis/storage/BackgroundThreads.java, storage/src/main/java/io/artemis/storage/Mistake.java, storage/src/main/java/io/artemis/storage/Damaged.java, storage/src/main/java/io/artemis/storage/DiskFull.java, storage/src/main/java/io/artemis/storage/LogFailed.java, storage/src/main/java/io/artemis/storage/NoLongerKept.java, storage/src/main/java/io/artemis/storage/UnknownFormat.java]
+  code: [storage/src/main/java/io/artemis/storage/Disk.java, storage/src/main/java/io/artemis/storage/SystemDisk.java, storage/src/main/java/io/artemis/storage/ShardLog.java, storage/src/main/java/io/artemis/storage/LogScan.java, storage/src/main/java/io/artemis/storage/LogFormat.java, storage/src/main/java/io/artemis/storage/LogFileReader.java, storage/src/main/java/io/artemis/storage/VersionedFile.java, storage/src/main/java/io/artemis/storage/LogTail.java, storage/src/main/java/io/artemis/storage/LogMemory.java, storage/src/main/java/io/artemis/storage/SyncPolicy.java, storage/src/main/java/io/artemis/storage/LogEntry.java, storage/src/main/java/io/artemis/storage/LogFile.java, storage/src/main/java/io/artemis/storage/LogReport.java, storage/src/main/java/io/artemis/storage/LogShared.java, storage/src/main/java/io/artemis/storage/LogSettings.java, storage/src/main/java/io/artemis/storage/Checksum.java, storage/src/main/java/io/artemis/storage/CheckedRead.java, storage/src/main/java/io/artemis/storage/ReplicaId.java, storage/src/main/java/io/artemis/storage/Background.java, storage/src/main/java/io/artemis/storage/BackgroundThreads.java, storage/src/main/java/io/artemis/storage/Mistake.java, storage/src/main/java/io/artemis/storage/Damaged.java, storage/src/main/java/io/artemis/storage/DiskFull.java, storage/src/main/java/io/artemis/storage/LogFailed.java, storage/src/main/java/io/artemis/storage/NoLongerKept.java, storage/src/main/java/io/artemis/storage/UnknownFormat.java, storage/src/main/java/io/artemis/storage/NotOpened.java]
   tests: [storage/src/test/java/io/artemis/storage/ShardLogTest.java, storage/src/test/java/io/artemis/storage/LogScanTest.java, storage/src/test/java/io/artemis/storage/LogCrashTest.java, storage/src/test/java/io/artemis/storage/VersionedFileTest.java, storage/src/test/java/io/artemis/storage/SystemDiskTest.java, storage/src/test/java/io/artemis/storage/ModelDisk.java, storage/src/test/java/io/artemis/storage/LogFaultTest.java]
 ---
 
@@ -84,7 +84,9 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 - After each deleted log file the directory is synced. Otherwise a power loss could bring back an older file without the next one, which looks like a missing file. If that sync fails, the log fails, as for a rename.
 - Under `interval`, `append` checks the oldest unsynced write just before it returns, so the write it confirms is covered too.
 - A file that cannot be opened, or a new log file that cannot be made, gives a plain `IOException` from `append`, `sync` and `startFileAt`. Nothing was written then, and the same call may be tried again. Failure handling in DES-005 says so, but the Operations table names only `LogFailed`.
-- The last entries in memory lie off the Java heap (ADR-004), in pieces of 64 KiB from a supply for the node. A shard that gets no piece drops its own oldest entries.
+- `close` throws `LogFailed` when a write or sync failed before, also in the background. It syncs a log that was only opened, because DES-007 step 2 calls a stop clean only after a sync.
+- A leftover file that cannot be deleted stays until the next new file or start. Only a file of a manifest that was never written stops the log, because the next manifest would bring it back.
+- The last entries in memory lie off the Java heap (ADR-004), in pieces of 64 KiB from a supply for the node. A shard that gets no piece drops its own oldest entries. Each entry counts 64 bytes more, for what it takes on the Java heap.
 
 **Not run in this step:**
 
@@ -102,7 +104,7 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 - (smari) Confirm the four parts with a merge request each (proposed).
 - (smari) Confirm that step 4 goes on while CR-012 waits for approval. The request does not name storage; this is how the agent read it.
 - (smari) F-1 with a power cut and S-4 need a Linux machine. Which one can be used?
-- (smari) Confirm the choices of part 1 above (proposed): the new input of `append`, what the 3 MiB count, the checked zeros, the fixed place of the checksum, the place of a tag, the directory sync after each deletion, the check before `append` returns, the plain `IOException`, and pieces of 64 KiB.
+- (smari) Confirm the choices of part 1 above (proposed): the new input of `append`, what the 3 MiB count, the checked zeros, the fixed place of the checksum, the place of a tag, the directory sync after each deletion, the check before `append` returns, the plain `IOException`, what `close` throws and syncs, leftover files that stay, and pieces of 64 KiB.
 - (smari) **Two approved designs contradict each other.** After a failed sync, DES-005 lets every later call of the log fail, `writeState` included. DES-007 step 3 needs `writeState` at that moment, to mark the replica as incomplete. The code follows DES-005 as written. The agent recommends that `writeState` still tries after the log failed, and fails only when its own write does. That changes DES-005 and case C-20, so it needs smari's word. No code calls it before step 8, `replication`.
 
 ## Reviews
@@ -129,6 +131,12 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 | 1 | development, part 1 | security | D1-8: S-1 did not see memory off the Java heap, and left out numbers | TST-005 S-1 | blocking | Fixed: `Disk.memory` is counted in tests; first page, entry sizes and 64 MiB of `state` added |
 | 1 | development, part 1 | reliability | D1-9: the simulator did not check that the report fits | TST-005 Comparing | blocking | Fixed: state, last position and term are compared with the sectors on disk |
 | 1 | development, part 1 | reliability, architecture-standards | D1-10 to D1-14: draws and replay, deletion after `close`, open files after an error, a missing `log/`, links and the fourth lock | TST-005; AGENTS.md | advisory | Fixed |
+| 2 | development, part 1 | all | D1-1 to D1-14 verified | | | |
+| 2 | development, part 1 | reliability | D2-1: `close` said nothing when a sync had failed in the background, so a stop looked clean | DES-005 Failure handling; DES-007 step 2; TST-005 C-20 | blocking | Fixed: the first `close` throws `LogFailed`. It also syncs a log that was only opened |
+| 2 | development, part 1 | requirement-fit | D2-2, D2-3: the count of new tests; U-12b without an interrupted log | TST-005 U-12b | advisory | Fixed |
+| 2 | development, part 1 | architecture-standards | D2-4: small entries in memory took heap that no limit counted | DES-005 Memory | advisory | Fixed: each entry counts 64 bytes more |
+| 2 | development, part 1 | reliability | D2-5, D2-6: a directory that could not be opened, or a leftover file that could not be deleted, stopped the log | DES-005 Failure handling | advisory | Fixed: both are tried again. Only a file of a later manifest must be gone first |
+| 2 | development, part 1 | reliability | Found by the author: the model of a killed process took all its data as synced, so no case saw a missing first sync | TST-005 Comparing | blocking | Fixed: after each stop, the process also ends alone, the log goes on, and then the power fails |
 
 ## Approvals
 
@@ -148,23 +156,23 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 | `LogScan`, `LogReport`, `LogFileReader`, `LogFormat`, `LogFile`, `Checksum` | The bytes of a log, and whether it is whole, interrupted or damaged |
 | `VersionedFile` | The form that `state` and `manifest` share |
 | `LogTail`, `LogMemory` | The last entries in memory, off the Java heap |
-| `Background`, `BackgroundThreads`, `CheckedRead`, `LogShared`, `LogSettings`, `SyncPolicy`, `ReplicaId`, `LogEntry`, `Mistake`, five exceptions | What these need |
+| `Background`, `BackgroundThreads`, `CheckedRead`, `LogShared`, `LogSettings`, `SyncPolicy`, `ReplicaId`, `LogEntry`, `Mistake`, six exceptions | What these need |
 
 `ModelDisk`, `LogCrashRun`, `LogFixture` and `ManualBackground` in the tests are the crash simulator and its clock.
 
 **Links.** Code and test paths went into DES-005, TST-005, REQ-001, REQ-009 and REQ-015. They stay approved (AGENTS.md).
 
-**Checks, 2026-12-31,** on the i5-13600K under Windows 11, after the fixes of review round 1:
+**Checks, 2026-12-31,** on the i5-13600K under Windows 11, after the fixes of review round 2:
 
-- `gradlew.bat build --rerun-tasks`: 254 tests passed, none skipped; 82 of them are new.
-- Crash simulator: 16 programs, 1,127 stops, 89,149 disks. Each stop tries every disk that a power loss could leave, or 1,000 drawn ones when more than 8 things are open. No confirmed entry was lost. It found each of the four built-in mistakes.
+- `gradlew.bat build --rerun-tasks`: 258 tests passed, none skipped; 88 of them are new.
+- Crash simulator: 16 programs, 1,131 stops, 89,153 disks. Each stop tries every disk that a power loss could leave, or 1,000 drawn ones when more than 8 things are open. No confirmed entry was lost. It found each of the four built-in mistakes.
 - U-4: 73,810 combinations of up to three missing sectors, in every file, gave the report of the table. A changed bit was damage each time.
 - U-7: all 294,912 bits of three small files were flipped, and each was reported.
-- I-1: each of 129 disk operations of one program failed once, and then three times in a row. I-6: the disk filled up at each of 86 steps. No case lost a confirmed entry or left a file open.
-- U-12a: about 900,000 entries were written with 1,611 cuts, while four threads read 6.8 million.
+- I-1: each of 140 disk operations of one program failed once, and then three times in a row. I-6: the disk filled up at each of 86 steps. No case lost a confirmed entry or left a file open.
+- U-12a: about 873,000 entries were written with 1,536 cuts, while four threads read 5.6 million.
 - U-3: a real process was killed five times under a sync interval of 1 s. No confirmed entry was lost.
 - I-5: `log_model.py` tried 186,028 cases without a failure.
-- Each of the four defects of round 1 was put back in turn, with three more mistakes. A test found every one.
+- Each of the four defects of round 1 was put back in turn, with three more mistakes. A test found every one. The same was done with eight defects around the findings of round 2, and each was found.
 
 To run a failed crash case again, use the command that the failure prints. It sets `ARTEMIS_CRASH` and runs `LogCrashTest.replay`.
 

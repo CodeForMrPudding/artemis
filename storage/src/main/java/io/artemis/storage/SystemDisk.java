@@ -74,7 +74,13 @@ final class SystemDisk implements Disk {
         if (WINDOWS) {
             return;
         }
-        try (FileChannel channel = FileChannel.open(directory, StandardOpenOption.READ)) {
+        FileChannel channel;
+        try {
+            channel = FileChannel.open(directory, StandardOpenOption.READ);
+        } catch (IOException e) {
+            throw new NotOpened("the directory " + directory + " could not be opened", e);
+        }
+        try (channel) {
             channel.force(true);
         }
     }

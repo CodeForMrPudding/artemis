@@ -84,6 +84,11 @@ final class LogFormat {
         return directory.resolve(Long.toString(number));
     }
 
+    /** Whether this is the name of a complete log file. */
+    static boolean isNumber(String name) {
+        return name.matches("[1-9][0-9]{0,17}");
+    }
+
     static Path unfinished(Path directory, long number) {
         return directory.resolve(number + UNFINISHED);
     }

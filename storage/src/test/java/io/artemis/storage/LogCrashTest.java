@@ -374,6 +374,7 @@ class LogCrashTest {
         assertThrows(LogFailed.class, log::readState);
         assertThrows(LogFailed.class, () -> log.writeState(new byte[1]));
         run.clock().advance(5_000_000_000L);
+        assertThrows(LogFailed.class, log::close);
         log.close();
         assertEquals(steps, run.model().steps().size(), "something was written or synced after the failure");
         assertEquals(1, run.on(run.model().afterPowerLoss(new BitSet())).report().position());

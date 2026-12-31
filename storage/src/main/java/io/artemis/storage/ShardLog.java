@@ -83,6 +83,9 @@ public final class ShardLog implements AutoCloseable {
     private long commit;
     private long lastAppend;
 
+    /** Whether a file was deleted and the directory is not synced yet. Guarded by `deleting`. */
+    private boolean deletionUnsynced;
+
     // Guarded by `syncing`.
     private boolean wholeLogUnsynced = true;
 
@@ -192,19 +195,34 @@ public final class ShardLog implements AutoCloseable {
         }
     }
 
-    /** The directory is synced, so that a later manifest cannot bring an old file back to life. */
+    /**
+     * The directory is synced, so that a later manifest cannot bring an old file back to life. Only files of
+     * a later manifest must be gone before the log goes on. Another one that cannot be deleted is tried again
+     * with the next new file, and at the next start.
+     */
     private void deleteLeftoversHeld() throws IOException {
         if (leftovers.isEmpty()) {
             return;
         }
+        List<Path> stay = new ArrayList<>();
         for (Path path : leftovers) {
-            if (disk.exists(path)) {
-                disk.delete(path);
+            try {
+                if (disk.exists(path)) {
+                    disk.delete(path);
+                }
+            } catch (IOException e) {
+                if (LogFormat.isNumber(path.getFileName().toString())
+                        && Long.parseLong(path.getFileName().toString()) > files.getFirst().number()) {
+                    throw e;
+                }
+                stay.add(path);
             }
         }
         try {
             disk.syncDirectory(directory);
-            leftovers = List.of();
+            leftovers = List.copyOf(stay);
+        } catch (NotOpened e) {
+            throw e; // The next try finds nothing to delete, and syncs.
         } catch (IOException | RuntimeException e) {
             throw fail(e);
         }
@@ -653,6 +671,8 @@ public final class ShardLog implements AutoCloseable {
         }
         try {
             disk.syncDirectory(directory);
+        } catch (NotOpened e) {
+            throw e;
         } catch (IOException | RuntimeException e) {
             throw fail(e);
         }
@@ -874,7 +894,20 @@ public final class ShardLog implements AutoCloseable {
     private void deleteOldFiles() {
         deleting.lock();
         try {
-            for (LogFile oldest = nextToDelete(); oldest != null; oldest = nextToDelete()) {
+            while (!closed) {
+                if (deletionUnsynced) {
+                    try {
+                        disk.syncDirectory(directory);
+                    } catch (NotOpened e) {
+                        deleteLater();
+                        return;
+                    }
+                    deletionUnsynced = false;
+                }
+                LogFile oldest = nextToDelete();
+                if (oldest == null) {
+                    return;
+                }
                 List<LogFile> before;
                 synchronized (filesChange) {
                     before = files;
@@ -888,20 +921,24 @@ public final class ShardLog implements AutoCloseable {
                         again.addFirst(oldest);
                         files = List.copyOf(again);
                     }
-                    if (deletePlanned.compareAndSet(false, true)) {
-                        background.schedule(() -> {
-                            deletePlanned.set(false);
-                            deleteOldFiles();
-                        }, settings.deleteRetryNanos());
-                    }
+                    deleteLater();
                     return;
                 }
-                disk.syncDirectory(directory);
+                deletionUnsynced = true;
             }
         } catch (IOException | RuntimeException e) {
             fail(e);
         } finally {
             deleting.unlock();
+        }
+    }
+
+    private void deleteLater() {
+        if (deletePlanned.compareAndSet(false, true)) {
+            background.schedule(() -> {
+                deletePlanned.set(false);
+                deleteOldFiles();
+            }, settings.deleteRetryNanos());
         }
     }
 
@@ -981,9 +1018,13 @@ public final class ShardLog implements AutoCloseable {
     }
 
     /**
-     * Syncs what is written, and closes the files. A second call does nothing.
+     * Syncs the log, and closes its files. A second call does nothing. When the first call throws nothing, all
+     * entries survive a power loss, also those of a log that was opened and not used (DES-007, step 2). A
+     * damaged log is closed without a sync.
      *
-     * @throws LogFailed when that sync fails
+     * @throws LogFailed when that sync fails, or when a write or sync failed earlier, also in the background.
+     *     The files are closed all the same
+     * @throws IOException when a file could not be opened to sync it; the files are closed all the same
      */
     @Override
     public void close() throws IOException {
@@ -996,8 +1037,11 @@ public final class ShardLog implements AutoCloseable {
                 return;
             }
             try {
-                if (failure == null && started && durable < written.position()) {
-                    syncHeld();
+                if (report.state() != LogReport.State.DAMAGED) {
+                    checkNotFailed();
+                    if (wholeLogUnsynced || durable < written.position()) {
+                        syncHeld();
+                    }
                 }
             } finally {
                 closed = true;
