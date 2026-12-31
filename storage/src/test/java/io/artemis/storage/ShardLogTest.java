@@ -625,12 +625,17 @@ class ShardLogTest {
         AtomicReference<ManualBackground> clock = new AtomicReference<>();
         AtomicReference<Throwable> wrong = new AtomicReference<>();
         AtomicBoolean done = new AtomicBoolean();
-        Thread deleter = Thread.ofPlatform().start(() -> {
+        Thread deleter = Thread.ofPlatform().daemon().start(() -> {
             while (!done.get()) {
                 ManualBackground now = clock.get();
                 if (now != null) {
-                    now.run();
-                    clock.set(null);
+                    try {
+                        now.run();
+                    } catch (Throwable e) {
+                        wrong.set(e);
+                    } finally {
+                        clock.set(null);
+                    }
                 }
             }
         });

@@ -84,6 +84,7 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 - After each deleted log file the directory is synced. Otherwise a power loss could bring back an older file without the next one, which looks like a missing file. If that sync fails, the log fails, as for a rename.
 - Under `interval`, `append` checks the oldest unsynced write just before it returns, so the write it confirms is covered too.
 - A file that cannot be opened, or a new log file that cannot be made, gives a plain `IOException` from `append`, `sync` and `startFileAt`. Nothing was written then, and the same call may be tried again. Failure handling in DES-005 says so, but the Operations table names only `LogFailed`.
+- `startFileAt` can also throw `Damaged`, when the entry before the position cannot be read, and `NoLongerKept`, when its file was deleted. The log is not cut then.
 - `close` throws `LogFailed` when a write or sync failed before, also in the background. It syncs a log that was only opened, because DES-007 step 2 calls a stop clean only after a sync.
 - A leftover file that cannot be deleted stays until the next new file or start. Only a file of a manifest that was never written stops the log, because the next manifest would bring it back.
 - The last entries in memory lie off the Java heap (ADR-004), in pieces of 64 KiB from a supply for the node. A shard that gets no piece drops its own oldest entries. Each entry counts 64 bytes more, for what it takes on the Java heap.
@@ -104,7 +105,7 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 - (smari) Confirm the four parts with a merge request each (proposed).
 - (smari) Confirm that step 4 goes on while CR-012 waits for approval. The request does not name storage; this is how the agent read it.
 - (smari) F-1 with a power cut and S-4 need a Linux machine. Which one can be used?
-- (smari) Confirm the choices of part 1 above (proposed): the new input of `append`, what the 3 MiB count, the checked zeros, the fixed place of the checksum, the place of a tag, the directory sync after each deletion, the check before `append` returns, the plain `IOException`, what `close` throws and syncs, leftover files that stay, and pieces of 64 KiB.
+- (smari) Confirm the choices of part 1 above (proposed): the new input of `append`, what the 3 MiB count, the checked zeros, the fixed place of the checksum, the place of a tag, the directory sync after each deletion, the check before `append` returns, the plain `IOException`, the errors of `startFileAt`, what `close` throws and syncs, leftover files that stay, and pieces of 64 KiB.
 - (smari) **Two approved designs contradict each other.** After a failed sync, DES-005 lets every later call of the log fail, `writeState` included. DES-007 step 3 needs `writeState` at that moment, to mark the replica as incomplete. The code follows DES-005 as written. The agent recommends that `writeState` still tries after the log failed, and fails only when its own write does. That changes DES-005 and case C-20, so it needs smari's word. No code calls it before step 8, `replication`.
 
 ## Reviews
@@ -147,6 +148,8 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 | 4 | development, part 1 | reliability | D4-2: a prepared file could be deleted under the name of a leftover, which ended the log | DES-005 Failure handling | advisory | Fixed, with a test |
 | 5 | development, part 1 | all | The fixes of round 4 verified | | | |
 | 5 | development, part 1 | reliability | D5-1: a cut read the list of files twice. A deletion in between made it take the wrong file, and so a wrong term or an error | DES-005 Cutting the log; TST-005 U-12 | blocking | Fixed: it reads the list once. The other uses of the list were checked for the same mistake. A new case tries it 100,000 times |
+| 6 | development, part 1 | all | Passed, no blocking finding; the fix of round 5 verified | | | |
+| 6 | development, part 1 | reliability, requirement-fit | D6-1 to D6-3: two threads could lower the position that is no longer needed; a failing case could hang the build; two errors of `startFileAt` were not recorded | DES-005 Keeping the log, Operations; AGENTS.md | advisory | Fixed after the round |
 
 ## Approvals
 
@@ -172,14 +175,14 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 
 **Links.** Code and test paths went into DES-005, TST-005, REQ-001, REQ-009 and REQ-015. They stay approved (AGENTS.md).
 
-**Checks, 2026-12-31,** on the i5-13600K under Windows 11, after the fixes of review round 5:
+**Checks, 2026-12-31,** on the i5-13600K under Windows 11, after the fixes of review round 6:
 
 - `gradlew.bat build --rerun-tasks`: 264 tests passed, none skipped; 94 of them are new.
 - Crash simulator: 16 programs, 1,148 stops, 89,297 disks. Each stop tries every disk that a power loss could leave, or 1,000 drawn ones when more than 8 things are open. No confirmed entry was lost. It found each of the four built-in mistakes.
 - U-4: 73,810 combinations of up to three missing sectors, in every file, gave the report of the table. A changed bit was damage each time.
 - U-7: all 294,912 bits of three small files were flipped, and each was reported.
 - I-1: each of 142 disk operations of one program failed once, and then three times in a row. I-6: the disk filled up at each of 87 steps. No case lost a confirmed entry or left a file open.
-- U-12a: about 1.2 million entries were written with 2,064 cuts, while four threads read 15.5 million. About 607,000 reads found their entries in memory, and 2 million went to files.
+- U-12a: about 1.2 million entries were written with 2,042 cuts, while four threads read 16.0 million. About 631,000 reads found their entries in memory, and 2 million went to files.
 - U-3: a real process was killed five times under a sync interval of 1 s. No confirmed entry was lost.
 - I-5: `log_model.py` tried 186,028 cases without a failure.
 - Each of the four defects of round 1 was put back in turn, with three more mistakes. A test found every one. The same was done with fifteen defects around the findings of rounds 2 to 4, and each was found.
