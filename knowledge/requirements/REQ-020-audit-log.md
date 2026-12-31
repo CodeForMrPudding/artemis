@@ -17,7 +17,7 @@ links:
   standards: []
   plans: []
   pipelines: []
-  changes: [CR-002, CR-010]
+  changes: [CR-002, CR-010, CR-013]
   code: [observability/src/main/java/io/artemis/observability/LogLine.java, observability/src/main/java/io/artemis/observability/SpanAttribute.java]
   tests: [observability/src/test/java/io/artemis/observability/LogLineTest.java]
 acceptance:
