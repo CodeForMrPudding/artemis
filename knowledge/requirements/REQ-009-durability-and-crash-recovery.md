@@ -17,7 +17,7 @@ links:
   standards: []
   plans: [PLAN-001]
   pipelines: []
-  changes: [CR-002, CR-004, CR-005, CR-006, CR-007]
+  changes: [CR-002, CR-004, CR-005, CR-006, CR-007, CR-013]
   code: [storage/src/main/java/io/artemis/storage/StorageEngine.java, storage/src/main/java/io/artemis/storage/RecordCodec.java, storage/src/main/java/io/artemis/storage/CorruptRecordException.java, storage/src/main/java/io/artemis/storage/StorageConfiguration.java, storage/src/main/java/io/artemis/storage/RecordView.java, storage/src/main/java/io/artemis/storage/Utf8.java]
   tests: [storage/src/test/java/io/artemis/storage/RecordCodecTest.java, storage/src/test/java/io/artemis/storage/StorageConfigurationTest.java, storage/src/test/java/io/artemis/storage/RecordViewTest.java]
 acceptance:
