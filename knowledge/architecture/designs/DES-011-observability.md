@@ -2,7 +2,7 @@
 id: DES-011
 type: design
 title: Metrics, logs, traces and health endpoints
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-18
 links:

@@ -10,7 +10,7 @@ pipeline: PIPE-001
 entry_stage: pre-development
 entry_step: design
 stage: pre-development
-handoff: smari
+handoff:
 links:
   requirements: [REQ-004, REQ-005, REQ-021]
   decisions: [ADR-014]
@@ -101,7 +101,7 @@ So the aim is reached except in the two accepted cases on fast cores. Both take 
 | `Kernels` and `PreparedQuery`; tests and benchmarks of `math` | At development, by a plan written at design |
 | `MetricCatalogue` in `observability` | The same text as in DES-011, which `/metrics` shows |
 | ADR-014 | Checked, unchanged: it says that a result too low to be precise is computed in float64. Skipping a float32 pass whose result is thrown away keeps that |
-| REQ-004, REQ-005 | Checked, unchanged: the same results on every node (REQ-004 AC6, AC10), within the same error (REQ-005 AC5). The bits of a score change only where a component of the query is dropped, where a product was too small or a sum overflowed before, or where the stored magnitude is 2⁶² or more. Under `l2` they can change where float64 is used at once and the rounded float32 sum would just have reached 2⁻¹⁰⁰. DES-003 shows the error |
+| REQ-004, REQ-005 | Checked, unchanged: the same results on every node (REQ-004 AC6, AC10), within the same error (REQ-005 AC5). The bits of a score change only where a component of the query is dropped, where a product was too small or a sum overflowed before, where ‖a‖ · ‖b‖ is below 2⁻¹⁰⁰ and float64 was used before, or where the stored magnitude is 2⁶² or more. Under `l2` they can change where float64 is used at once and the rounded float32 sum would just have reached 2⁻¹⁰⁰. DES-003 shows the error |
 | REQ-021 | Checked, unchanged: its data sets are normal embeddings |
 | DES-002, DES-004, DES-005, DES-013 | Checked, unchanged: no format, limit or message changes. DES-004 estimates with normal vectors. Stored vectors are not marked, so DES-013 stays as it is |
 
@@ -153,6 +153,9 @@ S-2 needs exact searches and a deadline, so it runs with `index`, step 5 of PLAN
 | 2 | pre-development | requirement-fit | D2-1: DES-003 gave the worst error as 9.4e-8, where this CR has 9.31 × 10⁻⁸, and 40 to 44 ns, where it had 0.04 µs | lens checklist, invented facts | blocking | Fixed, not reviewed: 9.3e-8 in DES-003, and the range recorded above |
 | 2 | pre-development | requirement-fit, reliability | D2-2 to D2-6: "ordinary" lacked a finite sum; k is at least −69; `l2` on slow cores not recorded; U-3's pairs did not reach the limit after float32; `l2` at the limit missing where bits change | DES-003; AGENTS.md | advisory | Fixed, not reviewed |
 | 2 | pre-development | all | D1-1 and D1-3 to D1-8 verified; D1-2 in part, see D2-1 | | | |
+| 3 | pre-development | all | Passed, no blocking finding. D2-1 to D2-6 verified, and the calculation of the scaled query checked again | | | DES-003, TST-003 and DES-011 are `proposed` |
+| 3 | pre-development | requirement-fit, reliability | D3-1: the cases where bits change lacked ‖a‖ · ‖b‖ below 2⁻¹⁰⁰, where float64 is used today | REQ-004 AC6; REQ-005 AC5 | advisory | Fixed after the round, in DES-003 and here |
+| 3 | pre-development | reliability, architecture-standards | D3-2 to D3-4: "below" did not say absolute value; above 2⁶² a sum may overflow, not always can; the new section was missing in the criteria table | STD-001; STD-002; DES-003 | advisory | Fixed after the round |
 
 ## Approvals
 
@@ -161,11 +164,9 @@ S-2 needs exact searches and a deadline, so it runs with `index`, step 5 of PLAN
 
 ## Hand-off
 
-To smari, 2026-12-27: round 2 of the design review raised a blocking finding, which is the limit for a stage. It is fixed, but not reviewed.
+Handed to smari on 2026-12-27, because round 2 of the design review raised a blocking finding. smari answered on 2026-12-31: "run a third review round". Round 3 passed, so the hand-off has ended.
 
-**The finding.** Two figures in DES-003 did not match this CR: an error rounded wrongly, and a range that was not recorded. The design itself was not questioned, and both reviews confirmed the calculation of the scaled query.
-
-**Needed from smari:** a third review round, or approval without one. Branch: `cr-012-tiny-components`.
+**Waits on smari:** approval of DES-003, TST-003 and DES-011, by name. Development starts after it (PIPE-001).
 
 ## Outcome
 

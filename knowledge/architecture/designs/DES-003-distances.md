@@ -2,7 +2,7 @@
 id: DES-003
 type: design
 title: Distances and exact top-k
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-17
 links:
@@ -26,8 +26,8 @@ The `math` module computes how close a stored vector is to a query vector, under
 |---|---|
 | REQ-005 AC1, AC2 | Metrics and scores |
 | REQ-005 AC4 | Metrics and scores: cosine and vectors of zeros |
-| REQ-005 AC5 | The fixed shape, Fallback to double precision, Error bound |
-| REQ-004 AC6, AC10 | The fixed shape: the same bits on every node; Exact top-k |
+| REQ-005 AC5 | The fixed shape, The scaled query of `dot` and `cosine`, Fallback to double precision, Error bound |
+| REQ-004 AC6, AC10 | The fixed shape: the same bits on every node; The scaled query of `dot` and `cosine`; Exact top-k |
 | REQ-021 AC2, AC3 | Performance |
 | ADR-014, its consequences | Error bound; Choosing the implementation at start; Performance |
 
@@ -141,14 +141,14 @@ The build of `node` turns on both options (ADR-014). Only `math` uses `jdk.incub
 A product below 2⁻¹²⁶ loses precision, and many of them make a comparison far slower (CR-012; Security, Cost). `PreparedQuery.of` therefore makes a scaled copy of the query, once, so that no product of `dot` or `cosine` is that small:
 
 1. k = 64 − ⌊log₂ ‖q‖⌋. The scaled query then has a magnitude from 2⁶⁴ to below 2⁶⁵. A query of zeros under `dot` keeps k = 0.
-2. A component below 2⁻⁴⁰ · ‖q‖ becomes +0.0.
+2. A component whose absolute value is below 2⁻⁴⁰ · ‖q‖ becomes +0.0.
 3. Every other component is multiplied by 2ᵏ in float64 and then narrowed to float32. k runs from −69 to 213, so 2ᵏ itself does not always fit a float32. The result is at least 2²⁴, so it is a normal float32 and exact.
 
 The kernel runs on this copy, and its sum is multiplied by 2⁻ᵏ in float64, which is exact. The fallback, the codes, `l2` and `manhattan` use the query as given.
 
 - **No product is too small.** The smallest is 2²⁴ · 2⁻¹⁴⁹ = 2⁻¹²⁵, with the smallest float32 there is.
-- **Overflow depends on the stored vector alone.** No sum can overflow while its magnitude is below 2⁶², about 4.6 × 10¹⁸. From there on a sum can overflow with any query, also where it did not without the scale. Such a score falls back, stays correct, and costs a float32 and a float64 comparison.
-- **Ordinary scores keep their bits,** since a power of two changes no rounding. The bits can change in four cases: a component is dropped, a product was too small before, a sum overflowed before, or the stored magnitude is 2⁶² or more. Every node does the same, so every node still gets the same bits (REQ-004 AC6).
+- **Overflow depends on the stored vector alone.** No sum can overflow while its magnitude is below 2⁶², about 4.6 × 10¹⁸. Above that a sum may overflow, also where it did not without the scale. Such a score falls back, stays correct, and costs a float32 and a float64 comparison.
+- **Ordinary scores keep their bits,** since a power of two changes no rounding. The bits can change in five cases. A component is dropped, a product was too small before, a sum overflowed before, ‖a‖ · ‖b‖ is below 2⁻¹⁰⁰, where float64 was used before, or the stored magnitude is 2⁶² or more. Every node does the same, so every node still gets the same bits (REQ-004 AC6).
 
 A stored component below 2⁻¹²⁶ is itself slow to use, whatever the query. This is accepted: see Security, Cost.
 
@@ -257,7 +257,7 @@ The code of a query follows the same rules. Under `manhattan` it uses the scale 
 | Way | One comparison at 768 dimensions, fast core | Slow core of the same processor |
 |---|---|---|
 | Normal, for comparison | 0.14 to 0.15 µs from memory | 0.28 to 0.31 µs |
-| A fallback: stored magnitudes of 2⁶² or more under `dot` and `cosine`, huge components under the others, or tiny ones under `l2` | 1.8 µs from memory; after float32 also the time of a normal one | 2.6 µs |
+| A fallback: stored magnitudes of 2⁶² or more under `dot` and `cosine`, which can cause one, huge components under the others, or tiny ones under `l2` | 1.8 µs from memory; after float32 also the time of a normal one | 2.6 µs |
 | `l2` with a normal magnitude and many tiny components, in the query and the rows | 2.6 µs from memory | 38 µs |
 | Components below 2⁻¹²⁶: stored ones under `dot` and `cosine`; stored ones or the query's under `l2` and `manhattan` | 2.5 µs in cache under `dot` and `cosine`; as a normal one under the others | 16 to 36 µs in cache |
 
