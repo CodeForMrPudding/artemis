@@ -3,6 +3,7 @@ package io.artemis.storage;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.lang.foreign.MemorySegment;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Path;
 import java.util.BitSet;
@@ -219,14 +220,23 @@ class StorageTest {
 
     @Test
     void anUnknownVersionStopsTheStartAndNothingIsDeleted() throws Exception {
-        // TST-005 U-35: in the manifest and in `state`, beside files that a start would delete
-        for (String name : new String[]{"manifest", "state"}) {
-            NodeFixture node = NodeFixture.inMemory().open().create(FIRST);
+        // TST-005 U-35: in each kind of file, beside files that a start would delete
+        for (String name : new String[]{"manifest", "state", "log/1", "segments/1/keys", "segments/1/records",
+                "segments/1/vectors"}) {
+            NodeFixture node = NodeFixture.inMemory().open().create(SECOND, FIRST);
+            Replica replica = node.start(FIRST);
+            NodeFixture.write(replica, 1);
+            replica.store().flush();
             node.storage.close();
             ModelDisk disk = node.model();
             Path file = NodeFixture.directory(FIRST).resolve(name);
-            long format = name.equals("state") ? ShardLog.STATE.name() : Manifest.KIND.name();
-            VersionedFile.replace(disk, file, new VersionedFile.Kind(format, 9, 1 << 20), new byte[]{1}, Set.of());
+            if (name.contains("/")) {
+                disk.put(file, withVersionNine(disk.content(file), name.startsWith("log") ? LogFormat.PAGE
+                        : BlockFormat.HEADER));
+            } else {
+                long format = name.equals("state") ? ShardLog.STATE.name() : Manifest.KIND.name();
+                VersionedFile.replace(disk, file, new VersionedFile.Kind(format, 9, 1 << 20), new byte[]{1}, Set.of());
+            }
             disk.with(TRASH.resolve("4")).with(DATA.resolve("shards").resolve("9").resolve("1.tmp"));
             List<Path> files = disk.files();
             UnknownFormat error = assertThrows(UnknownFormat.class, () -> NodeFixture.on(disk).open());
@@ -236,6 +246,14 @@ class StorageTest {
             assertTrue(disk.exists(TRASH.resolve("4")));
             assertTrue(disk.exists(DATA.resolve("shards").resolve("9").resolve("1.tmp")));
         }
+    }
+
+    /** The same file with another version and a checksum that fits it. */
+    private static byte[] withVersionNine(byte[] file, int header) {
+        MemorySegment bytes = MemorySegment.ofArray(file).asSlice(0, header);
+        bytes.set(RecordCodec.U32, 8, 9);
+        bytes.set(RecordCodec.U32, 12, new Checksum().add(bytes.asSlice(0, 12)).add(bytes.asSlice(16)).value());
+        return file;
     }
 
     @Test
@@ -367,6 +385,11 @@ class StorageTest {
             assertTrue(after.storage.replicas().contains(SECOND), what);
             after.clock().run();
             assertEquals(List.of(), after.model().list(TRASH), what);
+            NodeFixture last = NodeFixture.on(after.model().afterPowerLoss(new BitSet())).open();
+            assertEquals(isThere, last.storage.replicas().contains(FIRST), what + ", and a power loss after that");
+            if (isThere) {
+                NodeFixture.check(last.start(FIRST), 30);
+            }
         });
         assertTrue(steps > 10 && found[0] > 0 && found[1] > 0);
     }
@@ -427,6 +450,70 @@ class StorageTest {
         System.out.println("node simulator, killed and then a power loss: " + (stop - 2) + " stops, " + goneOn
                 + " with the replica, " + disks + " disks");
         assertTrue(goneOn > 50);
+    }
+
+    @Test
+    void aKillDuringASplitAndThenAPowerLossKeepTheSecondHalf() throws Exception {
+        // TST-005 C-12, REQ-009 AC1: the next run uses the second half before the first one applied the split again
+        NodeFixture before = NodeFixture.inMemory().open().create(FIRST);
+        Replica whole = before.start(FIRST);
+        for (int i = 1; i <= 9; i++) {
+            NodeFixture.write(whole, i);
+        }
+        whole.store().flush();
+        before.storage.close();
+        int used = 0;
+        boolean done = false;
+        int stop = 1;
+        for (; !done; stop++) {
+            NodeFixture node = NodeFixture.on(before.model().afterKill()).open();
+            Replica first = node.start(FIRST);
+            first.log().append(10, List.of(StoreFixture.split(5)), 9, true);
+            node.model().stopBefore(node.model().steps().size() + stop);
+            try {
+                first.store().split(10, AppliedEntry.nothing(1, 10), 5, new SecondReplica(SECOND.shard(),
+                        SECOND.replica(), new byte[]{2}, new byte[0], ShardIndex.NONE));
+                done = true;
+            } catch (ModelDisk.Stopped | LogFailed e) {
+                // The process is killed here.
+            }
+            NodeFixture next = NodeFixture.on(node.model().afterKill()).open();
+            if (!next.storage.replicas().contains(SECOND)) {
+                continue;
+            }
+            used++;
+            Replica second = next.start(SECOND);
+            long position = second.store().position() + 1;
+            LogEntry more = StoreFixture.record(SegmentFixture.put(7, "more", NodeFixture.DIMENSION, 1));
+            second.log().append(position, List.of(more), position - 1, true);
+            NodeFixture last = NodeFixture.on(next.model().afterPowerLoss(new BitSet())).open();
+            assertTrue(last.storage.replicas().contains(SECOND), "stop " + stop + ": the second half is gone");
+            assertEquals(position, last.start(SECOND).store().position(), "stop " + stop);
+        }
+        assertTrue(used > 3, used + " stops left a second half");
+    }
+
+    @Test
+    void twoReplicasOfANewShardAreMadeAtOnce() throws Exception {
+        // TST-005 U-31: another call makes the directory of the shard first
+        NodeFixture node = NodeFixture.inMemory().open();
+        ReplicaId other = new ReplicaId(FIRST.shard(), 4);
+        boolean[] did = {false};
+        node.model().failNext(1, (op, path) -> {
+            if (!did[0] && op == ModelDisk.Op.CREATE_DIRECTORY && path.equals(NodeFixture.directory(FIRST).getParent())) {
+                did[0] = true;
+                try {
+                    node.create(other);
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            }
+            return false;
+        });
+        node.create(FIRST);
+        assertTrue(did[0]);
+        assertEquals(Set.of(FIRST, other), Set.copyOf(node.storage.replicas()));
+        node.storage.close();
     }
 
     // ---- A disk that fails or is full ----

@@ -116,11 +116,12 @@ final class Trash {
     private void empty() {
         boolean isEmpty = true;
         try {
+            disk.syncDirectory(directory); // A power loss could otherwise bring half of something back to its place.
             for (String name : disk.list(directory)) {
                 isEmpty &= deleteForGood(directory.resolve(name));
             }
         } catch (IOException e) {
-            LOG.warn("The directory {} could not be read. It is tried again in a minute.", directory, e);
+            LOG.warn("The directory {} could not be read or synced. It is tried again in a minute.", directory, e);
             isEmpty = false;
         }
         if (!isEmpty && !isOver) {

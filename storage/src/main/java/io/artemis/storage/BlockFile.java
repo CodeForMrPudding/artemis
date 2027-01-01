@@ -47,13 +47,7 @@ final class BlockFile implements AutoCloseable {
             throw new Damaged(path, 0, "the file is missing", e);
         }
         try (Arena arena = disk.memory()) {
-            long size = file.size();
-            if (size < BlockFormat.HEADER) {
-                throw new Damaged(path, size, "the file ends inside its header");
-            }
-            MemorySegment bytes = arena.allocate(BlockFormat.HEADER, Long.BYTES);
-            CheckedRead.fill(file, path, background, bytes, 0);
-            BlockFormat.Header header = BlockFormat.decodeHeader(bytes, path, type, size);
+            BlockFormat.Header header = readHeader(file, path, background, arena, type);
             int[] checksums = new int[BlockFormat.blocks(header.contentSize())];
             MemorySegment list = arena.allocate(Integer.BYTES * (long) checksums.length, Long.BYTES);
             long listAt = BlockFormat.HEADER + header.contentSize();
@@ -75,6 +69,29 @@ final class BlockFile implements AutoCloseable {
                 throw new Damaged(path, 0, "the file is missing", e);
             }
             throw e;
+        }
+    }
+
+    private static BlockFormat.Header readHeader(Disk.File file, Path path, Background background, Arena arena,
+                                                 BlockFileType type) throws IOException {
+        long size = file.size();
+        if (size < BlockFormat.HEADER) {
+            throw new Damaged(path, size, "the file ends inside its header");
+        }
+        MemorySegment bytes = arena.allocate(BlockFormat.HEADER, Long.BYTES);
+        CheckedRead.fill(file, path, background, bytes, 0);
+        return BlockFormat.decodeHeader(bytes, path, type, size);
+    }
+
+    /**
+     * Reads only the header of a file.
+     *
+     * @throws Damaged when it is not what was written
+     * @throws UnknownFormat when an intact file has another version
+     */
+    static void checkHeader(Disk disk, Background background, Path path, BlockFileType type) throws IOException {
+        try (Disk.File file = disk.open(path); Arena arena = disk.memory()) {
+            readHeader(file, path, background, arena, type);
         }
     }
 

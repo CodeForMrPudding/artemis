@@ -489,26 +489,30 @@ class ShardStoreTest {
     void aWriterWaitsTenSecondsForMemoryAndNoLonger() throws Exception {
         // TST-005 U-28, REQ-002 AC1, DES-005 Records in memory: others hold all of it, and no flush can free any.
         // Each entry has its own 10 s, and those before the one that gets none stay applied.
-        StoreFixture fixture = StoreFixture.inMemory(5);
-        fixture.memory = new MemtableMemory(Arena.ofAuto(), 2L << 20);
+        StoreFixture fixture = StoreFixture.inMemory(0);
+        fixture.memory = new MemtableMemory(Arena.ofAuto(), 4L << 20);
         fixture.start();
         Memtable other = new Memtable(fixture.memory);
         assertEquals(Memtable.Room.YES, other.room(100));
-        fixture.entries.addAll(List.of(StoreFixture.raiseLow(0),
-                StoreFixture.record(SegmentFixture.put(1, "a", 5, 1)),
-                StoreFixture.record(SegmentFixture.put(2, "b", 5, 1))));
+        RecordView small = SegmentFixture.event(1, "a", 10);
+        RecordView large = SegmentFixture.event(2, "b", 1 << 20);
+        fixture.entries.addAll(List.of(StoreFixture.raiseLow(0), StoreFixture.record(small),
+                StoreFixture.record(large), StoreFixture.record(SegmentFixture.event(3, "c", 1 << 20))));
         fixture.log.append(1, fixture.entries, 0, true);
+        fixture.applyAll(1, fixture.entries.subList(0, 2));
+        ShardView reader = fixture.store.view(Long.MAX_VALUE); // Keeps the memtable, so its flush frees nothing.
         fixture.clock().mostPaused = 60 * SECOND;
         RecordingLogs.clear();
         for (int again = 1; again <= 2; again++) {
             IOException error = assertThrows(IOException.class, () -> fixture.applyAll(1, fixture.entries));
             assertTrue(error.getMessage().contains("no memory"), error::toString);
             assertEquals(again * 10 * SECOND, fixture.clock().paused(), "10 s, and neither less nor more");
-            assertEquals(1, fixture.store.position(), "the entry before it stays applied");
-            assertEquals(new ShardStore.Usage(0, 0), fixture.store.usage());
+            assertEquals(3, fixture.store.position(), "the entries before it stay applied");
+            assertEquals(new ShardStore.Usage(2, small.size() + large.size()), fixture.store.usage());
         }
         assertEquals(2, RecordingLogs.lines().stream().filter(line -> line.message().contains("got no memory")).count());
         other.release();
+        reader.close();
         fixture.applyAll(1, fixture.entries);
         assertNull(fixture.difference());
         fixture.close();
@@ -553,6 +557,78 @@ class ShardStoreTest {
         flusher.join();
         assertEquals(4, fixture.store.apply(4, List.of(large)));
         fixture.store.close();
+    }
+
+    @Test
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void aFullMemtableIsWaitedForHoweverLongItsFlushTakes() throws Exception {
+        // TST-005 U-28: 30 s, once for a flush of another thread and once for one that `apply` runs itself
+        for (boolean ofAnother : new boolean[]{true, false}) {
+            StoreFixture fixture = StoreFixture.inMemory(0);
+            fixture.memory = new MemtableMemory(Arena.ofAuto(), 160L << 20);
+            fixture.start();
+            AppliedEntry large = AppliedEntry.record(1, SegmentFixture.event(1, "event", 1 << 20).entry());
+            CountDownLatch flushing = new CountDownLatch(1);
+            CountDownLatch goOn = new CountDownLatch(1);
+            int[] asked = {0};
+            fixture.store.apply(1, List.of(AppliedEntry.nothing(1, 10).withState(() -> {
+                if (asked[0]++ == 0) {
+                    flushing.countDown();
+                    if (ofAnother) {
+                        awaitQuietly(goOn);
+                    } else {
+                        fixture.clock().passTime(30 * SECOND);
+                    }
+                }
+                return new byte[0];
+            })));
+            fixture.clock().mostPaused = 0;
+            long position = 1;
+            // The first memtable is full, and the second one nearly. Nothing was flushed, because no thread runs.
+            while (fixture.clock().waiting() == 0 || fixture.store.memtableBytes() < 120L << 20) {
+                position = fixture.store.apply(position + 1, List.of(large));
+            }
+            assertEquals(0, asked[0]);
+            Thread flusher = Thread.ofPlatform().daemon().unstarted(fixture.clock()::run);
+            long first = position + 1;
+            AtomicReference<Throwable> failed = new AtomicReference<>();
+            Thread writer = Thread.ofPlatform().daemon().unstarted(() -> {
+                try {
+                    for (long next = first; next < first + 10; next++) {
+                        fixture.store.apply(next, List.of(large));
+                    }
+                } catch (Throwable e) {
+                    failed.set(e);
+                }
+            });
+            if (ofAnother) {
+                flusher.start();
+                flushing.await();
+            }
+            writer.start();
+            if (ofAnother) {
+                while (writer.getState() != Thread.State.WAITING) {
+                    Thread.sleep(1);
+                }
+                fixture.clock().passTime(30 * SECOND);
+                assertTrue(fixture.store.position() < first + 9);
+                goOn.countDown();
+                flusher.join();
+            }
+            writer.join();
+            assertNull(failed.get());
+            assertEquals(first + 9, fixture.store.position());
+            assertEquals(1, asked[0]);
+            fixture.store.close();
+        }
+    }
+
+    private static void awaitQuietly(CountDownLatch latch) {
+        try {
+            latch.await();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @Test

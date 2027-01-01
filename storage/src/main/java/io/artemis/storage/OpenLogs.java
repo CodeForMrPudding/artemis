@@ -26,7 +26,10 @@ final class OpenLogs {
         this.listener = listener;
     }
 
-    /** From now on this log is the one of its replica. It replaces one that is there without taking memory. */
+    /**
+     * From now on this log is the one of its replica. It replaces one that is there without taking memory. Nobody
+     * is told any more when that one had failed: the notice names the replica, and would seem to mean this log.
+     */
     void put(ShardLog log) {
         newest.put(log.id(), log);
     }
@@ -54,6 +57,7 @@ final class OpenLogs {
     /** After this no log writes anything, because another process may use the directory. */
     void end() {
         isOver = true;
+        newest.values().forEach(ShardLog::awaitState); // One may have looked before.
     }
 
     boolean isOver() {
@@ -69,11 +73,18 @@ final class OpenLogs {
         }
     }
 
+    /** Plans the notice again when one is missing. */
+    void tellAgain() {
+        if (newest.values().stream().anyMatch(ShardLog::isUntold)) {
+            failed();
+        }
+    }
+
     /** Tells of each failed log that was not told yet. */
-    void tell() {
+    private void tell() {
         for (ShardLog log : newest.values()) {
             Throwable cause = log.untoldFailure();
-            if (cause != null) {
+            if (cause != null && !isReplaced(log)) {
                 try {
                     LOG.error("The log of shard {}, replica {}, failed and is not used any more.", log.id().shard(),
                             log.id().replica(), cause);

@@ -118,11 +118,13 @@ public final class Storage implements AutoCloseable {
             checkHardLinks(disk, directory);
             makeDirectory(disk, directory.resolve(SHARDS_DIRECTORY));
             makeDirectory(disk, directory.resolve(Trash.DIRECTORY));
-            checkFormats(disk, background, directory.resolve(SHARDS_DIRECTORY));
+            Path shards = directory.resolve(SHARDS_DIRECTORY);
+            new FormatCheck(disk, background).check(shards, replicasIn(disk, shards));
+            syncNames(disk, directory);
             Storage storage = new Storage(new OpenFiles(disk, OpenFiles.DEFAULT_LIMIT), background, directory, lock,
                     memory, arena, policy, settings, listener);
-            storage.deleteLeftovers();
             storage.trash.start();
+            storage.deleteLeftovers();
             storage.look();
             return storage;
         } catch (IOException | RuntimeException | Error e) {
@@ -138,7 +140,11 @@ public final class Storage implements AutoCloseable {
             if (above != null) {
                 makeDirectory(disk, above);
             }
-            disk.createDirectory(directory);
+            try {
+                disk.createDirectory(directory);
+            } catch (FileAlreadyExistsException e) {
+                // Another call for the same shard made it just now.
+            }
         }
         if (above != null) {
             disk.syncDirectory(above); // Also when it was there: the run that made it may have ended just then.
@@ -158,21 +164,18 @@ public final class Storage implements AutoCloseable {
         disk.delete(link);
     }
 
-    /** Before anything is deleted, because a newer version of Artemis may know what it is (DES-005, Opening a shard). */
-    private static void checkFormats(Disk disk, Background background, Path shards) throws IOException {
-        for (ReplicaId id : replicasIn(disk, shards)) {
-            Path directory = directoryOf(shards, id);
-            checkFormat(disk, background, directory.resolve(ShardStore.MANIFEST_FILE), Manifest.KIND);
-            checkFormat(disk, background, directory.resolve(ShardLog.STATE_FILE), ShardLog.STATE);
-        }
-    }
-
-    private static void checkFormat(Disk disk, Background background, Path file, VersionedFile.Kind kind)
-            throws IOException {
-        try {
-            VersionedFile.read(disk, background, file, kind);
-        } catch (Damaged e) {
-            // The opening of the replica reports it.
+    /**
+     * Syncs the names of all replicas and of what is in the trash. The run before may have been killed just after
+     * it gave or took one. What a power loss could still bring back must be whole, so nothing is deleted before.
+     */
+    private static void syncNames(Disk disk, Path directory) throws IOException {
+        disk.syncDirectory(directory.resolve(Trash.DIRECTORY));
+        Path shards = directory.resolve(SHARDS_DIRECTORY);
+        disk.syncDirectory(shards);
+        for (String shard : disk.list(shards)) {
+            if (ReplicaId.isName(shard)) {
+                disk.syncDirectory(shards.resolve(shard));
+            }
         }
     }
 
@@ -199,7 +202,7 @@ public final class Storage implements AutoCloseable {
             if (space.read()) {
                 stores.spaceChanged();
             }
-            open.tell(); // Only what got no thread when it failed.
+            open.tellAgain(); // Only what got no thread when it failed.
         } finally {
             background.schedule(this::look, LOOK_NANOS);
         }
@@ -227,7 +230,7 @@ public final class Storage implements AutoCloseable {
         return found;
     }
 
-    private static Path directoryOf(Path shards, ReplicaId id) {
+    static Path directoryOf(Path shards, ReplicaId id) {
         return shards.resolve(Long.toString(id.shard())).resolve(Long.toString(id.replica()));
     }
 
@@ -284,8 +287,16 @@ public final class Storage implements AutoCloseable {
         }
     }
 
+    /** Moves it to the trash, for good when this returns. A call that failed is repeated from the start. */
     private void takeAway(ReplicaId id) throws IOException {
-        trash.move(directoryOf(shards, id));
+        Path directory = directoryOf(shards, id);
+        if (disk.exists(directory)) {
+            trash.move(directory);
+        }
+        disk.syncDirectory(trash.directory());
+        if (disk.exists(directory.getParent())) {
+            disk.syncDirectory(directory.getParent());
+        }
         unsure.remove(id);
     }
 
@@ -328,13 +339,7 @@ public final class Storage implements AutoCloseable {
             if (files.isInUse(directory)) {
                 throw new IOException("a view or a snapshot still reads the files of " + directory);
             }
-            if (disk.exists(directory)) {
-                trash.move(directory);
-            }
-            disk.syncDirectory(trash.directory()); // Also when an earlier call moved it and failed here.
-            if (disk.exists(directory.getParent())) {
-                disk.syncDirectory(directory.getParent());
-            }
+            takeAway(id);
             ShardLog last = open.of(id);
             if (last != null) {
                 open.remove(last);

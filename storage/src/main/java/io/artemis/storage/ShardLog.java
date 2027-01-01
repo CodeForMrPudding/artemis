@@ -96,7 +96,7 @@ public final class ShardLog implements AutoCloseable {
     private boolean deletionUnsynced = true;
 
     // Guarded by `syncing`.
-    private boolean wholeLogUnsynced = true;
+    private volatile boolean wholeLogUnsynced = true;
 
     // Guarded by `preparing`.
     private Unfinished unfinished;
@@ -743,6 +743,7 @@ public final class ShardLog implements AutoCloseable {
             throw fail(e);
         }
         wholeLogUnsynced = false;
+        deleteSoon(); // What was asked for before this sync had to wait for it.
     }
 
     /** How long the oldest write has waited that is not synced, in nanoseconds; 0 when all are. */
@@ -950,8 +951,9 @@ public final class ShardLog implements AutoCloseable {
         deleteSoon();
     }
 
+    /** Nothing is deleted before the first sync, see {@link #syncFirst}. */
     private void deleteSoon() {
-        if (nextToDelete() != null) {
+        if (!wholeLogUnsynced && nextToDelete() != null) {
             background.execute(this::deleteOldFiles);
         }
     }
@@ -1236,6 +1238,17 @@ public final class ShardLog implements AutoCloseable {
     Throwable untoldFailure() {
         Throwable cause = failure;
         return cause != null && told.compareAndSet(false, true) ? cause : null;
+    }
+
+    /** Whether {@code replication} must still be told of a failure. */
+    boolean isUntold() {
+        return failure != null && !told.get();
+    }
+
+    /** Waits for a call of {@link #writeState} that runs now. */
+    void awaitState() {
+        syncing.lock();
+        syncing.unlock();
     }
 
     boolean isClosed() {

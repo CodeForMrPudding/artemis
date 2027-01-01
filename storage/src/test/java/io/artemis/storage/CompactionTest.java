@@ -199,9 +199,11 @@ class CompactionTest {
         fixture.clock().advance(601 * SECOND);
         assertEquals(1, segments(fixture).size());
         fixture.space.level = DiskState.Level.LOW;
+        fixture.space.room = -1; // Others took it all, and this needs none.
         fixture.shared.spaceChanged();
         fixture.clock().run();
         assertEquals(List.of(), segments(fixture));
+        fixture.space.room = Long.MAX_VALUE;
 
         // A job that fails gives its room back too.
         fixture.write(true, puts(0, 200, 1));

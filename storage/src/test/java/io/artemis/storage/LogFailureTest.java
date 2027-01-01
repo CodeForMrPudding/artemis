@@ -202,6 +202,40 @@ class LogFailureTest {
 
     // ---- The notice ----
 
+    @Test
+    void nothingIsDeletedBeforeTheFirstSync() throws Exception {
+        // REQ-009 AC2, DES-005 Keeping the log: also what `replication` asks for before it
+        NodeFixture node = NodeFixture.inMemory().open().create(FIRST);
+        Replica replica = node.start(FIRST);
+        for (int i = 1; i <= 20; i++) {
+            NodeFixture.write(replica, i);
+        }
+        replica.store().flush(); // No log file is deleted, because nobody said that it is not needed.
+        NodeFixture after = NodeFixture.on(node.model().afterKill()).open();
+        Replica opened = after.openReplica(FIRST);
+        Path log = NodeFixture.directory(FIRST).resolve("log");
+        int files = after.model().list(log).size();
+        assertTrue(files > 3);
+        opened.log().notNeededBefore(21);
+        after.clock().run();
+        assertEquals(files, after.model().list(log).size());
+        opened.log().sync();
+        after.clock().run();
+        assertEquals(1, after.model().list(log).stream().filter(LogFormat::isNumber).count());
+    }
+
+    @Test
+    void nobodyIsToldOfALogThatWasReplacedMeanwhile() throws Exception {
+        // C-20b, `ReplicaListener`: the notice would seem to mean the new log
+        NodeFixture node = NodeFixture.inMemory();
+        Replica old = failed(node);
+        Replica cleared = old.clear(77, NodeFixture.DIMENSION, 0, -1);
+        node.clock().advance(5 * SECOND_NANOS);
+        assertEquals(List.of(), node.told);
+        NodeFixture.begin(cleared);
+        NodeFixture.write(cleared, 1);
+    }
+
     /** Something that makes a log fail. */
     private record Case(String name, SyncPolicy policy, BiPredicate<ModelDisk.Op, Path> fails, Use use) {
     }
@@ -407,6 +441,7 @@ class LogFailureTest {
         }
         clock.run();
         assertEquals(List.of(), told);
+        noThread[0] = false;
         clock.advance(SECOND_NANOS);
         assertEquals(java.util.Set.of(FIRST, SECOND), java.util.Set.copyOf(told));
         assertEquals(2, told.size());

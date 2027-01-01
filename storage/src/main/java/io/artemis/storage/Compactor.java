@@ -146,20 +146,21 @@ final class Compactor {
                 reducing = false;
                 return false;
             }
-            if (!space.reserve(job.neededBytes())) {
+            long needed = job.neededBytes();
+            if (needed > 0 && !space.reserve(needed)) {
                 background.schedule(this::request, retryNanos); // Another shard took the room just now.
                 return false;
             }
-            List<StoreParts.Part> inputs = base.segments().stream()
-                    .filter(part -> job.segments().contains(part.number())).toList();
             try {
+                List<StoreParts.Part> inputs = base.segments().stream()
+                        .filter(part -> job.segments().contains(part.number())).toList();
                 if (job.reason() == CompactionRules.Reason.EMPTY) {
                     store.replaceSegments(inputs, null, null);
                 } else {
                     rewrite(inputs, arena);
                 }
             } finally {
-                space.giveBack(job.neededBytes());
+                space.giveBack(needed);
             }
             return true;
         }
