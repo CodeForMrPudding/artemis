@@ -105,7 +105,7 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 |---|---|---|
 | 4a | Compaction | U-21, U-22, C-11, M-6, M-10, F-4; compactions in U-13, U-15, U-16, U-24, U-25, I-1 and I-3; I-4; P-3 |
 | 4b | Split, snapshots, `clear` | U-19, U-20, U-32; C-12 to C-15, C-17; M-7; S-2, S-3; P-4 |
-| 4c | `Storage`, disk space, the check in the background, metrics, `checkpointFile`, and the code for the change of the design | All others |
+| 4c | `Storage`, disk space, the check in the background, metrics, `checkpointFile`, and the code for the change of the design. Also the memory of a store whose log ended (P4-3) | All others |
 
 **Part 4a,** on branch `cr-013-storage-node`:
 
@@ -207,6 +207,8 @@ Those of part 4a:
 - (smari) Confirm the choices of parts 1 and 2 (proposed). They are in DES-005 now, so its approval covers them.
 - (smari) Confirm the notice to `replication` when a log fails, `writeState` after `close`, and the closing of an opening that failed (proposed). They came out of the reviews of the design change, and DES-005 contains them.
 - (smari) The notice is an interface that `storage` declares and `replication` implements. ARCH-001 lists such interfaces. Should its table get the row at its next change (proposed)?
+- (smari) Confirm the choices of part 4a (proposed). The main one: when memory runs out in the middle of an entry, or between a manifest and the change for readers, the log of the shard ends. `replication` then fills the replica again. Should DES-005 get a row for both cases at its next change (proposed)?
+- (smari) Confirm the three merge requests of part 4 (proposed).
 - Settled on 2026-12-31 (Approvals): the choices of part 3; `apply` gives up after 10 s without memory; `writeState` still tries after the log failed. The texts are in DES-005 and TST-005, which are drafts until smari approves them. The code follows with part 4.
 
 ## Reviews
@@ -321,6 +323,8 @@ Those of part 4a:
 | 3 | development, part 4a | reliability | P3-1: after a compaction had ended the log, a writer without memory waited for ever, because nothing told it that no flush would come | DES-005 Writing to the log, Failure handling | blocking | Fixed: every try of a flush notes that the log ended, with a test |
 | 3 | development, part 4a | reliability | P3-2: when memory ran out before the manifest, each try left a whole new segment on disk until the next start | DES-005 Failure handling; REQ-002 AC11 | blocking | Fixed: an error of any kind before the rename deletes the new files, with a test |
 | 3 | development, part 4a | reliability | P3-3 to P3-5: an unexpected kind of exception at the rename; an entry that failed in the middle could be applied again; a segment stayed open after an error while it was opened | DES-005 Failure handling; REQ-009 AC2 | advisory | Fixed, with tests for the first two |
+| 4 | development, part 4a | architecture-standards | P4-1: a comment named the wrong lock for a field. P4-2: DES-005 does not list the two new cases in which a lack of memory ends the log | ADR-004; DES-005 Failure handling | advisory | P4-1 fixed after the round. P4-2 is an open question for smari |
+| 4 | development, part 4a | reliability | P4-3: a store whose log ended keeps its memtables until it is closed, and other shards may wait for that memory | DES-005 Memory | advisory | Part 4c: `Storage` closes such a store or gives its memtables back |
 
 Rounds 2 and 3 of part 4a also ended with blocking findings, and the same instruction of smari covers rounds 3 and 4.
 

@@ -99,14 +99,14 @@ public final class ShardStore implements AutoCloseable {
     // Guarded by `changing`.
     private Manifest manifest;
     private Throwable dead;
-    /** Why an entry was applied in part. Readers do not see it, and nothing is applied or flushed after it. */
-    private Throwable halfApplied;
 
     // Guarded by `applying`.
     private long logBytes;
     private long firstEntry = NONE;
     /** The rows marked as gone while a compaction moves the marks of its segments, otherwise null. */
     private List<Mark> newMarks;
+    /** Why an entry was applied in part. Readers do not see it, and nothing is applied or flushed after it. */
+    private Throwable halfApplied;
 
     /** When a memtable was full. Set under `applying`. */
     private volatile long lastFull;
