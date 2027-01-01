@@ -996,7 +996,7 @@ public final class ShardLog implements AutoCloseable {
 
     /**
      * Reads one log file again, group after group. What a cut left behind its last entry is not looked at, and
-     * neither is a closing group at the end of an older file: no start needs it once the next file is there.
+     * neither is a closing group at the end of an older file: a start reads older files up to their last entry only.
      */
     private final class CheckOfFile implements BackgroundCheck.Part {
 

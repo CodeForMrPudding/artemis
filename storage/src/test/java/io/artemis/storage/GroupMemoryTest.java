@@ -63,7 +63,8 @@ class GroupMemoryTest {
         try (GroupMemory.Lease again = memory.take(GroupMemory.LARGE)) {
             assertEquals(first, again.allocate(8, 8).address(), "a piece is used again");
         }
-        try (GroupMemory.Lease one = memory.take(GroupMemory.LARGE); GroupMemory.Lease two = memory.take(GroupMemory.LARGE)) {
+        try (GroupMemory.Lease one = memory.take(GroupMemory.LARGE);
+             GroupMemory.Lease two = memory.take(GroupMemory.LARGE)) {
             assertNotEquals(one.allocate(8, 8).address(), two.allocate(8, 8).address(), "one piece for two");
         }
         try (GroupMemory.Lease small = memory.take(GroupMemory.LARGE - 1)) {
