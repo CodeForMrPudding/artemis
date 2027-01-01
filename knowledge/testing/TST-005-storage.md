@@ -2,7 +2,7 @@
 id: TST-005
 type: test-spec
 title: Storage — test specification
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-18
 links:

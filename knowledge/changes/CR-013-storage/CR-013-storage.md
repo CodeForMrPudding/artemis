@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: pre-development
 entry_step: design
-stage: pre-development
+stage: development
 handoff:
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-015, REQ-019, REQ-020, REQ-021, REQ-022]
@@ -44,7 +44,7 @@ Step 4 builds DES-005, which was approved at the start, and implements the cases
 | STD-003 | It cites `StorageEngine` as an example in rules 4 to 6 and its closing paragraph. Part 4 proposes another example, which smari approves |
 | CR-014 | New: the runs on ARM. smari accepted on 2026-12-22 that they become a new CR if no ARM machine or CI exists by step 4 (CR-007), and none does |
 
-**Escalated on 2026-12-31.** Parts 1 to 3 ran under PIPE-002 and are merged. The change of the design after them belongs to PIPE-001, so this CR stands at pre-development, step design. It returns to development for part 4 once smari approves DES-005 and TST-005.
+**Escalated on 2026-12-31.** Parts 1 to 3 ran under PIPE-002 and are merged. The change of the design after them belongs to PIPE-001, so this CR went to pre-development, step design. smari approved DES-005 and TST-005 on the same day, so it is back in development for part 4.
 
 **Entry stage at the start:** development, under PIPE-002, as PLAN-001 says for each step. The log, segments, manifest and snapshots are a protected area (AGENTS.md), so they enter no lower than Design. Their design and test specification are approved, so this CR adds no design. smari merges its code.
 
@@ -202,14 +202,11 @@ Those of part 4a:
 
 ## Open questions
 
-- (smari) Confirm the four parts with a merge request each (proposed).
 - (smari) F-1 with a power cut and S-4 need a Linux machine. Which one can be used?
-- (smari) Confirm the choices of parts 1 and 2 (proposed). They are in DES-005 now, so its approval covers them.
-- (smari) Confirm the notice to `replication` when a log fails, `writeState` after `close`, and the closing of an opening that failed (proposed). They came out of the reviews of the design change, and DES-005 contains them.
 - (smari) The notice is an interface that `storage` declares and `replication` implements. ARCH-001 lists such interfaces. Should its table get the row at its next change (proposed)?
-- (smari) Confirm the choices of part 4a (proposed). The main one: when memory runs out in the middle of an entry, or between a manifest and the change for readers, the log of the shard ends. `replication` then fills the replica again. Should DES-005 get a row for both cases at its next change (proposed)?
-- (smari) Confirm the three merge requests of part 4 (proposed).
-- Settled on 2026-12-31 (Approvals): the choices of part 3; `apply` gives up after 10 s without memory; `writeState` still tries after the log failed. The texts are in DES-005 and TST-005, which are drafts until smari approves them. The code follows with part 4.
+- (smari) When memory runs out in the middle of an entry, or between a manifest and the change for readers, the log of the shard ends. `replication` then fills the replica again. Should DES-005 get a row for both cases at its next change (proposed)?
+- Settled on 2026-12-31 (Approvals): the choices of part 3; `apply` gives up after 10 s without memory; `writeState` still tries after the log failed. The code follows with part 4c.
+- Settled by the approval of DES-005 and TST-005 on 2026-12-31: the choices of parts 1 and 2, the notice when a log fails, `writeState` after `close`, and the closing of an opening that failed. smari merged parts 1 to 4a as merge requests of their own, so 4b and 4c follow in the same way.
 
 ## Reviews
 
@@ -335,6 +332,7 @@ Rounds 2 and 3 of the change of the design ended with blocking findings, which w
 | Stage | Items | Approved by | Date | How |
 |---|---|---|---|---|
 | development, part 3 | Its choices inside the design, and two changes of DES-005: `apply` gives up after 10 s without memory, and `writeState` still tries after the log failed | smari | 2026-12-31 | in conversation: "I accept all four recs, merged 20", answering a list that named them. The new texts of DES-005 and TST-005 are not approved by this |
+| pre-development, change of the design | DES-005 and TST-005, with the three new additions and the written-down choices of parts 1 and 2 | smari | 2026-12-31 | in conversation: "I approve DES-005 and TST-005, continue", answering the question that named them. smari also merged pull requests #22 and #23 |
 
 ## Hand-off
 
