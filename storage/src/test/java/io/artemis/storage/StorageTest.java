@@ -157,6 +157,34 @@ class StorageTest {
         again.storage.close();
     }
 
+    @Test
+    void closingWaitsForAReplicaThatIsBeingOpened() throws Exception {
+        // TST-005 U-36: after `close` another process may use the directory, so nothing may be open then
+        NodeFixture node = NodeFixture.inMemory().open().create(FIRST);
+        Thread[] closing = {null};
+        node.model().failNext(1, (op, path) -> {
+            if (closing[0] == null && op == ModelDisk.Op.READ && path.startsWith(NodeFixture.directory(FIRST))) {
+                closing[0] = Thread.ofPlatform().start(() -> {
+                    try {
+                        node.storage.close();
+                    } catch (IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                });
+                try {
+                    Thread.sleep(300);
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+            return false;
+        });
+        Replica replica = node.openReplica(FIRST);
+        closing[0].join();
+        assertTrue(replica.log().isClosed());
+        assertEquals(0, node.model().openFiles());
+    }
+
     // ---- The start ----
 
     @Test

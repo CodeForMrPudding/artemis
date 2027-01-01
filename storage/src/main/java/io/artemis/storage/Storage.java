@@ -14,6 +14,8 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.concurrent.locks.ReadWriteLock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
  * The storage of one node: its data directory with all shard replicas, and the memory, the background work and the
@@ -53,6 +55,8 @@ public final class Storage implements AutoCloseable {
     private final Set<ReplicaId> busy = ConcurrentHashMap.newKeySet();
     /** New replicas that failed when they had their name already, and could not be taken away. Nobody may use them. */
     private final Set<ReplicaId> unsure = ConcurrentHashMap.newKeySet();
+    /** Held for reading by each call about a replica, so that {@link #close} finds what it opened. */
+    private final ReadWriteLock calls = new ReentrantReadWriteLock();
     private volatile boolean closed;
 
     private Storage(OpenFiles files, Background background, Path directory, Disk.Lock lock, MemoryShares memory,
@@ -348,6 +352,7 @@ public final class Storage implements AutoCloseable {
         if (!busy.add(id)) {
             throw new IllegalStateException("another call makes, opens or deletes " + id);
         }
+        calls.readLock().lock();
         try {
             checkOpen();
             if (unsure.contains(id)) {
@@ -355,6 +360,7 @@ public final class Storage implements AutoCloseable {
             }
             return work.run();
         } finally {
+            calls.readLock().unlock();
             busy.remove(id);
         }
     }
@@ -381,16 +387,21 @@ public final class Storage implements AutoCloseable {
 
     /**
      * Ends the use of the data directory. {@code replication} closes its replicas before. This closes those that
-     * are still open, and waits for the work in the background.
+     * are still open, and waits for calls that run now and for the work in the background.
      *
      * @throws IOException when the log of such a replica could not be synced. Everything is closed all the same
      */
     @Override
     public void close() throws IOException {
-        if (closed) {
-            return;
+        calls.writeLock().lock();
+        try {
+            if (closed) {
+                return;
+            }
+            closed = true; // No later call opens anything.
+        } finally {
+            calls.writeLock().unlock();
         }
-        closed = true;
         IOException failure = null;
         for (ShardStore store : stores.stores()) {
             store.close();
