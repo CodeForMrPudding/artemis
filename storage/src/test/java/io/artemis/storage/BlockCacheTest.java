@@ -435,8 +435,48 @@ class BlockCacheTest {
     }
 
     @Test
+    void noReaderWaitsForTheNextStepOfMemory() throws Exception {
+        // DES-005, Memory: the cache takes its memory in steps of 64 MiB, which are 1,024 blocks
+        ManualBackground clock = new ManualBackground();
+        Arena real = Arena.ofAuto();
+        List<Boolean> inBackground = new ArrayList<>();
+        Arena counted = new Arena() {
+            @Override
+            public MemorySegment allocate(long size, long alignment) {
+                inBackground.add(clock.isRunning());
+                return real.allocate(size, alignment);
+            }
+
+            @Override
+            public MemorySegment.Scope scope() {
+                return real.scope();
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        BlockFile file = file(1, 2_200, BlockFileType.KEYS);
+        BlockCache cache = new BlockCache(counted, clock, 2_200L * BlockFormat.BLOCK);
+        BlockReader reader = new BlockReader(cache, cache.add(file), file, clock, Long.MAX_VALUE);
+        for (int block = 0; block < 2_200; block++) {
+            int place = reader.hold(block);
+            check(reader, place, 1, block);
+            reader.release(place);
+            if (block == 1_500) { // The second step comes late. Until then, blocks are used again.
+                assertEquals(List.of(false), inBackground);
+                clock.run();
+            } else if (block > 1_500 && block % 100 == 0) {
+                clock.run();
+            }
+        }
+        assertEquals(List.of(false, true), inBackground);
+    }
+
+    @Test
     void aMachineWithoutMemoryMakesTheCacheSmallerAndNoReaderFails() throws Exception {
         // DES-005, Failure handling: memory is short. The first step of 64 MiB is there, the second one is not
+        ManualBackground clock = new ManualBackground();
         Arena real = Arena.ofAuto();
         java.util.concurrent.atomic.AtomicInteger steps = new java.util.concurrent.atomic.AtomicInteger();
         Arena once = new Arena() {
@@ -456,12 +496,13 @@ class BlockCacheTest {
             }
         };
         BlockFile file = file(1, 1_100, BlockFileType.KEYS);
-        BlockCache cache = new BlockCache(once, background, 1_100L * BlockFormat.BLOCK);
-        BlockReader reader = reader(cache, file, 60 * SECOND);
+        BlockCache cache = new BlockCache(once, clock, 1_100L * BlockFormat.BLOCK);
+        BlockReader reader = new BlockReader(cache, cache.add(file), file, clock, Long.MAX_VALUE);
         for (int block = 0; block < 1_100; block++) {
             int place = reader.hold(block);
             check(reader, place, 1, block);
             reader.release(place);
+            clock.run();
         }
         assertTrue(steps.get() >= 2);
         BlockCache ahead = new BlockCache(Arena.ofAuto(), background, 4L * BlockFormat.BLOCK) {

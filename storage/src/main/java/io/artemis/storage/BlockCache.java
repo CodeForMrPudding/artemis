@@ -70,11 +70,13 @@ class BlockCache {
     private final int[] blocks;
     private final MemorySegment[] memory;
     private final boolean[] used;
+    /** Whether the next step of memory is being taken. Guarded by {@code claiming}. */
+    private boolean taking;
 
     private final ConcurrentHashMap<FileId, Table> files = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<BlockName, Load> loads = new ConcurrentHashMap<>();
 
-    /** Guards {@code made} and {@code hand}. */
+    /** Guards {@code made}, {@code hand} and the places that have memory. */
     private final ReentrantLock claiming = new ReentrantLock();
     private final Condition letGo = claiming.newCondition();
     private volatile int waiting;
@@ -380,12 +382,17 @@ class BlockCache {
 
     /** As {@link #claim}, or -1 when every place is held. The caller has the lock. */
     private int claimNow() {
-        if (made < places && (memory[made] != null || takeMemory())) {
+        if (made == 0 && memory[0] == null) {
+            useMemory(0, takeMemory(0)); // The first reader has nothing to go on with.
+        }
+        if (made < places && memory[made] != null) {
             int place = made;
             states.set(place, CLAIMED);
             made = place + 1;
+            takeMemoryInTime();
             return place;
         }
+        takeMemoryInTime(); // Until it is there, blocks that were not used for long give way.
         // Round one clears the flags, round two finds a place without one; round three takes any.
         int there = made; // All of them, unless the machine has no memory for the rest.
         for (int i = 0; i < 3 * there; i++) {
@@ -404,19 +411,50 @@ class BlockCache {
         return -1;
     }
 
-    /** Takes the next step of memory. False when the machine has none: the cache then stays as small as it is. */
-    private boolean takeMemory() {
-        int step = Math.min(PLACES_PER_STEP, places - made);
-        MemorySegment more;
+    /**
+     * Takes the next step of memory in the background, once three quarters of this one are used. Filling 64 MiB
+     * with zeros takes about 10 ms, and no reader should wait for that. The caller has the lock.
+     */
+    private void takeMemoryInTime() {
+        int next = (made + PLACES_PER_STEP / 4) / PLACES_PER_STEP * PLACES_PER_STEP;
+        if (taking || next == 0 || next >= places || memory[next] != null) {
+            return;
+        }
+        taking = true;
+        background.execute(() -> {
+            MemorySegment more = null;
+            try {
+                more = takeMemory(next);
+            } catch (IllegalStateException e) {
+                // The node ended meanwhile, and its memory with it.
+            } finally {
+                claiming.lock();
+                try {
+                    useMemory(next, more);
+                    taking = false;
+                } finally {
+                    claiming.unlock();
+                }
+            }
+        });
+    }
+
+    /** One step of memory, or null when the machine has none: the cache then stays as small as it is. */
+    private MemorySegment takeMemory(int first) {
         try {
-            more = arena.allocate((long) step * BlockFormat.BLOCK, 4096);
+            return arena.allocate((long) Math.min(PLACES_PER_STEP, places - first) * BlockFormat.BLOCK, 4096);
         } catch (OutOfMemoryError e) {
-            return false; // Nothing is wrong with the data, so this is no error of a reader (DES-005).
+            return null; // Nothing is wrong with the data, so this is no error of a reader (DES-005).
         }
-        for (int i = 0; i < step; i++) {
-            memory[made + i] = more.asSlice((long) i * BlockFormat.BLOCK, BlockFormat.BLOCK);
+    }
+
+    private void useMemory(int first, MemorySegment more) {
+        for (int i = 0; more != null && i < more.byteSize() / BlockFormat.BLOCK; i++) {
+            memory[first + i] = more.asSlice((long) i * BlockFormat.BLOCK, BlockFormat.BLOCK);
         }
-        return true;
+        if (more != null && waiting > 0) {
+            letGo.signalAll();
+        }
     }
 
     // ---- Reading in advance ----
