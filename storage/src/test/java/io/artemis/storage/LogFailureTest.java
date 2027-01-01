@@ -391,12 +391,9 @@ class LogFailureTest {
         assertThrows(LogFailed.class, node.storage::close);
     }
 
-    @Test
-    void aNoticeThatGotNoThreadComesWithinASecond() throws Exception {
-        // C-20b: the machine has no memory for a thread when the log fails; a listener that fails stops no other
-        ManualBackground clock = new ManualBackground();
-        boolean[] noThread = {true};
-        Background poor = new Background() {
+    /** A machine that gives no thread for a notice while the flag is set. */
+    private static Background withoutThreads(ManualBackground clock, boolean[] noThread) {
+        return new Background() {
             @Override
             public long nanoTime() {
                 return clock.nanoTime();
@@ -425,6 +422,14 @@ class LogFailureTest {
                 clock.pause(nanos);
             }
         };
+    }
+
+    @Test
+    void aNoticeThatGotNoThreadComesWithinASecond() throws Exception {
+        // C-20b: the machine has no memory for a thread when the log fails; a listener that fails stops no other
+        ManualBackground clock = new ManualBackground();
+        boolean[] noThread = {true};
+        Background poor = withoutThreads(clock, noThread);
         NodeFixture node = new NodeFixture(NodeFixture.emptyDisk(), poor);
         List<ReplicaId> told = new ArrayList<>();
         Storage storage = Storage.open(node.disk, poor, node.data, node.memory, java.lang.foreign.Arena.ofAuto(),
@@ -447,6 +452,25 @@ class LogFailureTest {
         assertEquals(2, told.size());
         clock.advance(5 * SECOND_NANOS);
         assertEquals(2, told.size());
+    }
+
+    @Test
+    void aNoticeOfDamageThatGotNoThreadComesWithinASecond() throws Exception {
+        // TST-005 F-3, C-20b
+        ManualBackground clock = new ManualBackground();
+        boolean[] noThread = {true};
+        NodeFixture node = new NodeFixture(NodeFixture.emptyDisk(), withoutThreads(clock, noThread)).open();
+        Replica replica = node.create(FIRST).start(FIRST);
+        node.model().put(NodeFixture.directory(FIRST).resolve("state"), new byte[]{1});
+        assertThrows(Damaged.class, () -> replica.log().readState());
+        clock.run();
+        assertEquals(0, node.damages.size());
+        noThread[0] = false;
+        clock.advance(SECOND_NANOS);
+        assertEquals(1, node.damages.size());
+        clock.advance(5 * SECOND_NANOS);
+        assertEquals(1, node.damages.size());
+        node.storage.close();
     }
 
     @Test

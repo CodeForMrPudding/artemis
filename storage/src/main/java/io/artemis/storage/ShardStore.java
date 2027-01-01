@@ -179,6 +179,7 @@ public final class ShardStore implements AutoCloseable {
                     RowMarks.NONE, reader.firstFrom(manifest.low()), reader.endOf(manifest.high())));
         }
         this.compactor = new Compactor(this, shared);
+        opened.forEach(segment -> segment.tellOfDamage(log::damageFound)); // What came before is in the report.
         Memtable empty = new Memtable(shared.memory());
         StoreParts first = new StoreParts(List.of(empty), parts, manifest.low(), manifest.high());
         try {
@@ -189,7 +190,6 @@ public final class ShardStore implements AutoCloseable {
             throw e;
         }
         empty.release();
-        opened.forEach(segment -> segment.tellOfDamage(log::damageFound)); // What came before is in the report.
     }
 
     private long deadline() {
@@ -1381,7 +1381,7 @@ public final class ShardStore implements AutoCloseable {
     private long checkManifest() throws IOException {
         changing.lock();
         try {
-            if (closed || dead != null) {
+            if (closed || dead != null || log.hasFailed()) { // Then it may be another one than this store knows.
                 return 0;
             }
             byte[] content = VersionedFile.read(disk, background, place.manifest(), Manifest.KIND);
@@ -1477,7 +1477,7 @@ public final class ShardStore implements AutoCloseable {
                 new SecondDirectory(place, there).write(theirs, second.stateFile());
                 opened = Replica.open(there);
                 if (opened.store() == null) {
-                    throw opened.report().damage();
+                    throw ofThisReplica(opened.report(), there);
                 }
             }
             syncNames(there.directory());
@@ -1511,6 +1511,18 @@ public final class ShardStore implements AutoCloseable {
             changing.unlock();
         }
         return opened;
+    }
+
+    /** Damage that the second replica met. Its segments are the files of this one under other names. */
+    private Damaged ofThisReplica(ReplicaReport report, ReplicaPlace there) {
+        Damaged found = report.damage();
+        if (report.part() != ReplicaReport.Part.SEGMENTS) {
+            return found;
+        }
+        Damaged here = new Damaged(segments.resolve(there.segments().relativize(found.file())), found.offset(),
+                "the second replica of a split found it damaged", found);
+        log.damageFound(here);
+        return here;
     }
 
     /** For each segment, the first row of the upper half that is in the range. */

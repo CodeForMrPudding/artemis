@@ -1,6 +1,7 @@
 package io.artemis.storage;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.io.IOException;
 import java.lang.foreign.MemorySegment;
@@ -252,25 +253,45 @@ class StorageTest {
     }
 
     @Test
+    @Timeout(60)
     void closingWaitsForAReplicaThatIsBeingStarted() throws Exception {
         // TST-005 U-36: a start deletes files, and another process may use the directory after `close`
-        NodeFixture node = NodeFixture.inMemory().open().create(FIRST);
+        ModelDisk disk = NodeFixture.emptyDisk();
+        Path segments = NodeFixture.directory(FIRST).resolve("segments");
+        Gate gate = new Gate((method, path) -> method.equals("list") && path.equals(segments));
+        NodeFixture node = new NodeFixture(gate.in(disk), new ManualBackground()).open().create(FIRST);
         Replica replica = node.openReplica(FIRST);
         replica.log().sync();
         replica.log().startFileAt(1);
-        Path left = NodeFixture.directory(FIRST).resolve("segments").resolve("99");
-        node.model().createDirectory(left);
-        node.model().put(left.resolve("keys"), new byte[]{1});
-        int[] steps = {0};
-        Replica started = closingDuring(node, ModelDisk.Op.SYNC_DIRECTORY, () -> {
-            replica.store().start();
-            steps[0] = node.model().steps().size();
-            return replica;
+        Path left = segments.resolve("99");
+        disk.createDirectory(left);
+        disk.put(left.resolve("keys"), new byte[]{1});
+        List<Throwable> errors = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        gate.arm();
+        Thread starting = Thread.ofPlatform().start(() -> {
+            try {
+                replica.store().start();
+            } catch (IOException | RuntimeException e) {
+                errors.add(e);
+            }
         });
-        assertFalse(started.store().isOpen());
-        assertTrue(steps[0] > 0);
-        assertEquals(0, node.model().openFiles());
-        assertFalse(node.model().exists(left), "the start went on to its end");
+        gate.reached.await();
+        Thread closing = Thread.ofPlatform().start(() -> {
+            try {
+                node.storage.close();
+            } catch (IOException | RuntimeException e) {
+                errors.add(e);
+            }
+        });
+        closing.join(300);
+        assertTrue(closing.isAlive(), "it did not wait for the start");
+        gate.goOn.countDown();
+        starting.join();
+        closing.join();
+        assertEquals(List.of(), errors);
+        assertFalse(replica.store().isOpen());
+        assertEquals(0, disk.openFiles());
+        assertFalse(disk.exists(left), "the start went on to its end");
         assertThrows(IllegalStateException.class, () -> replica.store().start());
     }
 

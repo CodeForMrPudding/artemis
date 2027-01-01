@@ -43,8 +43,11 @@ public final class CheckpointFile implements AutoCloseable {
     /**
      * Makes this the checkpoint of the replica. When it returns, the checkpoint survives a power loss.
      *
+     * <p>The caller does not close, clear or fill the replica while this runs. Its directory may belong to another
+     * store after that.
+     *
      * @throws IOException when it failed. The old checkpoint or this one is there, each of them whole
-     * @throws IllegalStateException when the store is closed, because its directory may belong to another one
+     * @throws IllegalStateException when the store is closed already
      */
     public void finish() throws IOException {
         if (!store.isOpen()) {

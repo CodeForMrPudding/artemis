@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -64,14 +65,16 @@ class StorageMetricsTest {
             NodeFixture.write(replica, i);
         }
         replica.store().flush();
-        NodeFixture.write(replica, 31);
+        List<LogEntry> delete = List.of(StoreFixture.delete(1, "key-1"));
+        replica.log().append(31, delete, 30, true);
+        replica.store().apply(31, StoreFixture.applied(31, delete));
         node.clock().run();
         Map<String, Double> found = scrape();
         double measured = found.get("artemis_log_sync_duration_seconds_count") - before;
         assertTrue(measured >= 31 && measured < syncs[0], measured + " of " + syncs[0]
                 + " syncs; those that prepare a file are left out, because no write waits for them");
         assertEquals(replica.store().usage().records(), found.get("artemis_replica_rows{shard=\"7\"}"));
-        assertTrue(found.get("artemis_replica_rows{shard=\"7\"}") > 0);
+        assertEquals(29, found.get("artemis_replica_rows{shard=\"7\"}"), "30 records, and one of them was deleted");
         assertEquals(0, found.get("artemis_replica_rows{shard=\"8\"}"));
         assertEquals(sizeOnDisk(node, FIRST), found.get("artemis_replica_bytes{shard=\"7\"}"));
         assertEquals(sizeOnDisk(node, SECOND), found.get("artemis_replica_bytes{shard=\"8\"}"));

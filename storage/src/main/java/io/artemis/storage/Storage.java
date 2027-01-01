@@ -413,6 +413,11 @@ public final class Storage implements AutoCloseable {
         return stores.cache();
     }
 
+    /** For tests. */
+    BackgroundCheck check() {
+        return stores.check();
+    }
+
     /** How much room the disk has, as of about the last second. */
     public DiskState diskState() {
         return space.state();

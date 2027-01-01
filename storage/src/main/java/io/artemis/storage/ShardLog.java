@@ -84,6 +84,8 @@ public final class ShardLog implements AutoCloseable {
     private final ReentrantLock syncing = new ReentrantLock();
     private final ReentrantLock preparing = new ReentrantLock();
     private final ReentrantLock deleting = new ReentrantLock();
+    /** Held while the file {@code state} is replaced or checked. Taken last, and nothing of the log waits for it. */
+    private final ReentrantLock stateFile = new ReentrantLock();
 
     // Guarded by `writing`.
     private List<Path> leftovers;
@@ -479,7 +481,13 @@ public final class ShardLog implements AutoCloseable {
                 throw new IllegalArgumentException("position is " + position + ", and entries up to " + commit
                         + " are committed");
             }
-            long term = position == next ? lastTerm : termBefore(position);
+            long term;
+            try {
+                term = position == next ? lastTerm : termBefore(position);
+            } catch (Damaged e) {
+                damageFound(e);
+                throw e;
+            }
             syncing.lock();
             try {
                 lastEntries.cutFrom(position);
@@ -957,27 +965,28 @@ public final class ShardLog implements AutoCloseable {
 
     /**
      * Reads the file {@code state} again and checks it. It waits for a write of that file, and a write waits for it:
-     * on Windows a file that is open could not be replaced.
+     * on Windows a file that is open could not be replaced. Appends and syncs go on.
      *
      * @return the bytes it read
      */
     long checkState() throws IOException {
-        syncing.lock();
+        stateFile.lock();
         try {
             return closed || failure != null ? 0 : VersionedFile.HEADER + readStateFile().length;
         } finally {
-            syncing.unlock();
+            stateFile.unlock();
         }
     }
 
-    /** What to read to check each log file again. The newest one is checked up to the last entry of this moment. */
+    /** What to read to check each log file again. The newest one is checked up to the last group of this moment. */
     List<BackgroundCheck.Part> checksOfFiles() {
         writing.lock(); // Nobody is writing the last page of a file before the newest then.
         try {
             List<LogFile> now = files;
             List<BackgroundCheck.Part> checks = new ArrayList<>();
             for (LogFile file : now) {
-                checks.add(new CheckOfFile(file, file == now.getLast() ? written.position() : Long.MAX_VALUE));
+                checks.add(file == now.getLast() ? new CheckOfFile(file, written.position(), offset)
+                        : new CheckOfFile(file, Long.MAX_VALUE, 0));
             }
             return checks;
         } finally {
@@ -985,20 +994,26 @@ public final class ShardLog implements AutoCloseable {
         }
     }
 
-    /** Reads one log file again, group after group. What a cut left behind its last group is not looked at. */
+    /**
+     * Reads one log file again, group after group. What a cut left behind its last entry is not looked at, and
+     * neither is a closing group at the end of an older file: no start needs it once the next file is there.
+     */
     private final class CheckOfFile implements BackgroundCheck.Part {
 
         private final LogFile file;
         /** The last position to check, or the largest number for a file that is full. */
         private final long last;
+        /** Where the groups of the newest file end. */
+        private final long endOfGroups;
         private int group;
         private long at;
         private long position;
         private boolean done;
 
-        CheckOfFile(LogFile file, long last) {
+        CheckOfFile(LogFile file, long last, long endOfGroups) {
             this.file = file;
             this.last = last;
+            this.endOfGroups = endOfGroups;
             this.position = file.first();
         }
 
@@ -1018,7 +1033,8 @@ public final class ShardLog implements AutoCloseable {
                     read = LogFormat.PAGE;
                 }
                 long end = Math.min(last, endOf(now, index));
-                for (; read < bytes && position <= end; group++) {
+                // After the last entry there may be a closing group, unless the log was cut before it.
+                while (read < bytes && (position <= end || end == last && at < endOfGroups)) {
                     LogFormat.GroupHeader header = reader.group(at, group, position);
                     if (header == null) {
                         throw reader.damaged(at, "group " + group + " is missing or changed");
@@ -1027,8 +1043,9 @@ public final class ShardLog implements AutoCloseable {
                     position += header.count();
                     at += size;
                     read += size;
+                    group++;
                 }
-                if (position > end) {
+                if (position > end && (end != last || at >= endOfGroups)) {
                     done = true;
                     if (last == Long.MAX_VALUE) {
                         reader.next();
@@ -1311,12 +1328,15 @@ public final class ShardLog implements AutoCloseable {
             if (shared.open().isOver()) {
                 throw new IllegalStateException("the storage of the node is closed");
             }
+            stateFile.lock();
             try {
                 VersionedFile.replace(disk, replica.resolve(STATE_FILE), STATE, content, settings.mistakes());
             } catch (NotOpened e) {
                 throw e;
             } catch (IOException | RuntimeException e) {
                 throw fail(e);
+            } finally {
+                stateFile.unlock();
             }
         } finally {
             syncing.unlock();
@@ -1334,6 +1354,10 @@ public final class ShardLog implements AutoCloseable {
         if (closed) {
             throw new IllegalStateException("the log is closed");
         }
+    }
+
+    boolean hasFailed() {
+        return failure != null;
     }
 
     private void checkUsable() throws LogFailed {

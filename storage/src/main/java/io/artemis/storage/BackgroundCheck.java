@@ -202,6 +202,11 @@ final class BackgroundCheck {
         }
     }
 
+    /** How many replicas it checks. For tests. */
+    synchronized int replicas() {
+        return due.size();
+    }
+
     private void step() {
         if (isOver) {
             return;
@@ -224,8 +229,9 @@ final class BackgroundCheck {
             return REST_NANOS;
         }
         long read = 0;
-        Long next = start + RETRY_NANOS; // For an error that is not caught here.
+        Long next = null;
         try {
+            next = start + RETRY_NANOS; // For an error that is not caught here.
             read = now.readMore();
             next = now.since + limits.periodNanos();
         } catch (Damaged | LogFailed e) {

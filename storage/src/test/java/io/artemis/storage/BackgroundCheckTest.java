@@ -6,7 +6,6 @@ import org.junit.jupiter.api.Timeout;
 import java.io.IOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
-import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -17,6 +16,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.CountDownLatch;
 
 import org.slf4j.event.Level;
 
@@ -71,7 +71,7 @@ class BackgroundCheckTest {
     private static Disk noting(ModelDisk disk, ManualBackground clock, List<Read> reads) {
         return (Disk) Proxy.newProxyInstance(Disk.class.getClassLoader(), new Class<?>[]{Disk.class},
                 (proxy, method, arguments) -> {
-                    Object result = call(method, disk, arguments);
+                    Object result = Gate.call(method, disk, arguments);
                     if (!(result instanceof Disk.File file)) {
                         return result;
                     }
@@ -82,23 +82,64 @@ class BackgroundCheckTest {
                                     reads.add(new Read(clock.nanoTime(), path, (long) a[1],
                                             ((MemorySegment) a[0]).byteSize()));
                                 }
-                                return call(m, file, a);
+                                return Gate.call(m, file, a);
                             });
                 });
-    }
-
-    private static Object call(java.lang.reflect.Method method, Object on, Object[] arguments) throws Throwable {
-        try {
-            return method.invoke(on, arguments);
-        } catch (InvocationTargetException e) {
-            throw e.getCause();
-        }
     }
 
     @Test
     void theRateAndTheTimeAreThoseOfTheDesign() {
         // TST-005 U-30
         assertEquals(new BackgroundCheck.Limits(20 << 20, 7 * 24 * HOUR), StoreSettings.DEFAULT.check());
+    }
+
+    @Test
+    void nothingIsPlannedAfterTheEnd() {
+        // TST-005 U-30
+        ManualBackground clock = new ManualBackground();
+        BackgroundCheck check = new BackgroundCheck(clock, HOURLY);
+        check.start();
+        clock.advance(5 * 60 * SECOND_NANOS);
+        assertEquals(1, clock.planned());
+        check.end();
+        clock.advance(5 * 60 * SECOND_NANOS);
+        assertEquals(0, clock.planned());
+    }
+
+    @Test
+    @Timeout(60)
+    void aLogFileThatIsDeletedMeanwhileIsNoDamage() throws Exception {
+        // TST-005 U-30: it goes between the look at the list and the opening
+        ManualBackground clock = new ManualBackground();
+        ManualBackground other = new ManualBackground();
+        Thread[] checker = {null};
+        Background both = (Background) java.lang.reflect.Proxy.newProxyInstance(Background.class.getClassLoader(),
+                new Class<?>[]{Background.class}, (proxy, method, arguments) -> Gate.call(method,
+                        method.getName().equals("execute") && Thread.currentThread() != checker[0] ? other : clock,
+                        arguments));
+        Gate gate = new Gate((method, path) -> method.equals("open")
+                && path.getParent().getFileName().toString().equals("log"));
+        NodeFixture node = new NodeFixture(gate.in(NodeFixture.emptyDisk()), both);
+        node.settings = settings(HOURLY, CompactionQueue.Limits.NONE);
+        Replica replica = node.open().create(FIRST).start(FIRST);
+        for (int i = 1; i <= 60; i++) {
+            NodeFixture.write(replica, i);
+            other.run();
+        }
+        Path log = NodeFixture.directory(FIRST).resolve("log");
+        int before = node.disk.list(log).size();
+        gate.arm();
+        checker[0] = Thread.ofPlatform().start(() -> clock.advance(2 * 60 * SECOND_NANOS));
+        gate.reached.await();
+        replica.store().flush();
+        replica.log().notNeededBefore(61);
+        other.run();
+        assertTrue(node.disk.list(log).size() < before, "no file was deleted");
+        gate.goOn.countDown();
+        checker[0].join();
+        assertEquals(List.of(), node.damages);
+        assertEquals(1, node.storage.check().replicas());
+        node.storage.close();
     }
 
     @Test
@@ -137,6 +178,10 @@ class BackgroundCheckTest {
                 assertTrue(isLog ? read >= LogFormat.PAGE && read <= 2L * size : read >= size && read <= size + 24L,
                         "round " + round + ": " + read + " bytes of " + file + " were read, and it has " + size);
             }
+            long all = bytes.values().stream().mapToLong(Long::longValue).sum();
+            long lastPiece = 1 << 17;
+            assertTrue((reads.getLast().at() - reads.getFirst().at()) * (double) HOURLY.bytesPerSecond() / 1e9
+                    >= all - lastPiece, "round " + round + ": " + all + " bytes came too early");
             assertTrue(reads.getLast().at() - start < 2 * 60 * SECOND_NANOS, "a round takes less than two minutes");
             clock.advance(60 * SECOND_NANOS);
             start += HOUR;
@@ -202,11 +247,10 @@ class BackgroundCheckTest {
         return sum;
     }
 
-    /** Whether nothing was written here: a page without entries, or the rest of the first or the last page. */
+    /** Whether nothing was written here: a page of zeros, or the rest of the first page. */
     private static boolean isUnused(byte[] bytes, int at) {
         int page = at / LogFormat.PAGE * LogFormat.PAGE;
-        boolean isAtAnEnd = page == 0 || page == bytes.length - LogFormat.PAGE;
-        for (int i = isAtAnEnd ? at : page; i < page + LogFormat.PAGE; i++) {
+        for (int i = page == 0 ? at : page; i < page + LogFormat.PAGE; i++) {
             if (bytes[i] != 0) {
                 return false;
             }
@@ -348,51 +392,138 @@ class BackgroundCheckTest {
     void closingAReplicaWaitsForThePieceThatIsRead() throws Exception {
         // TST-005 U-30: the caller may delete the files after `close`
         for (boolean isCleared : new boolean[]{false, true}) {
-            NodeFixture node = node(NodeFixture.emptyDisk()).open();
+            ManualBackground clock = new ManualBackground();
+            ModelDisk disk = NodeFixture.emptyDisk();
+            Gate gate = new Gate((method, path) -> method.equals("read") && path.endsWith("vectors")
+                    && clock.isRunning());
+            NodeFixture node = new NodeFixture(gate.in(disk), clock);
+            node.settings = settings(HOURLY, CompactionQueue.Limits.NONE);
+            node.open();
             Replica replica = fill(node, FIRST);
-            Thread[] closing = {null};
-            List<String> order = java.util.Collections.synchronizedList(new ArrayList<>());
-            node.model().failNext(1, (op, path) -> {
-                if (closing[0] == null && op == ModelDisk.Op.READ && node.clock().isRunning()
-                        && path.getFileName().toString().equals("vectors")) {
-                    closing[0] = Thread.ofPlatform().start(() -> {
-                        try {
-                            if (isCleared) {
-                                node.open.put(FIRST, replica.clear(77, NodeFixture.DIMENSION, 0, -1));
-                            } else {
-                                NodeFixture.close(replica);
-                                node.storage.deleteReplica(FIRST);
-                            }
-                            order.add("closed");
-                        } catch (IOException | RuntimeException e) {
-                            order.add(e.toString());
-                        }
-                    });
-                    try {
-                        Thread.sleep(300);
-                    } catch (InterruptedException e) {
-                        throw new IllegalStateException(e);
+            assertEquals(1, node.storage.check().replicas());
+            gate.arm();
+            Thread checker = Thread.ofPlatform().start(() -> clock.advance(2 * 60 * SECOND_NANOS));
+            gate.reached.await();
+            List<String> errors = java.util.Collections.synchronizedList(new ArrayList<>());
+            Thread closer = Thread.ofPlatform().start(() -> {
+                try {
+                    if (isCleared) {
+                        replica.clear(77, NodeFixture.DIMENSION, 0, -1);
+                    } else {
+                        NodeFixture.close(replica);
                     }
-                    order.add("read");
+                } catch (IOException | RuntimeException e) {
+                    errors.add(e.toString());
                 }
-                return false;
             });
-            node.clock().advance(2 * 60 * SECOND_NANOS);
-            closing[0].join();
-            assertEquals(List.of("read", "closed"), order);
-            node.clock().advance(2 * HOUR);
+            closer.join(300);
+            assertTrue(closer.isAlive(), "it did not wait for the read");
+            gate.goOn.countDown();
+            closer.join();
+            checker.join();
+            assertEquals(List.of(), errors);
+            assertEquals(0, node.storage.check().replicas());
+            clock.advance(2 * HOUR);
             assertEquals(List.of(), node.damages);
             node.storage.close();
-            assertEquals(0, node.model().openFiles());
+            assertEquals(0, disk.openFiles());
         }
+    }
+
+    @Test
+    @Timeout(60)
+    void writesGoOnWhileStateIsRead() throws Exception {
+        // TST-005 U-30: `state` may have 64 MiB, and no sync of the log waits for its check
+        ManualBackground clock = new ManualBackground();
+        Gate gate = new Gate((method, path) -> method.equals("read") && path.endsWith("state"));
+        NodeFixture node = new NodeFixture(gate.in(NodeFixture.emptyDisk()), clock);
+        node.settings = settings(HOURLY, CompactionQueue.Limits.NONE);
+        Replica replica = fill(node.open(), FIRST);
+        gate.arm();
+        Thread checker = Thread.ofPlatform().start(() -> clock.advance(2 * 60 * SECOND_NANOS));
+        gate.reached.await();
+        NodeFixture.write(replica, 61);
+        assertEquals(61, replica.log().sync());
+        gate.goOn.countDown();
+        checker.join();
+        replica.log().writeState(new byte[]{7});
+        assertEquals(List.of(), node.damages);
+        node.storage.close();
+    }
+
+    @Test
+    void eachBlockOfALargeFileIsRead() throws Exception {
+        // TST-005 U-30: a file of several pieces, with damage in its first, a middle and its last block
+        for (int part = 0; part <= 2; part++) {
+            NodeFixture node = node(NodeFixture.emptyDisk()).open();
+            Replica replica = node.create(FIRST).start(FIRST);
+            for (int i = 1; i <= 40; i++) {
+                List<LogEntry> one = List.of(StoreFixture.record(secret(i, 4_000)));
+                replica.log().append(i, one, i - 1, false);
+                replica.store().apply(i, StoreFixture.applied(i, one));
+            }
+            replica.store().flush();
+            Path segments = NodeFixture.directory(FIRST).resolve("segments");
+            Path file = segments.resolve(node.model().list(segments).getFirst()).resolve("records");
+            int blocks = (node.model().content(file).length - BlockFormat.HEADER) / BlockFormat.BLOCK;
+            assertTrue(blocks > 2 * BackgroundCheck.PIECE / BlockFormat.BLOCK, blocks + " blocks");
+            node.model().damage(file, BlockFormat.HEADER + (long) blocks * part / 2 * BlockFormat.BLOCK);
+            node.clock().advance(10 * 60 * SECOND_NANOS);
+            assertEquals(1, node.damages.size(), "part " + part);
+            assertEquals(file, node.damages.getFirst().file());
+            node.storage.close();
+        }
+    }
+
+    @Test
+    void damageInTheClosingGroupIsFound() throws Exception {
+        // TST-005 U-30: the next start would take the log for damaged
+        NodeFixture node = node(NodeFixture.emptyDisk()).open();
+        fill(node, FIRST);
+        node.clock().advance(5 * SECOND_NANOS); // Now it is there.
+        Path log = NodeFixture.directory(FIRST).resolve("log");
+        Path last = log.resolve(node.model().list(log).stream().filter(LogFormat::isNumber)
+                .max(java.util.Comparator.comparingLong(Long::parseLong)).orElseThrow());
+        byte[] bytes = node.model().content(last);
+        int page = bytes.length - LogFormat.PAGE;
+        while (isUnused(bytes, page)) {
+            page -= LogFormat.PAGE;
+        }
+        node.model().damage(last, page + 20);
+        node.clock().advance(3 * 60 * SECOND_NANOS);
+        assertEquals(1, node.damages.size());
+        assertEquals(last, node.damages.getFirst().file());
+        assertEquals(page, node.damages.getFirst().offset());
+        node.storage.close();
+    }
+
+    @Test
+    void aClearThatFailedIsNoDamage() throws Exception {
+        // TST-005 U-30, C-20: nobody knows which manifest is there, and the log failed for that
+        NodeFixture node = node(NodeFixture.emptyDisk()).open();
+        Replica replica = fill(node, FIRST);
+        boolean[] isRenamed = {false};
+        node.model().failNext(1, (op, path) -> {
+            isRenamed[0] |= op == ModelDisk.Op.RENAME && path.getFileName().toString().startsWith("manifest");
+            return isRenamed[0] && op == ModelDisk.Op.SYNC_DIRECTORY;
+        });
+        assertThrows(LogFailed.class, () -> replica.clear(77, NodeFixture.DIMENSION, 0, -1));
+        node.clock().advance(3 * 60 * SECOND_NANOS);
+        assertEquals(List.of(FIRST), node.told);
+        assertEquals(List.of(), node.damages);
+        assertThrows(LogFailed.class, node.storage::close);
     }
 
     // ---- Damage that a reader meets ----
 
     private static RecordView secret(int i) {
+        return secret(i, 200);
+    }
+
+    private static RecordView secret(int i, int times) {
         VectorRecord record = new VectorRecord(Key.of(MARKER + "-key-" + i), Vector.of(new float[]{i, 1, 2, 3, 4}),
                 Map.of(MARKER + "-name", MARKER + "-value"),
-                Optional.of(Payload.of((MARKER + "-payload-" + i).repeat(200).getBytes(StandardCharsets.UTF_8))));
+                Optional.of(Payload.of((MARKER + "-payload-" + i).repeat(times).getBytes(StandardCharsets.UTF_8))));
         MemorySegment entry = MemorySegment.ofArray(new byte[Math.toIntExact(RecordCodec.sizeOf(record))]);
         RecordCodec.encodePut(record, i, entry, 0);
         try {
@@ -495,5 +626,46 @@ class BackgroundCheckTest {
         assertThrows(Damaged.class, () -> again.log().readState());
         assertTrue(lineOfDamage().endsWith("(and 1 more since the last line)"), lineOfDamage());
         node.storage.close();
+    }
+
+    @Test
+    void aCutAndASplitTellOfDamageToo() throws Exception {
+        // TST-005 F-3, REQ-009 AC3: whoever meets it
+        NodeFixture node = node(NodeFixture.emptyDisk()).open();
+        Replica replica = fill(node, FIRST);
+        Path log = NodeFixture.directory(FIRST).resolve("log");
+        replica.log().append(61, List.of(NodeFixture.record(61), NodeFixture.record(62)), 60, true);
+        Path last = log.resolve(node.model().list(log).stream().filter(LogFormat::isNumber)
+                .max(java.util.Comparator.comparingLong(Long::parseLong)).orElseThrow());
+        byte[] bytes = node.model().content(last);
+        int page = bytes.length - LogFormat.PAGE;
+        while (isUnused(bytes, page)) {
+            page -= LogFormat.PAGE;
+        }
+        node.model().damage(last, page + 20);
+        RecordingLogs.clear();
+        assertThrows(Damaged.class, () -> replica.log().startFileAt(62));
+        node.clock().run();
+        assertEquals(1, node.damages.size());
+        assertEquals(last, node.damages.getFirst().file());
+        assertTrue(lineOfDamage().contains(last.toString()));
+        node.storage.close();
+
+        NodeFixture other = node(NodeFixture.emptyDisk()).open();
+        Replica split = fill(other, FIRST);
+        Path segments = NodeFixture.directory(FIRST).resolve("segments");
+        Path file = segments.resolve("1").resolve("records");
+        other.model().damage(file, 50); // Its header, which only an opening reads.
+        split.log().append(61, List.of(StoreFixture.split(5)), 60, true);
+        RecordingLogs.clear();
+        Damaged met = assertThrows(Damaged.class, () -> split.store().split(61, AppliedEntry.nothing(1, 10), 5,
+                new SecondReplica(SECOND.shard(), SECOND.replica(), new byte[]{2}, new byte[0], ShardIndex.NONE)));
+        assertEquals(file, met.file());
+        other.clock().run();
+        assertEquals(1, other.damages.size());
+        assertEquals(file, other.damages.getFirst().file());
+        assertTrue(lineOfDamage().contains(file.toString()));
+        other.storage.close();
+        assertEquals(0, other.model().openFiles());
     }
 }

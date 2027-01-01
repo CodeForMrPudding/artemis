@@ -25,7 +25,8 @@ class StoreBenchmark {
 
     private static final int DIMENSION = 768;
     private static final int SEGMENTS = 12;
-    private static final int OF_SEGMENT = 50_000;
+    /** They fill a memtable nearly, so each flush gives one segment. */
+    private static final int OF_SEGMENT = 15_000;
     private static final int BATCH = 50;
     private static final long SECOND = 1_000_000_000L;
     /** Reading it in {@code sum} keeps the compiler from leaving work out. */
@@ -137,7 +138,7 @@ class StoreBenchmark {
 
     // ---- Applying and reading ----
 
-    /** A shard with twelve segments of 50,000 records. */
+    /** A shard with twelve segments of 15,000 records. */
     private static void load(StoreFixture fixture) throws IOException {
         fixture.create();
         begin(fixture);
@@ -149,11 +150,14 @@ class StoreBenchmark {
             long first = fixture.store.position() + 1;
             fixture.log.append(first, batch, first - 1, false);
             fixture.store.apply(first, batch.stream().map(StoreFixture::applied).toList());
-            if (id % 10_000 == 0) {
+            if ((id + BATCH) % OF_SEGMENT == 0) {
+                fixture.store.flush();
                 fixture.log.notNeededBefore(first);
             }
         }
-        fixture.store.flush();
+        try (ShardView view = fixture.store.view(Long.MAX_VALUE)) {
+            assertEquals(SEGMENTS, view.segments().size());
+        }
         fixture.close();
     }
 
@@ -231,7 +235,8 @@ class StoreBenchmark {
                 warm(fixture, false);
                 apply(fixture, 10_000, 1, i -> put(all + i, i)); // For the compiler.
                 long[] fresh = apply(fixture, 50_000, 1, i -> put(all + 10_000 + i, i));
-                System.out.println("P-2: apply of a new key, `keys` in the cache: " + micros(fresh));
+                System.out.printf("P-2: apply of a new key, `keys` in the cache, with %d segments at the end: %s%n",
+                        segments(fixture), micros(fresh));
                 within(over, at(fresh, 95), 20_000, "apply of a new key at p95, budget 20 us");
                 Random random = new Random(5);
                 int[] some = random.ints(2_000, 0, all).toArray();
@@ -258,8 +263,9 @@ class StoreBenchmark {
                 misses = misses(fixture);
                 int together = 10;
                 long[] replaced = apply(fixture, 50_000, together, i -> put(random.nextInt(all), -i));
-                System.out.printf("P-2: apply of replacements, %d at a time, `keys` from the disk: %.1f us each on "
-                                + "average, %.1f blocks from the disk each%n", together,
+                System.out.printf("P-2: apply of replacements, %d at a time, `keys` from the disk, with %d segments "
+                                + "at the end: %.1f us each on average, %.1f blocks from the disk each%n", together,
+                        segments(fixture),
                         average(replaced) / 1e3 / together, (misses(fixture) - misses) / 50_000.0);
                 within(over, average(replaced) / together, 150_000, "apply of a replacement on average, budget 150 us");
                 fixture.close();
@@ -271,6 +277,12 @@ class StoreBenchmark {
     private static void within(List<String> over, double nanos, long budget, String what) {
         if (nanos > budget) {
             over.add(String.format("%.1f us for %s", nanos / 1e3, what));
+        }
+    }
+
+    private static int segments(StoreFixture fixture) throws IOException {
+        try (ShardView view = fixture.store.view(Long.MAX_VALUE)) {
+            return view.segments().size();
         }
     }
 
