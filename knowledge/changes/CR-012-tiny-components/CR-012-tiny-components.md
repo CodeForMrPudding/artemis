@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: pre-development
 entry_step: architecture
-stage: development
+stage: testing
 handoff: smari
 links:
   requirements: [REQ-004, REQ-005, REQ-021]
