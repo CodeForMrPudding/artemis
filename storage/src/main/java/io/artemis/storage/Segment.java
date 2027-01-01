@@ -17,6 +17,8 @@ final class Segment extends Counted {
     private final BlockCache.Table[] tables = new BlockCache.Table[3];
     private long firstOrder;
     private long lastOrder;
+    private volatile Runnable afterwards = () -> {
+    };
 
     private Segment(BlockCache cache, Background background, int dimension, BlockFile[] opened) {
         this.cache = cache;
@@ -102,12 +104,18 @@ final class Segment extends Counted {
         return new BlockReader(cache, tables[type.ordinal()], files[type.ordinal()], background, deadline);
     }
 
+    /** What to do once the last user is done and the files are closed. The caller holds the segment. */
+    void afterUse(Runnable task) {
+        afterwards = task;
+    }
+
     @Override
     void end() {
         for (BlockCache.Table table : tables) {
             cache.remove(table);
         }
         closeAll(files);
+        afterwards.run();
     }
 
     private static void closeAll(BlockFile[] files) {

@@ -16,5 +16,9 @@ enum Mistake {
     /** M-3: the manifest of a flush is written before the log is synced up to its position. */
     MANIFEST_BEFORE_LOG_SYNC,
     /** M-9: an entry outside the range of the shard changes a count. */
-    OUTSIDE_RANGE_COUNTS
+    OUTSIDE_RANGE_COUNTS,
+    /** M-6: the segments that a compaction replaced are deleted before its manifest is written. */
+    OLD_FILES_BEFORE_MANIFEST,
+    /** M-10: the manifest of a compaction takes the applied position, not the flushed one. */
+    COMPACTION_TAKES_APPLIED_POSITION
 }

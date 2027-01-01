@@ -88,6 +88,53 @@ class StoreCrashTest {
         session.write(false, StoreFixture.raiseLow(105));
     };
 
+    /** Compactions for two reasons, with an entry before every step of them. */
+    private static final StoreCrashRun.Program COMPACTIONS = session -> {
+        session.unchecked(() -> {
+            session.start();
+            for (int i = 0; i < 4; i++) {
+                session.write(true, put(3 * i, i), put(3 * i + 1, i), put(3 * i + 2, i));
+                session.fixture.store.flush();
+            }
+            session.write(true, put(1, 9), StoreFixture.delete(2, "key-2")); // Marks that no manifest has yet.
+        });
+        session.compactWhile(25, step -> change(step, 100)); // Four become one.
+        session.unchecked(() -> {
+            session.write(false, StoreFixture.delete(1, "key-5"), StoreFixture.delete(0, "key-0"), put(3, 30));
+            session.fixture.store.flush();
+        });
+        session.compactWhile(25, step -> change(step + 5, 200)); // Without what is gone.
+        session.write(true, put(3, 31));
+    };
+
+    /** A flush that takes a higher number than the compaction and ends before it. */
+    private static final StoreCrashRun.Program FLUSH_INSIDE = session -> {
+        session.unchecked(() -> {
+            session.start();
+            for (int i = 0; i < 4; i++) {
+                session.write(true, put(2 * i, i), put(2 * i + 1, i), put(i + 20, i));
+                session.fixture.store.flush();
+            }
+        });
+        boolean[] done = {false};
+        session.fixture.model().failNext(1, (op, path) -> {
+            if (!done[0] && op == ModelDisk.Op.SYNC && path.startsWith(StoreFixture.SEGMENTS.resolve("5"))) {
+                done[0] = true;
+                try {
+                    session.write(true, put(1, 50), StoreFixture.delete(2, "key-2"), put(9, 1));
+                    session.fixture.store.flush();
+                    session.write(true, put(3, 51), StoreFixture.delete(1, "key-9"));
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+            }
+            return false;
+        });
+        session.fixture.clock().run();
+        session.write(true, put(4, 52));
+        session.flush();
+    };
+
     private static final MemtableMemory MEMORY = new MemtableMemory(java.lang.foreign.Arena.ofAuto(), 160L << 20);
 
     private static StoreFixture fixture(int dimension) throws IOException {
@@ -102,9 +149,11 @@ class StoreCrashTest {
 
     @Test
     void aStopAtAnyStepLosesNoConfirmedEntryAndNoCount() throws Exception {
-        // TST-005 C-1 to C-10, C-18 for the manifest, I-3 with flushes, REQ-009 AC1, AC2, AC5, REQ-001 AC10
+        // TST-005 C-1 to C-11, C-18 for the manifest, I-3 with flushes and compactions, REQ-009 AC1, AC2, AC5, REQ-001 AC10
         List<Callable<StoreCrashRun.Result>> runs = List.of(() -> crashes(FLUSHES, 3).run(),
-                () -> crashes(STARTS, 3).run(), () -> crashes(EVENTS, 0).run(), () -> crashes(DURING, 3).run());
+                () -> crashes(STARTS, 3).run(), () -> crashes(EVENTS, 0).run(), () -> crashes(DURING, 3).run(),
+                () -> new StoreCrashRun(() -> fixture(3).compacting(), COMPACTIONS, SEED, 60).run(),
+                () -> new StoreCrashRun(() -> fixture(3).compacting(), FLUSH_INSIDE, SEED, 60).run());
         try (ExecutorService threads = Executors.newFixedThreadPool(4)) {
             for (Future<StoreCrashRun.Result> run : threads.invokeAll(runs)) {
                 StoreCrashRun.Result result = run.get();
@@ -131,6 +180,19 @@ class StoreCrashTest {
         assertTrue(parts.find(), failure);
         assertNotNull(new StoreCrashRun(() -> fixture(3).with(Mistake.MANIFEST_BEFORE_LOG_SYNC), FLUSHES, SEED, 60)
                 .replay(Integer.parseInt(parts.group(1)), parts.group(2)));
+    }
+
+    @Test
+    void oldFilesDeletedBeforeTheManifestAreFound() throws Exception {
+        // TST-005 M-6
+        assertNotNull(found(() -> fixture(3).compacting().with(Mistake.OLD_FILES_BEFORE_MANIFEST), COMPACTIONS));
+    }
+
+    @Test
+    void aCompactionThatTakesTheAppliedPositionIsFound() throws Exception {
+        // TST-005 M-10
+        assertNotNull(found(() -> fixture(3).compacting().with(Mistake.COMPACTION_TAKES_APPLIED_POSITION),
+                COMPACTIONS));
     }
 
     @Test

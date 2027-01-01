@@ -36,7 +36,8 @@ final class StoreFixture {
     int dimension;
     long low = 0;
     long high = -1L;
-    StoreSettings settings = StoreSettings.DEFAULT;
+    /** Without compaction, so that other tests see the segments as they were flushed. */
+    StoreSettings settings = StoreSettings.DEFAULT.withCompaction(CompactionQueue.Limits.NONE);
     MemtableMemory memory = new MemtableMemory(Arena.ofAuto(), 160L << 20);
     BlockCache cache;
     StoreShared shared;
@@ -103,9 +104,16 @@ final class StoreFixture {
         return this;
     }
 
+    /** With one compaction at a time, as fast as it can. */
+    StoreFixture compacting() {
+        settings = settings.withCompaction(new CompactionQueue.Limits(1, 1L << 50, 600_000_000_000L));
+        return this;
+    }
+
     private StoreSettings settings(UnaryOperator<Disk> through, Set<Mistake> mistakes) {
         return new StoreSettings(settings.flushAfterNanos(), settings.quietNanos(), settings.flushAfterLogBytes(),
                 settings.retryNanos(), settings.failuresTold(), settings.oldViewNanos(), settings.lookupNanos(), through,
+                settings.compaction(),
                 mistakes);
     }
 
