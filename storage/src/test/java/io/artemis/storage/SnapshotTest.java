@@ -687,6 +687,33 @@ class SnapshotTest {
     }
 
     @Test
+    void aTransferIntoAClosedStoreDoesNotTouchTheNextOne() throws Exception {
+        // TST-005 U-20, U-32: the replica is emptied, or closed and opened again, while a snapshot arrives
+        SentSnapshot sent = sent();
+        for (boolean clears : new boolean[]{true, false}) {
+            StoreFixture follower = follower().start();
+            SnapshotTarget old = sent.write(follower.store, 1 << 20);
+            if (clears) {
+                follower.goOnWith(follower.replica.clear(77, 3, 0, -1L));
+            } else {
+                follower.close();
+                follower.start();
+            }
+            SnapshotTarget next = sent.write(follower.store, 1 << 20);
+            SnapshotFile file = sent.files().keySet().iterator().next();
+            assertThrows(IllegalStateException.class, () -> old.write(file, 0, MemorySegment.ofArray(new byte[8])));
+            assertThrows(IllegalStateException.class, old::finish);
+            old.close();
+            Replica filled = next.finish();
+            follower.entries.addAll(sent.entries());
+            follower.goOnWith(filled);
+            assertNull(follower.difference());
+            follower.close();
+            assertEquals(0, follower.model().openFiles());
+        }
+    }
+
+    @Test
     void viewsKeepTheirFilesThroughEveryChange() throws Exception {
         // TST-005 U-32, U-24: one view holds segments that a compaction replaced, one those of the store before the last
         StoreFixture fixture = StoreFixture.inMemory(3).compacting();

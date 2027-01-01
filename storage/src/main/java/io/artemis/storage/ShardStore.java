@@ -1569,6 +1569,10 @@ public final class ShardStore implements AutoCloseable {
         receiving.set(false);
     }
 
+    boolean isOpen() {
+        return !closed;
+    }
+
     /** Puts a snapshot that arrived in the place of this store and its log, see {@link SnapshotTarget#finish}. */
     Replica replaceBy(SnapshotTarget target) throws IOException {
         checkOpen();

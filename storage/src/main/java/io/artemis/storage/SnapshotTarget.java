@@ -149,9 +149,15 @@ public final class SnapshotTarget implements AutoCloseable {
         if (closed) {
             throw new IllegalStateException("the snapshot was closed");
         }
+        if (!store.isOpen()) {
+            throw new IllegalStateException("the store that the snapshot is for was closed");
+        }
     }
 
-    /** Before {@link #finish} succeeded, this gives the snapshot up and deletes what arrived. */
+    /**
+     * Before {@link #finish} succeeded, this gives the snapshot up and deletes what arrived. When the store was
+     * closed meanwhile, the next one does that, because the directory may belong to its own transfer already.
+     */
     @Override
     public void close() {
         if (closed) {
@@ -165,7 +171,9 @@ public final class SnapshotTarget implements AutoCloseable {
         } catch (IOException e) {
             // Nothing needs the file any more.
         }
-        Leftover.deleteTree(disk, incoming);
+        if (store.isOpen()) {
+            Leftover.deleteTree(disk, incoming);
+        }
         store.transferEnded();
     }
 }
