@@ -1063,10 +1063,10 @@ public final class ShardLog implements AutoCloseable {
             }
             replaced = true; // From here on nothing may fail, because the new manifest counts.
             try {
+                closeFiles();
                 if (settings.has(Mistake.NO_MEMORY_AFTER_MANIFEST_OF_REPLACEMENT)) {
                     throw new OutOfMemoryError("for a test");
                 }
-                closeFiles();
             } catch (IOException | RuntimeException | Error e) {
                 Leftover.leave(replica, e);
             }
