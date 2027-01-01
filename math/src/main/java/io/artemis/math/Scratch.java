@@ -1,9 +1,9 @@
 package io.artemis.math;
 
 /**
- * Arrays for the kernels, one set for each thread (about 16 KiB): a copy of the stored vector,
- * so they read arrays instead of checking every load from memory, and the 32 lanes in float32
- * and in float64. The plain kernels copy the whole vector; those for registers use the lanes and
+ * Arrays for the kernels, one set for each thread (about 20 KiB): a copy of the stored vector,
+ * so they read arrays instead of checking every load from memory, the 32 lanes in float32 and in
+ * float64, and one piece of both vectors in float64. The plain kernels copy the whole vector; those for registers use the lanes and
  * the copy only for the components after the last group of 32 (DES-003, CR-011). Callers run
  * `math` on fixed pools of platform threads (ARCH-001), so each thread makes its arrays once,
  * and a comparison allocates nothing. A virtual thread would make its own set. A kernel uses
@@ -19,6 +19,8 @@ final class Scratch {
     private float[] vector = new float[MAX_DIMENSION];
     private final float[] lanes = new float[32];
     private final double[] doubleLanes = new double[32];
+    private final double[] terms = new double[DoubleKernel.PIECE];
+    private final double[] stored = new double[DoubleKernel.PIECE];
 
     private Scratch() {
     }
@@ -41,5 +43,15 @@ final class Scratch {
 
     double[] doubleLanes() {
         return doubleLanes;
+    }
+
+    /** The query, then the terms, of one piece in {@link DoubleKernel}. */
+    double[] terms() {
+        return terms;
+    }
+
+    /** The stored vector of one piece in {@link DoubleKernel}. */
+    double[] stored() {
+        return stored;
     }
 }

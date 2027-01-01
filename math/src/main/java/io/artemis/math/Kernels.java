@@ -1,10 +1,12 @@
 package io.artemis.math;
 
 import java.lang.foreign.MemorySegment;
+import java.lang.management.ManagementFactory;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.LongAdder;
 
+import com.sun.management.HotSpotDiagnosticMXBean;
 import io.artemis.observability.Meters;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,13 +20,13 @@ import org.slf4j.LoggerFactory;
  * differs stops the node with {@link DistanceCheckFailedException}. The check runs again when the
  * caller calls {@link #checkIfDue}, every 10 minutes, once the code is compiled.
  *
- * <p>Scores are float64. A float32 sum that overflows, or loses precision below 2⁻¹⁰⁰, is
- * computed again in float64 in the same shape. Every method is safe from several threads, and a
+ * <p>Scores are float64. A float32 sum that overflows, or under {@code l2} would be below 2⁻¹⁰⁰, is
+ * computed in float64 instead. Every method is safe from several threads, and a
  * comparison allocates nothing. {@code math} starts no thread and keeps no state but its kernel.
  */
 public final class Kernels {
 
-    /** Below this, ‖a‖ · ‖b‖ or a sum of squares falls back to float64 (DES-003). */
+    /** A sum of squares below this is computed in float64 (DES-003). */
     static final double SMALL = 0x1p-100;
 
     /** How often {@link #checkIfDue} repeats the check of known answers (DES-003). */
@@ -54,7 +56,20 @@ public final class Kernels {
     public static Kernels start(long nowNanos) {
         boolean vectorApi = ModuleLayer.boot().findModule("jdk.incubator.vector").isPresent();
         int bits = vectorApi ? VectorSupport.preferredBits() : 0;
+        if (!fusesMultiplyAndAdd()) {
+            LOG.warn("This processor has no fused multiply-add: l2 searches are hundreds of times slower");
+        }
         return start(vectorApi, bits, null, Kernel.PLAIN, KnownAnswers.load(), nowNanos);
+    }
+
+    /** Whether the virtual machine has the instruction that {@code l2} needs to be fast; true when it does not say. */
+    private static boolean fusesMultiplyAndAdd() {
+        try {
+            HotSpotDiagnosticMXBean machine = ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean.class);
+            return machine == null || !"false".equals(machine.getVMOption("UseFMA").getValue());
+        } catch (RuntimeException | LinkageError e) {
+            return true;
+        }
     }
 
     /**
@@ -146,7 +161,7 @@ public final class Kernels {
         return chosen.name();
     }
 
-    /** How many scores fell back to float64; for {@code artemis_math_fallbacks_total} (DES-011). */
+    /** How many scores were computed in float64 instead of float32; for {@code artemis_math_fallbacks_total} (DES-011). */
     public long fallbacks() {
         return fallbacks.sum();
     }
@@ -179,28 +194,30 @@ public final class Kernels {
         int n = q.length;
         switch (query.metric()) {
             case DOT -> {
-                float sum = kernel.dot(q, segment, offset, n);
-                if (!Float.isFinite(sum) || query.magnitude() * storedMagnitude < SMALL) {
-                    return fallBack(Metric.DOT, q, segment, offset, n);
-                }
-                return sum;
+                float sum = kernel.dot(query.scaled(), segment, offset, n);
+                return Float.isFinite(sum) ? sum * query.scaleBack()
+                        : fallBack(Metric.DOT, q, segment, offset, n);
             }
             case COSINE -> {
                 if (storedMagnitude == 0.0) {
                     throw new IllegalArgumentException("stored vector has magnitude 0, which has no cosine");
                 }
-                double magnitudes = query.magnitude() * storedMagnitude;
-                float sum = kernel.dot(q, segment, offset, n);
-                double dot = !Float.isFinite(sum) || magnitudes < SMALL
-                        ? fallBack(Metric.DOT, q, segment, offset, n)
-                        : sum;
-                return Math.max(-1.0, Math.min(1.0, dot / magnitudes));
+                float sum = kernel.dot(query.scaled(), segment, offset, n);
+                // Scaling the sum back first gives the same bits, since the scale is a power of two, and
+                // takes about 4 ns more (CR-012).
+                double cosine = Float.isFinite(sum) ? sum / (query.scaledMagnitude() * storedMagnitude)
+                        : fallBack(Metric.DOT, q, segment, offset, n) / (query.magnitude() * storedMagnitude);
+                return Math.max(-1.0, Math.min(1.0, cosine));
             }
             case L2 -> {
-                float sum = kernel.squaredL2(q, segment, offset, n);
-                double squares = !Float.isFinite(sum) || sum < SMALL
-                        ? fallBack(Metric.L2, q, segment, offset, n)
-                        : sum;
+                double most = query.magnitude() + storedMagnitude;
+                if (most * most < SMALL) { // The sum cannot reach the limit, so float32 would be thrown away.
+                    return Math.sqrt(fallBack(Metric.L2, q, segment, offset, n));
+                }
+                double squares = kernel.squaredL2(q, segment, offset, n) - Kernel.L2_STARTS;
+                if (!Double.isFinite(squares) || squares < SMALL) {
+                    squares = fallBack(Metric.L2, q, segment, offset, n);
+                }
                 return Math.sqrt(squares);
             }
             case MANHATTAN -> {

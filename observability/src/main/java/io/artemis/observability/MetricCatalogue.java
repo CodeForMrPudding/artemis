@@ -150,7 +150,7 @@ final class MetricCatalogue {
                     "When the certificate of the node ends, in Unix seconds"),
             family("artemis_math_kernel", Type.GAUGE, "1 for the distance implementation in use",
                     label("width", "512", "256", "128", "plain")),
-            family("artemis_math_fallbacks_total", Type.COUNTER, "Scores computed again in float64"),
+            family("artemis_math_fallbacks_total", Type.COUNTER, "Scores computed in float64 instead of float32"),
             family("artemis_log_lines_dropped_total", Type.COUNTER, "Log lines dropped, by level and reason",
                     label("level", "ERROR", "WARN", "INFO", "DEBUG", "TRACE"),
                     label("reason", "pressure", "lines", "bytes")),

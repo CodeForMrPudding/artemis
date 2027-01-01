@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: pre-development
 entry_step: architecture
-stage: pre-development
+stage: testing
 handoff:
 links:
   requirements: [REQ-004, REQ-005, REQ-021]
@@ -22,8 +22,8 @@ links:
   plans: []
   pipelines: []
   changes: [CR-011]
-  code: []
-  tests: []
+  code: [math/src/main/java/io/artemis/math/DoubleKernel.java, math/src/main/java/io/artemis/math/Kernel.java, math/src/main/java/io/artemis/math/Kernel128.java, math/src/main/java/io/artemis/math/Kernel256.java, math/src/main/java/io/artemis/math/Kernel512.java, math/src/main/java/io/artemis/math/Kernels.java, math/src/main/java/io/artemis/math/KnownAnswers.java, math/src/main/java/io/artemis/math/PlainKernel.java, math/src/main/java/io/artemis/math/PreparedQuery.java, math/src/main/java/io/artemis/math/Scratch.java, math/src/main/resources/io/artemis/math/known-answers.txt, observability/src/main/java/io/artemis/observability/MetricCatalogue.java, tools/math-kernels/generate.py]
+  tests: [math/src/test/java/io/artemis/math/Bench.java, math/src/test/java/io/artemis/math/CodesBenchmark.java, math/src/test/java/io/artemis/math/KernelCompilationTest.java, math/src/test/java/io/artemis/math/KernelsBenchmark.java, math/src/test/java/io/artemis/math/KernelsTest.java, math/src/test/java/io/artemis/math/KnownAnswersTest.java, math/src/test/java/io/artemis/math/MixedLoad.java, math/src/test/java/io/artemis/math/ScaledQueryTest.java, math/src/test/java/io/artemis/math/SmallSquaresTest.java, math/src/test/java/io/artemis/math/StartInFreshJvm.java, math/src/test/java/io/artemis/math/TestData.java, math/src/test/java/io/artemis/math/TinyComponentsBenchmark.java]
 ---
 
 ## Request
@@ -145,7 +145,7 @@ For development, on a new branch from `main` after this stage merges.
 | 3 | The text of the metric | `MetricCatalogue.java` in `observability`, and tests that compare it | I-2, and the cases of TST-011 that read the catalogue | `gradlew.bat build` |
 | 4 | One way to measure for P-1, P-2 and P-5 | `Bench.java`, `KernelsBenchmark.java`, `CodesBenchmark.java`, `TinyComponentsBenchmark.java` (new) | P-1, P-2, P-5; P-3 and P-4 again | `gradlew.bat :math:performanceTest`, alone, three times |
 
-The new test classes go into `links.tests` of DES-003, TST-003, REQ-021 and this CR, and `MetricCatalogue` into its `links.code`.
+The new test classes go into `links.tests` of DES-003, TST-003, REQ-021 and this CR, and `MetricCatalogue` into its `links.code`. REQ-004 and REQ-005 get the two classes of unit tests too, and REQ-005 gets `Scratch` as code.
 
 S-2 needs exact searches and a deadline, so it runs with `index`, step 5 of PLAN-001 (CR-008). Its cost part is now P-2 and P-5.
 
@@ -155,9 +155,8 @@ S-2 needs exact searches and a deadline, so it runs with `index`, step 5 of PLAN
 
 ## Open questions
 
-- (smari) Confirm the aim of 2 µs on a fast core, the one accepted case that misses it, and no budget on slow cores (proposed).
-- (smari) Confirm the two numbers of the scaled query: 2⁶⁴ and 2⁻⁴⁰ (proposed).
-- (smari) Confirm the start of 2⁻¹²⁰ under `l2`, and a warning at start on a processor without fused multiply-add (proposed).
+- **P-5's budget, settled.** P-5 misses its 80 ns in some runs on this machine, which is in use while the benchmarks run (Outcome). smari accepted on 2026-12-31: the miss is accepted for now, the budget stays at 80 ns, and P-5 runs again when smari says the machine is idle.
+- Settled by the approval of 2026-12-31: the aim of 2 µs on a fast core, the one case that misses it, no budget on slow cores, 2⁶⁴ and 2⁻⁴⁰ for the scaled query, 2⁻¹²⁰ under `l2`, and the warning at start.
 - Processors with only slow cores, or of other makers, are not measured. The figures hold for one processor.
 
 ## Reviews
@@ -182,11 +181,19 @@ S-2 needs exact searches and a deadline, so it runs with `index`, step 5 of PLAN
 | 4 | pre-development | requirement-fit, reliability | D4-1, D4-2: no case showed that `l2` is fused, and none had many small terms near the limit | ADR-014; DES-003 | advisory | Fixed after the round: U-22 has a pair worked out by hand, and 4,096 equal differences |
 | 4 | pre-development | architecture-standards, reliability | D4-3, D4-4: the float64 fallback could be read as fused too; `KnownAnswersTest` was missing in the plan | ADR-014; DES-003 | advisory | Fixed after the round |
 | 4 | pre-development | requirement-fit, reliability, architecture-standards | D4-5 to D4-10: when the subtraction is exact; what the warning rests on; the figures at 10⁻³⁰, in two places; three texts that did not know the warning or the new section; the date of older errors | lens checklist; DES-003 | advisory | Fixed after the round |
+| 1 | development | requirement-fit | E1-1: the question about P-5 named a quiet machine of CR-014, which does not exist | CR-014; lens checklist, invented facts | blocking | Fixed: the question offers only choices that exist |
+| 1 | development | requirement-fit | E1-2 to E1-5: no hand-off for P-5; its cause stated as a fact; no figures for slow cores; differences from DES-003 not named | AGENTS.md; STD-001; DES-003 | advisory | Fixed |
+| 1 | development | architecture-standards | E1-6, E1-7, E1-10: `Scratch` in no `links.code`; tests that did not cite their case; a comment without P-5 | AGENTS.md; STD-003 | advisory | Fixed: `Scratch` is in REQ-005 |
+| 1 | development | security, reliability | E1-8, E1-9: nothing checked for other warnings beside the new one; no short vector after a long one | TST-003 S-3, U-1 | advisory | Fixed |
+| 2 | development | all | Passed, no blocking finding. E1-1 to E1-10 verified; E1-2 and E1-5 in part, see E2-1 | | | |
+| 2 | development | requirement-fit, architecture-standards | E2-1 to E2-4: the hand-off without its branch; the division of `cosine` missing for DES-003; a split table; a sentence on the budgets wider than the evidence | STD-001; DES-003, The scaled query | advisory | Fixed after the round |
+| 2 | development | architecture-standards, reliability | E2-5 to E2-7: a criterion not cited; a pair of U-22 that could pass in float64; a check of U-21 that could not fail | STD-003; TST-003 U-21, U-22 | advisory | Fixed after the round |
 
 ## Approvals
 
 | Stage | Items | Approved by | Date | How |
 |---|---|---|---|---|
+| pre-development | ADR-014, DES-003, TST-003, DES-011, with the numbers under Open questions | smari | 2026-12-31 | in conversation: "I approve all four, merged 17 and 19, continue", answering the request that named the four. Pull request #17 listed the numbers |
 
 ## Hand-off
 
@@ -196,8 +203,70 @@ smari approved the faster `l2` as a change of the design on 2026-12-31, which st
 
 Round 4 passed on 2026-12-31.
 
-**Waits on smari:** approval of ADR-014, DES-003, TST-003 and DES-011, by name. Development starts after it (PIPE-001).
+smari approved the four items on 2026-12-31 and merged pull request #17, so development has started.
+
+Handed to smari on 2026-12-31 for one decision: P-5 does not pass in every run, and two remedies did not help (Outcome). The question is under Open questions. The branch is `cr-012-tiny-components-development`, and no review finding is open.
+
+smari answered on 2026-12-31: "I accept all four recs, merged 20." The first of the four is the one on P-5, so the hand-off has ended.
 
 ## Outcome
 
-Written at development.
+Built on 2026-12-31, as the plan says, with two additions that the benchmarks asked for.
+
+| Addition | Why |
+|---|---|
+| `DoubleKernel` converts pieces of 256 components to float64 in loops of their own | The fallback at once took 1,783 to 3,060 ns at p95 in ten runs, and missed its 2,000 ns in six. Now it takes 541 to 882 ns in nine runs. The bits are the same, and a case of U-1 in `KernelsTest` compares them with the plain loop. Each thread keeps 4 KiB more |
+| `cosine` divides by the magnitude of the scaled query | The first version was 6 ns slower than `main` for normal vectors, 64 against 58 ns. Now it is 60 against 58. The bits are the same, and U-21 checks it |
+
+`SmallSquaresTest` and `StartInFreshJvm` are new files that the plan did not name. They hold U-22.
+
+**Checks** on an Intel i5-13600K under Windows 11, with the 256-bit version:
+
+- `gradlew.bat build --rerun-tasks`: 325 tests passed, none failed or skipped. 44 of them are in `math`.
+- 13 defects were put back one at a time, and each was found. Among them: multiply, then add under `l2`; the starts not subtracted; no float64 at once; no warning; tiny components not dropped; the last piece of the fallback left out.
+- Normal vectors against `main`, in cache, at 768 dimensions, the median of the medians of 16 processes each. `dot`: 54 against 55 ns. `l2`: 60 against 64. `cosine`, alone and with 36 processes each: 60 against 58.
+
+**The benchmarks** on the final code, all of them, alone, three times, at p95 in ns:
+
+| Benchmark | Budget | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|---|
+| P-1, from memory | 400 | 179 | 150 | 160 |
+| P-1, in cache | 80 | 65 | 63 | 60 |
+| P-2, a code | 160 | 53 | 63 | 54 |
+| P-2, the plain version | 700 | 432 | 435 | 416 |
+| P-2, fallback after float32 | 2,000 | 601 | 556 | 573 |
+| P-2, fallback at once | 2,000 | 560 | 541 | 542 |
+| P-4, the slowest of 768 dimensions | 120 | 52 | 64 | 51 |
+| P-4, the slowest of 799 dimensions | 200 | 84 | 87 | 89 |
+| P-5, `dot`, one normal component; all tiny | 80 | 63; 63 | 58; 54 | 56; 67 |
+| P-5, `cosine`, one normal component; all tiny | 80 | 75; 60 | 65; 61 | **87; 82** |
+| P-5, `l2`, one normal component | 80 | 74 | 60 | 65 |
+| P-5, `dot` with stored components of 10⁻⁴⁰ | none | 2,714 | 2,733 | 2,782 |
+| P-5, `l2` with 10⁻⁴⁰ in both | none | 2,544 | 2,643 | 2,750 |
+
+P-3 passes too: the start took 41 to 42 ms of 100, and the check 17 to 18 µs of 1,000.
+
+**P-5 is not steady on this machine.** Runs 1 and 2 passed every budget. Run 3 missed P-5 in two rows.
+
+- Before the final code there were 14 runs of P-5, and 9 of them missed at least one row. The rows differed from run to run, with up to 186 ns.
+- Two of those runs missed others too. In one the plain version took 827 ns of 700. In the other P-1 took 81 ns of 80, and one case of P-4 took 147 ns of 120.
+- The cause is probably not the code. That is inferred, not shown. In three processes with 20 rounds for each row, the median of a round was 50 to 65 ns in most rounds, and the compiler had finished before. The slowest 5% rose in bursts of three to five rounds in a row. One round takes only about 8 ms, so one burst covers most of the five.
+- Two remedies were tried and dropped. Keeping to one thread of each core did not prevent misses. A pause of 100 ms between the rounds made them more frequent: 38 of 50 rows, against 18 of 50.
+
+Before this CR these rows took 2,400 to 4,900 ns on a fast core. So the aim of 2 µs is reached with a wide margin, except in the accepted case. In the three runs of the final code only P-5 missed a budget, in one of them.
+
+**On slow cores,** the final code, three processes, the median of the medians of five rounds:
+
+| Vectors | `dot` | `cosine` | `l2` |
+|---|---|---|---|
+| One normal component, the rest about 10⁻²⁰ | 107 ns | 126 ns | 127 ns |
+| All about 10⁻²⁰ | 113 ns | 121 ns | 1,007 ns, in float64 |
+
+At p95 they took 116 to 271 ns, `l2` in float32 up to 531, and in float64 up to 1,567. Before this CR they took 33,000 to 37,000 ns. Components of 10⁻⁴⁰ were not measured again on slow cores.
+
+**What DES-003 takes up at its next change:**
+
+- The fallback is faster than its tables say.
+- The accepted case took 2,544 to 2,782 ns at p95 in the three final runs, and up to 4,977 ns in earlier ones. DES-003 says 2.4 to 2.6 µs, from medians.
+- Under `cosine` the sum is divided by the magnitude of the scaled query, and not multiplied by 2⁻ᵏ first. The bits are the same.
+- Each thread keeps two more arrays for the fallback, 4 KiB together.

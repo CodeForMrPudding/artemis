@@ -7,9 +7,9 @@ import jdk.incubator.vector.VectorSpecies;
 
 /**
  * The kernels of DES-003 for 128-bit registers: 8 registers of 4 lanes. Register k holds
- * lanes k * 4 to k * 4 + 3. Terms are {@code mul} then {@code add}, never {@code fma}. The steps of the
- * tree that join whole registers run on registers, the rest on single lanes, so the bits equal
- * {@link PlainKernel} (ADR-014).
+ * lanes k * 4 to k * 4 + 3. {@code squaredL2} uses {@code fma}; the others {@code mul},
+ * then {@code add}. The steps of the tree that join whole registers run on registers, the rest on
+ * single lanes, so the bits equal {@link PlainKernel} (ADR-014).
  *
  * <p>Components after the last group of 32 are added one by one to an array of the lanes, never
  * loaded with a mask, and each metric has three small methods. Kernels with masked loads became up
@@ -166,7 +166,7 @@ final class Kernel128 implements Kernel {
 
     /** The sum of squared differences of whole groups of 32. */
     private static float squaredL2Groups(float[] q, MemorySegment segment, long offset, int full) {
-        FloatVector r0 = FloatVector.zero(S);
+        FloatVector r0 = FloatVector.broadcast(S, L2_START);
         FloatVector r1 = r0;
         FloatVector r2 = r0;
         FloatVector r3 = r0;
@@ -177,28 +177,36 @@ final class Kernel128 implements Kernel {
         for (int i = 0; i < full; i += 32) {
             FloatVector a0 = FloatVector.fromArray(S, q, i);
             FloatVector b0 = FloatVector.fromMemorySegment(S, segment, offset + 4L * i, ByteOrder.LITTLE_ENDIAN);
-            r0 = r0.add(a0.sub(b0).mul(a0.sub(b0)));
+            FloatVector d0 = a0.sub(b0);
+            r0 = d0.fma(d0, r0);
             FloatVector a1 = FloatVector.fromArray(S, q, i + 4);
             FloatVector b1 = FloatVector.fromMemorySegment(S, segment, offset + 4L * (i + 4), ByteOrder.LITTLE_ENDIAN);
-            r1 = r1.add(a1.sub(b1).mul(a1.sub(b1)));
+            FloatVector d1 = a1.sub(b1);
+            r1 = d1.fma(d1, r1);
             FloatVector a2 = FloatVector.fromArray(S, q, i + 8);
             FloatVector b2 = FloatVector.fromMemorySegment(S, segment, offset + 4L * (i + 8), ByteOrder.LITTLE_ENDIAN);
-            r2 = r2.add(a2.sub(b2).mul(a2.sub(b2)));
+            FloatVector d2 = a2.sub(b2);
+            r2 = d2.fma(d2, r2);
             FloatVector a3 = FloatVector.fromArray(S, q, i + 12);
             FloatVector b3 = FloatVector.fromMemorySegment(S, segment, offset + 4L * (i + 12), ByteOrder.LITTLE_ENDIAN);
-            r3 = r3.add(a3.sub(b3).mul(a3.sub(b3)));
+            FloatVector d3 = a3.sub(b3);
+            r3 = d3.fma(d3, r3);
             FloatVector a4 = FloatVector.fromArray(S, q, i + 16);
             FloatVector b4 = FloatVector.fromMemorySegment(S, segment, offset + 4L * (i + 16), ByteOrder.LITTLE_ENDIAN);
-            r4 = r4.add(a4.sub(b4).mul(a4.sub(b4)));
+            FloatVector d4 = a4.sub(b4);
+            r4 = d4.fma(d4, r4);
             FloatVector a5 = FloatVector.fromArray(S, q, i + 20);
             FloatVector b5 = FloatVector.fromMemorySegment(S, segment, offset + 4L * (i + 20), ByteOrder.LITTLE_ENDIAN);
-            r5 = r5.add(a5.sub(b5).mul(a5.sub(b5)));
+            FloatVector d5 = a5.sub(b5);
+            r5 = d5.fma(d5, r5);
             FloatVector a6 = FloatVector.fromArray(S, q, i + 24);
             FloatVector b6 = FloatVector.fromMemorySegment(S, segment, offset + 4L * (i + 24), ByteOrder.LITTLE_ENDIAN);
-            r6 = r6.add(a6.sub(b6).mul(a6.sub(b6)));
+            FloatVector d6 = a6.sub(b6);
+            r6 = d6.fma(d6, r6);
             FloatVector a7 = FloatVector.fromArray(S, q, i + 28);
             FloatVector b7 = FloatVector.fromMemorySegment(S, segment, offset + 4L * (i + 28), ByteOrder.LITTLE_ENDIAN);
-            r7 = r7.add(a7.sub(b7).mul(a7.sub(b7)));
+            FloatVector d7 = a7.sub(b7);
+            r7 = d7.fma(d7, r7);
         }
         r0 = r0.add(r4);
         r1 = r1.add(r5);
@@ -219,7 +227,7 @@ final class Kernel128 implements Kernel {
 
     /** The 32 lanes of the sum of squared differences of whole groups of 32, before the tree. */
     private static void squaredL2Lanes(float[] q, MemorySegment segment, long offset, int full, float[] lanes) {
-        FloatVector r0 = FloatVector.zero(S);
+        FloatVector r0 = FloatVector.broadcast(S, L2_START);
         FloatVector r1 = r0;
         FloatVector r2 = r0;
         FloatVector r3 = r0;
@@ -230,28 +238,36 @@ final class Kernel128 implements Kernel {
         for (int i = 0; i < full; i += 32) {
             FloatVector a0 = FloatVector.fromArray(S, q, i);
             FloatVector b0 = FloatVector.fromMemorySegment(S, segment, offset + 4L * i, ByteOrder.LITTLE_ENDIAN);
-            r0 = r0.add(a0.sub(b0).mul(a0.sub(b0)));
+            FloatVector d0 = a0.sub(b0);
+            r0 = d0.fma(d0, r0);
             FloatVector a1 = FloatVector.fromArray(S, q, i + 4);
             FloatVector b1 = FloatVector.fromMemorySegment(S, segment, offset + 4L * (i + 4), ByteOrder.LITTLE_ENDIAN);
-            r1 = r1.add(a1.sub(b1).mul(a1.sub(b1)));
+            FloatVector d1 = a1.sub(b1);
+            r1 = d1.fma(d1, r1);
             FloatVector a2 = FloatVector.fromArray(S, q, i + 8);
             FloatVector b2 = FloatVector.fromMemorySegment(S, segment, offset + 4L * (i + 8), ByteOrder.LITTLE_ENDIAN);
-            r2 = r2.add(a2.sub(b2).mul(a2.sub(b2)));
+            FloatVector d2 = a2.sub(b2);
+            r2 = d2.fma(d2, r2);
             FloatVector a3 = FloatVector.fromArray(S, q, i + 12);
             FloatVector b3 = FloatVector.fromMemorySegment(S, segment, offset + 4L * (i + 12), ByteOrder.LITTLE_ENDIAN);
-            r3 = r3.add(a3.sub(b3).mul(a3.sub(b3)));
+            FloatVector d3 = a3.sub(b3);
+            r3 = d3.fma(d3, r3);
             FloatVector a4 = FloatVector.fromArray(S, q, i + 16);
             FloatVector b4 = FloatVector.fromMemorySegment(S, segment, offset + 4L * (i + 16), ByteOrder.LITTLE_ENDIAN);
-            r4 = r4.add(a4.sub(b4).mul(a4.sub(b4)));
+            FloatVector d4 = a4.sub(b4);
+            r4 = d4.fma(d4, r4);
             FloatVector a5 = FloatVector.fromArray(S, q, i + 20);
             FloatVector b5 = FloatVector.fromMemorySegment(S, segment, offset + 4L * (i + 20), ByteOrder.LITTLE_ENDIAN);
-            r5 = r5.add(a5.sub(b5).mul(a5.sub(b5)));
+            FloatVector d5 = a5.sub(b5);
+            r5 = d5.fma(d5, r5);
             FloatVector a6 = FloatVector.fromArray(S, q, i + 24);
             FloatVector b6 = FloatVector.fromMemorySegment(S, segment, offset + 4L * (i + 24), ByteOrder.LITTLE_ENDIAN);
-            r6 = r6.add(a6.sub(b6).mul(a6.sub(b6)));
+            FloatVector d6 = a6.sub(b6);
+            r6 = d6.fma(d6, r6);
             FloatVector a7 = FloatVector.fromArray(S, q, i + 28);
             FloatVector b7 = FloatVector.fromMemorySegment(S, segment, offset + 4L * (i + 28), ByteOrder.LITTLE_ENDIAN);
-            r7 = r7.add(a7.sub(b7).mul(a7.sub(b7)));
+            FloatVector d7 = a7.sub(b7);
+            r7 = d7.fma(d7, r7);
         }
         r0.intoArray(lanes, 0);
         r1.intoArray(lanes, 4);
@@ -274,7 +290,8 @@ final class Kernel128 implements Kernel {
         for (int i = 0; i < rest; i++) {
             float a = q[full + i];
             float b = stored[i];
-            lanes[i] += (a - b) * (a - b);
+            float d = a - b;
+            lanes[i] = Math.fma(d, d, lanes[i]);
         }
         for (int j = 0; j < 16; j++) {
             lanes[j] += lanes[j + 16];

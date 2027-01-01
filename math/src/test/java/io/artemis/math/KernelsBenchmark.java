@@ -8,11 +8,6 @@ import java.lang.foreign.MemorySegment;
 import java.util.Random;
 
 /**
- * The budgets of DES-003 (TST-003 P-1 to P-3), one thread, 768 dimensions, and the cost of a
- * fallback (S-2). Run alone with {@code gradlew :math:performanceTest}; the normal build leaves it
- * out. Each sample times a batch of comparisons and divides; p95 is taken over the samples.
- */
-/**
  * TST-003 P-1: a full vector from memory and in cache, one thread, 768 dimensions. Run alone with {@code gradlew :math:performanceTest}, each class in a fresh JVM;
  * the normal build leaves it out.
  */
@@ -34,8 +29,8 @@ class KernelsBenchmark {
             for (long i = 0; i < (long) N * ROWS; i++) {
                 rows.setAtIndex(Layouts.F32, i, (float) random.nextGaussian());
             }
-            double memory = Bench.p95(i -> kernels.score(query, rows, 4L * N * (i % ROWS), 1.0), 1_200_000);
-            double cache = Bench.p95(i -> kernels.score(query, rows, 4L * N * (i % CACHED), 1.0), 1_200_000);
+            double memory = Bench.p95(i -> kernels.score(query, rows, 4L * N * (i % ROWS), 1.0));
+            double cache = Bench.p95(i -> kernels.score(query, rows, 4L * N * (i % CACHED), 1.0));
             Bench.report("P-1 full vector, " + kernels.kernelName() + " bits, from memory", memory, 400);
             Bench.report("P-1 full vector, " + kernels.kernelName() + " bits, in cache", cache, 80);
         }

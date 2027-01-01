@@ -1,21 +1,24 @@
-"""Generates math's kernels for 512, 256 and 128 bits (DES-003, CR-008, CR-011) from one template, so all
+"""Generates math's kernels for 512, 256 and 128 bits (DES-003, CR-008, CR-011, CR-012) from one template, so all
 three keep the fixed shape of ADR-014. PlainKernel and DoubleKernel are written by hand.
 
 Run from the repository root:  python tools/math-kernels/generate.py math/src/main/java/io/artemis/math
 Then run `gradlew :math:test`: TST-003 U-1 checks every width against the plain version, bit for bit."""
 import sys
 out = sys.argv[1]
+# What each metric does with the components a and b: on one lane, and on register k.
 TERMS = {
-    "dot": ("a * b", "dot product"),
-    "squaredL2": ("(a - b) * (a - b)", "sum of squared differences"),
-    "manhattan": ("Math.abs(a - b)", "sum of absolute differences"),
+    "dot": (["lanes[i] += a * b;"], "dot product"),
+    "squaredL2": (["float d = a - b;", "lanes[i] = Math.fma(d, d, lanes[i]);"],
+                  "sum of squared differences"),
+    "manhattan": (["lanes[i] += Math.abs(a - b);"], "sum of absolute differences"),
 }
 
 VECTOR_TERMS = {
-    "dot": "a{k}.mul(b{k})",
-    "squaredL2": "a{k}.sub(b{k}).mul(a{k}.sub(b{k}))",
-    "manhattan": "a{k}.sub(b{k}).abs()",
+    "dot": ["r{k} = r{k}.add(a{k}.mul(b{k}));"],
+    "squaredL2": ["FloatVector d{k} = a{k}.sub(b{k});", "r{k} = d{k}.fma(d{k}, r{k});"],
+    "manhattan": ["r{k} = r{k}.add(a{k}.sub(b{k}).abs());"],
 }
+STARTS = {"dot": "zero(S)", "squaredL2": "broadcast(S, L2_START)", "manhattan": "zero(S)"}
 SIGNATURE = "float[] q, MemorySegment segment, long offset"
 
 
@@ -23,7 +26,7 @@ def groups(name, bits):
     """The loop over the whole groups of 32, with the lanes in registers r0, r1 and so on."""
     w = bits // 32
     registers = 32 // w
-    b = ["        FloatVector r0 = FloatVector.zero(S);"]
+    b = [f"        FloatVector r0 = FloatVector.{STARTS[name]};"]
     b += [f"        FloatVector r{k} = r0;" for k in range(1, registers)]
     b.append("        for (int i = 0; i < full; i += 32) {")
     for k in range(registers):
@@ -32,7 +35,7 @@ def groups(name, bits):
         b.append(f"            FloatVector a{k} = FloatVector.fromArray(S, q, {at});")
         b.append(f"            FloatVector b{k} = FloatVector.fromMemorySegment(S, segment, offset + {byte},"
                  " ByteOrder.LITTLE_ENDIAN);")
-        b.append(f"            r{k} = r{k}.add({VECTOR_TERMS[name].format(k=k)});")
+        b += ["            " + line.format(k=k) for line in VECTOR_TERMS[name]]
     b.append("        }")
     return b
 
@@ -76,9 +79,9 @@ import jdk.incubator.vector.VectorSpecies;
 
 /**
  * The kernels of DES-003 for {bits}-bit registers: {registers} registers of {w} lanes. Register k holds
- * lanes k * {w} to k * {w} + {w - 1}. Terms are {{@code mul}} then {{@code add}}, never {{@code fma}}. The steps of the
- * tree that join whole registers run on registers, the rest on single lanes, so the bits equal
- * {{@link PlainKernel}} (ADR-014).
+ * lanes k * {w} to k * {w} + {w - 1}. {{@code squaredL2}} uses {{@code fma}}; the others {{@code mul}},
+ * then {{@code add}}. The steps of the tree that join whole registers run on registers, the rest on
+ * single lanes, so the bits equal {{@link PlainKernel}} (ADR-014).
  *
  * <p>Components after the last group of 32 are added one by one to an array of the lanes, never
  * loaded with a mask, and each metric has three small methods. Kernels with masked loads became up
@@ -94,7 +97,7 @@ final class {cls} implements Kernel {{
         return "{bits}";
     }}
 """]
-    for name, (term, what) in TERMS.items():
+    for name, (terms, what) in TERMS.items():
         b.append("    @Override")
         b.append(f"    public float {name}({SIGNATURE}, int n) {{")
         b.append("        int full = n & ~31;")
@@ -120,7 +123,7 @@ final class {cls} implements Kernel {{
         b.append("        for (int i = 0; i < rest; i++) {")
         b.append("            float a = q[full + i];")
         b.append("            float b = stored[i];")
-        b.append(f"            lanes[i] += {term};")
+        b += ["            " + line for line in terms]
         b.append("        }")
         b += tree_of_lanes()
         b.append("    }\n")
