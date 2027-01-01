@@ -10,7 +10,7 @@ pipeline: PIPE-001
 entry_stage: pre-development
 entry_step: architecture
 stage: testing
-handoff: smari
+handoff:
 links:
   requirements: [REQ-004, REQ-005, REQ-021]
   decisions: [ADR-014]
@@ -155,7 +155,7 @@ S-2 needs exact searches and a deadline, so it runs with `index`, step 5 of PLAN
 
 ## Open questions
 
-- **P-5's budget, for smari.** P-5 misses its 80 ns in some runs on this machine, which is in use while the benchmarks run (Outcome). Recommended: accept the miss for now, keep the budget, and run P-5 again when smari says the machine is idle. Another choice is a higher budget. 120 ns, as P-4 has, would still have missed in some runs, since single rows reached 186 ns. A third is a machine of its own for 256 bits, in a new CR.
+- **P-5's budget, settled.** P-5 misses its 80 ns in some runs on this machine, which is in use while the benchmarks run (Outcome). smari accepted on 2026-12-31: the miss is accepted for now, the budget stays at 80 ns, and P-5 runs again when smari says the machine is idle.
 - Settled by the approval of 2026-12-31: the aim of 2 µs on a fast core, the one case that misses it, no budget on slow cores, 2⁶⁴ and 2⁻⁴⁰ for the scaled query, 2⁻¹²⁰ under `l2`, and the warning at start.
 - Processors with only slow cores, or of other makers, are not measured. The figures hold for one processor.
 
@@ -206,6 +206,8 @@ Round 4 passed on 2026-12-31.
 smari approved the four items on 2026-12-31 and merged pull request #17, so development has started.
 
 Handed to smari on 2026-12-31 for one decision: P-5 does not pass in every run, and two remedies did not help (Outcome). The question is under Open questions. The branch is `cr-012-tiny-components-development`, and no review finding is open.
+
+smari answered on 2026-12-31: "I accept all four recs, merged 20." The first of the four is the one on P-5, so the hand-off has ended.
 
 ## Outcome
 
