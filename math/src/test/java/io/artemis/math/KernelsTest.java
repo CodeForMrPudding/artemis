@@ -145,9 +145,9 @@ class KernelsTest {
 
     @Test
     void theFallbackInPiecesHasTheBitsOfThePlainLoop() {
-        // TST-003 U-1, REQ-004 AC6: around the pieces of 256 components
+        // TST-003 U-1, REQ-004 AC6: around the pieces of 256 components, and short after long
         Random random = new Random(12);
-        for (int n : new int[]{1, 31, 33, 255, 256, 257, 287, 512, 768, 799, 4_095, 4_096}) {
+        for (int n : new int[]{1, 31, 33, 255, 256, 257, 287, 512, 768, 799, 4_095, 4_096, 300, 33, 1}) {
             for (int pair = 0; pair < 50; pair++) {
                 float[][] v = TestData.extremePair(random, n);
                 for (Metric metric : new Metric[]{Metric.DOT, Metric.L2, Metric.MANHATTAN}) {

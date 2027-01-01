@@ -36,6 +36,7 @@ class SmallSquaresTest {
 
     @Test
     void equalVectorsGiveTheStartsAndTheScoreZero() {
+        // TST-003 U-22, REQ-004 AC6, REQ-005 AC5
         Random random = new Random(22);
         for (int n : DIMENSIONS) {
             float[] a = TestData.vector(0, n, random);
@@ -50,6 +51,7 @@ class SmallSquaresTest {
 
     @Test
     void onlyAFusedMultiplyAddGivesThisSum() {
+        // TST-003 U-22, REQ-004 AC6, REQ-005 AC5
         // Lane 0 gets 2⁻²⁴, then (1 + 2⁻¹²)² = 1 + 2⁻¹¹ + 2⁻²⁴. Rounded first, that square loses its 2⁻²⁴.
         for (int n : new int[]{33, 64}) {
             float[] a = new float[n];
@@ -64,6 +66,7 @@ class SmallSquaresTest {
 
     @Test
     void smallDifferencesKeepTheBitsAndTheBound() {
+        // TST-003 U-22, REQ-004 AC6, REQ-005 AC5
         Random random = new Random(23);
         for (int n : DIMENSIONS) {
             for (double scale : new double[]{1e-20, 1e-30, 1e-40}) {
@@ -97,6 +100,7 @@ class SmallSquaresTest {
 
     @Test
     void randomPairsKeepTheBitsAndTheBound() {
+        // TST-003 U-22, REQ-004 AC6, REQ-005 AC5
         Random random = new Random(24);
         for (int pair = 0; pair < 10_000; pair++) {
             float[][] vectors = TestData.extremePair(random, 1 + random.nextInt(200));
@@ -106,12 +110,15 @@ class SmallSquaresTest {
 
     @Test
     void aProcessorWithoutTheInstructionIsNamedInTheLog() throws Exception {
+        // TST-003 U-22, REQ-004 AC6, REQ-005 AC5
         // DES-003, Small squares under l2: the scores stay right, and only then there is a warning
         String warning = "WARN This processor has no fused multiply-add: l2 searches are hundreds of times slower";
         List<String> with = FreshJvm.run(List.of(), StartInFreshJvm.class);
         List<String> without = FreshJvm.run(List.of("-XX:-UseFMA"), StartInFreshJvm.class);
         assertTrue(with.stream().noneMatch(l -> l.contains("fused")), with::toString);
-        assertTrue(without.contains(warning), without::toString);
+        // S-3: and no other warning or error
+        assertEquals(List.of(warning), without.stream().filter(l -> l.startsWith("WARN ") || l.startsWith("ERROR "))
+                .toList());
         assertTrue(with.contains("score 5.0") && without.contains("score 5.0"), without::toString);
     }
 }

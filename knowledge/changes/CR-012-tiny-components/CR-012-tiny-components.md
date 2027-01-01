@@ -10,7 +10,7 @@ pipeline: PIPE-001
 entry_stage: pre-development
 entry_step: architecture
 stage: development
-handoff:
+handoff: smari
 links:
   requirements: [REQ-004, REQ-005, REQ-021]
   decisions: [ADR-014]
@@ -145,7 +145,7 @@ For development, on a new branch from `main` after this stage merges.
 | 3 | The text of the metric | `MetricCatalogue.java` in `observability`, and tests that compare it | I-2, and the cases of TST-011 that read the catalogue | `gradlew.bat build` |
 | 4 | One way to measure for P-1, P-2 and P-5 | `Bench.java`, `KernelsBenchmark.java`, `CodesBenchmark.java`, `TinyComponentsBenchmark.java` (new) | P-1, P-2, P-5; P-3 and P-4 again | `gradlew.bat :math:performanceTest`, alone, three times |
 
-The new test classes go into `links.tests` of DES-003, TST-003, REQ-021 and this CR, and `MetricCatalogue` into its `links.code`. REQ-004 and REQ-005 get the two classes of unit tests too.
+The new test classes go into `links.tests` of DES-003, TST-003, REQ-021 and this CR, and `MetricCatalogue` into its `links.code`. REQ-004 and REQ-005 get the two classes of unit tests too, and REQ-005 gets `Scratch` as code.
 
 S-2 needs exact searches and a deadline, so it runs with `index`, step 5 of PLAN-001 (CR-008). Its cost part is now P-2 and P-5.
 
@@ -155,7 +155,7 @@ S-2 needs exact searches and a deadline, so it runs with `index`, step 5 of PLAN
 
 ## Open questions
 
-- **P-5's budget, for smari.** The machine is in use while the benchmarks run, and P-5 misses 80 ns in some runs (Outcome). Recommended: keep the budget and the way to measure, and judge P-5 on the quiet machine of CR-014. The other choice is a budget of 120 ns, as P-4 has (proposed).
+- **P-5's budget, for smari.** P-5 misses its 80 ns in some runs on this machine, which is in use while the benchmarks run (Outcome). Recommended: accept the miss for now, keep the budget, and run P-5 again when smari says the machine is idle. Another choice is a higher budget. 120 ns, as P-4 has, would still have missed in some runs, since single rows reached 186 ns. A third is a machine of its own for 256 bits, in a new CR.
 - Settled by the approval of 2026-12-31: the aim of 2 µs on a fast core, the one case that misses it, no budget on slow cores, 2⁶⁴ and 2⁻⁴⁰ for the scaled query, 2⁻¹²⁰ under `l2`, and the warning at start.
 - Processors with only slow cores, or of other makers, are not measured. The figures hold for one processor.
 
@@ -182,6 +182,11 @@ S-2 needs exact searches and a deadline, so it runs with `index`, step 5 of PLAN
 | 4 | pre-development | architecture-standards, reliability | D4-3, D4-4: the float64 fallback could be read as fused too; `KnownAnswersTest` was missing in the plan | ADR-014; DES-003 | advisory | Fixed after the round |
 | 4 | pre-development | requirement-fit, reliability, architecture-standards | D4-5 to D4-10: when the subtraction is exact; what the warning rests on; the figures at 10⁻³⁰, in two places; three texts that did not know the warning or the new section; the date of older errors | lens checklist; DES-003 | advisory | Fixed after the round |
 
+| 1 | development | requirement-fit | E1-1: the question about P-5 named a quiet machine of CR-014, which does not exist | CR-014; lens checklist, invented facts | blocking | Fixed: the question offers only choices that exist |
+| 1 | development | requirement-fit | E1-2 to E1-5: no hand-off for P-5; its cause stated as a fact; no figures for slow cores; differences from DES-003 not named | AGENTS.md; STD-001; DES-003 | advisory | Fixed |
+| 1 | development | architecture-standards | E1-6, E1-7, E1-10: `Scratch` in no `links.code`; tests that did not cite their case; a comment without P-5 | AGENTS.md; STD-003 | advisory | Fixed: `Scratch` is in REQ-005 |
+| 1 | development | security, reliability | E1-8, E1-9: nothing checked for other warnings beside the new one; no short vector after a long one | TST-003 S-3, U-1 | advisory | Fixed |
+
 ## Approvals
 
 | Stage | Items | Approved by | Date | How |
@@ -197,6 +202,8 @@ smari approved the faster `l2` as a change of the design on 2026-12-31, which st
 Round 4 passed on 2026-12-31.
 
 smari approved the four items on 2026-12-31 and merged pull request #17, so development has started.
+
+Handed to smari on 2026-12-31 for one decision: P-5 does not pass in every run, and two remedies did not help (Outcome). The question is under Open questions.
 
 ## Outcome
 
@@ -239,9 +246,22 @@ P-3 passes too: the start took 41 to 42 ms of 100, and the check 17 to 18 µs of
 
 - Before the final code there were 14 runs of P-5, and 9 of them missed at least one row. The rows differed from run to run, with up to 186 ns.
 - Two of those runs missed others too. In one the plain version took 827 ns of 700. In the other P-1 took 81 ns of 80, and one case of P-4 took 147 ns of 120.
-- The cause is not the code. In three processes with 20 rounds for each row, the median of a round was 50 to 65 ns in most rounds, and the compiler had finished before. The slowest 5% rose in bursts of three to five rounds in a row. One round takes only about 8 ms, so one burst covers most of the five.
+- The cause is probably not the code. That is inferred, not shown. In three processes with 20 rounds for each row, the median of a round was 50 to 65 ns in most rounds, and the compiler had finished before. The slowest 5% rose in bursts of three to five rounds in a row. One round takes only about 8 ms, so one burst covers most of the five.
 - Two remedies were tried and dropped. Keeping to one thread of each core did not prevent misses. A pause of 100 ms between the rounds made them more frequent: 38 of 50 rows, against 18 of 50.
 
 Before this CR these rows took 2,400 to 4,900 ns on a fast core. So the aim of 2 µs is reached with a wide margin, except in the accepted case. Only the budget of 80 ns is not met in every run.
 
-DES-003 still gives the older, higher times of the fallback. It takes up the new ones at its next change.
+**On slow cores,** the final code, three processes, the median of the medians of five rounds:
+
+| Vectors | `dot` | `cosine` | `l2` |
+|---|---|---|---|
+| One normal component, the rest about 10⁻²⁰ | 107 ns | 126 ns | 127 ns |
+| All about 10⁻²⁰ | 113 ns | 121 ns | 1,007 ns, in float64 |
+
+At p95 they took 116 to 271 ns, `l2` in float32 up to 531, and in float64 up to 1,567. Before this CR they took 33,000 to 37,000 ns. Components of 10⁻⁴⁰ were not measured again on slow cores.
+
+**What DES-003 takes up at its next change:**
+
+- The fallback is faster than its tables say.
+- The accepted case took 2,544 to 2,782 ns at p95 in the three final runs, and up to 4,977 ns in earlier ones. DES-003 says 2.4 to 2.6 µs, from medians.
+- Each thread keeps two more arrays for the fallback, 4 KiB together.

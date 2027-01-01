@@ -18,7 +18,7 @@ links:
   plans: []
   pipelines: []
   changes: [CR-002, CR-004, CR-007, CR-008, CR-011, CR-012, CR-014]
-  code: [storage/src/main/java/io/artemis/storage/Vector.java, storage/src/main/java/io/artemis/storage/RecordCodec.java, math/src/main/java/io/artemis/math/Metric.java, math/src/main/java/io/artemis/math/Magnitude.java, math/src/main/java/io/artemis/math/PreparedQuery.java, math/src/main/java/io/artemis/math/Kernels.java, math/src/main/java/io/artemis/math/DoubleKernel.java]
+  code: [storage/src/main/java/io/artemis/storage/Vector.java, storage/src/main/java/io/artemis/storage/RecordCodec.java, math/src/main/java/io/artemis/math/Metric.java, math/src/main/java/io/artemis/math/Magnitude.java, math/src/main/java/io/artemis/math/PreparedQuery.java, math/src/main/java/io/artemis/math/Kernels.java, math/src/main/java/io/artemis/math/DoubleKernel.java, math/src/main/java/io/artemis/math/Scratch.java]
   tests: [storage/src/test/java/io/artemis/storage/RecordCodecTest.java, math/src/test/java/io/artemis/math/KernelsTest.java, math/src/test/java/io/artemis/math/MetricTest.java, math/src/test/java/io/artemis/math/ScaledQueryTest.java, math/src/test/java/io/artemis/math/SmallSquaresTest.java]
 acceptance:
   - AC1: The metrics cosine, l2, dot and manhattan are each selectable by name per search and as a collection's default metric

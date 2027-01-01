@@ -14,6 +14,7 @@ class ScaledQueryTest {
 
     @Test
     void everyMagnitudeIsScaledToTheSameRange() {
+        // TST-003 U-21, REQ-004 AC6, REQ-005 AC5
         Random random = new Random(1);
         for (float first : new float[]{Float.MIN_VALUE, 1e-40f, Float.MIN_NORMAL, 1e-20f, 1f, 1e20f, Float.MAX_VALUE}) {
             for (int n : new int[]{1, 7, 768}) {
@@ -39,6 +40,7 @@ class ScaledQueryTest {
 
     @Test
     void componentsBelowTheLimitAreDropped() {
+        // TST-003 U-21, REQ-004 AC6, REQ-005 AC5
         // ‖q‖ is 1 in float64, since the squares of the others are far below its precision.
         float limit = 0x1p-40f;
         float[] q = {1f, limit, -limit, Math.nextDown(limit), -Math.nextDown(limit), Float.MIN_VALUE, -0f, 0f};
@@ -60,6 +62,7 @@ class ScaledQueryTest {
 
     @Test
     void onlyAHugeStoredMagnitudeFallsBack() {
+        // TST-003 U-21, REQ-004 AC6, REQ-005 AC5
         Random random = new Random(2);
         for (int n : new int[]{1, 64, 799}) {
             float[] q = TestData.vector(0, n, random);
@@ -82,6 +85,7 @@ class ScaledQueryTest {
 
     @Test
     void ordinaryPairsKeepTheirBitsAndEveryPairItsBound() {
+        // TST-003 U-21, REQ-004 AC6, REQ-005 AC5
         Random random = new Random(3);
         Kernel[] kernels = {Kernel.PLAIN, new Kernel512(), new Kernel256(), new Kernel128()};
         int ordinary = 0;
