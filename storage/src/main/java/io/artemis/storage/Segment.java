@@ -60,7 +60,7 @@ final class Segment extends Counted {
             segment = new Segment(cache, background, dimension, opened);
             segment.readEnds(deadline);
             return segment;
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException | Error e) {
             if (segment != null) {
                 segment.release();
             } else {

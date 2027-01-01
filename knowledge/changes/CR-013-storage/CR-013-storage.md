@@ -182,6 +182,8 @@ Those of part 4a:
 - After damage is found, the shard is not compacted again until it is opened again. For now the log of the node says so. Part 4c tells `replication`, together with the check in the background.
 - Other failures are tried again after 10 s, and not earlier.
 - What needs much memory happens before a manifest is written, in a flush and in a compaction. If the small rest still fails, readers would stay behind the manifest. The use of the log then ends, as when nobody knows which manifest is on disk. Reading goes on, no other manifest is written, and a start goes on from the one on disk.
+- Any error in the rename of a manifest or of `state`, or in the sync after it, leaves the name unsure and ends the log. This includes a lack of memory. Any earlier error leaves the old file, and the new segment is deleted.
+- An entry that fails in the middle, for example for lack of memory, ends the log too. Readers do not see it. Applied again, it would count the record it replaced twice.
 - A job holds its segments, but no memtable, so the memory of a flush comes back while the job runs.
 - Old files are deleted in the background, not on the thread of the last reader.
 - The rate of 200 MiB per second counts the bytes of records.
@@ -316,8 +318,11 @@ Those of part 4a:
 | 2 | development, part 4a | reliability, architecture-standards | P2-1, caused by the fix of P1-2: memory ran out just after the manifest of a flush, and a compaction then wrote one without the new segment. A power loss would have lost the flushed records | REQ-009 AC2; DES-005 Manifest | blocking | Fixed: after such a failure no manifest is written any more, and the log ends. Two fault tests, each with the end of the process and a power loss |
 | 2 | development, part 4a | reliability | P2-2, from part 3: after the same failure, a second try of the flush would have shown deleted rows again. P2-3: each failed compaction left a whole segment until the next start | REQ-009 AC2; DES-005 Failure handling | advisory | Fixed with P2-1: there is no second try |
 | 2 | development, part 4a | requirement-fit | P2-4 to P2-6: no test for the wait of 10 s, for a range that rises after the marks were collected, and for views in other threads during compactions | TST-005 U-16, U-21, U-24 | advisory | Fixed: tests added |
+| 3 | development, part 4a | reliability | P3-1: after a compaction had ended the log, a writer without memory waited for ever, because nothing told it that no flush would come | DES-005 Writing to the log, Failure handling | blocking | Fixed: every try of a flush notes that the log ended, with a test |
+| 3 | development, part 4a | reliability | P3-2: when memory ran out before the manifest, each try left a whole new segment on disk until the next start | DES-005 Failure handling; REQ-002 AC11 | blocking | Fixed: an error of any kind before the rename deletes the new files, with a test |
+| 3 | development, part 4a | reliability | P3-3 to P3-5: an unexpected kind of exception at the rename; an entry that failed in the middle could be applied again; a segment stayed open after an error while it was opened | DES-005 Failure handling; REQ-009 AC2 | advisory | Fixed, with tests for the first two |
 
-Round 2 of part 4a also ended with a blocking finding, and the same instruction of smari covers round 3.
+Rounds 2 and 3 of part 4a also ended with blocking findings, and the same instruction of smari covers rounds 3 and 4.
 
 Rounds 2 and 3 of the change of the design ended with blocking findings, which would hand the stage to smari. smari's standing instruction of 2026-12-31 covers it: "If something fails fix it and run a review round on the proposed fix."
 
@@ -432,12 +437,12 @@ To run a failed crash case again, use the command that the failure prints. It se
 
 **Checks of part 4a, 2026-12-31,** on the same machine:
 
-- `gradlew.bat build --rerun-tasks`: 394 tests passed, none failed or skipped; 279 of them are in `storage`, 26 more than after part 3. This was after the fixes of review round 2, like F-4 and P-3 below.
+- `gradlew.bat build --rerun-tasks`: 398 tests passed, none failed or skipped; 283 of them are in `storage`, 30 more than after part 3. This was after the fixes of review round 3, like F-4 and P-3 below.
 - Crash simulator: a program with two compactions and an entry before each of their steps, and one with a flush that ends inside a compaction. It found M-6 and M-10.
 - I-4, before the first review: `storage_model.py` ended with exit code 0. Its four cases have no failure, and it found one in each of the nine broken ones.
 - F-4 on a shard of 1 GiB: 55% less disk space when the deleted half was spread evenly, 50% when it came from some segments. This took 5 to 6 s. The check every 10 minutes can add 600 s.
-- P-3: at 5,000 puts per second, with flushes and a compaction, the slowest of 100,000 `apply` calls took 1.6 ms. The budget for a pause is 5 ms. A full memtable of 64 MiB was flushed in 50 ms at the median and 61 ms at most. The budget is 2 s.
-- Defects were put back one at a time: 12 before the first review, 7 after round 1 and 7 after round 2, two of them for the second time. Tests found 8, 6 and 7 of them at first. The others were found after tests were added or made stronger.
+- P-3: at 5,000 puts per second, with flushes and a compaction, the slowest of 100,000 `apply` calls took 0.8 ms. The highest of the runs on that day was 1.6 ms. The budget for a pause is 5 ms. A full memtable of 64 MiB was flushed in 49 ms at the median and 61 ms at most. The budget is 2 s.
+- Defects were put back one at a time: 12 before the first review, 7 after round 1, 7 after round 2, two of them for the second time, and 5 after round 3. Tests found 8, 6, 7 and 5 of them at first. The others were found after tests were added or made stronger.
 
 **Defects that these tests found,** before the first review, both fixed:
 

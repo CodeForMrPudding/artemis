@@ -65,7 +65,7 @@ final class BlockFile implements AutoCloseable {
                 checksums[i] = list.get(RecordCodec.U32, Integer.BYTES * (long) i);
             }
             return new BlockFile(path, background, file, type, header, checksums);
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException | Error e) {
             try {
                 file.close();
             } catch (IOException second) {

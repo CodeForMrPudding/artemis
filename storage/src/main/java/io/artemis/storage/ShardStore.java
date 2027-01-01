@@ -99,6 +99,8 @@ public final class ShardStore implements AutoCloseable {
     // Guarded by `changing`.
     private Manifest manifest;
     private Throwable dead;
+    /** Why an entry was applied in part. Readers do not see it, and nothing is applied or flushed after it. */
+    private Throwable halfApplied;
 
     // Guarded by `applying`.
     private long logBytes;
@@ -246,7 +248,8 @@ public final class ShardStore implements AutoCloseable {
      * @param first the position of the first entry, at most one after the applied position
      * @return the applied position
      * @throws Damaged when a segment that had to be read is damaged
-     * @throws LogFailed when the log failed, or nobody knows which manifest is on disk. It stays that way
+     * @throws LogFailed when the log failed, nobody knows which manifest is on disk, or memory ran out in the
+     *     middle of an entry. It stays that way
      * @throws IOException when a file could not be opened, no block of the cache came free in time, or the
      *     memtables could not be flushed three times in a row. The entry had no effect, those before it had
      *     theirs, and the same call may be made again
@@ -255,6 +258,9 @@ public final class ShardStore implements AutoCloseable {
         readTogether(first, entries);
         applying.lock();
         try {
+            if (halfApplied != null) {
+                throw new LogFailed("an entry of " + replica + " was applied in part", halfApplied);
+            }
             for (int i = 0; i < entries.size(); i++) {
                 long position = first + i;
                 if (position > shown.position()) {
@@ -299,22 +305,31 @@ public final class ShardStore implements AutoCloseable {
         if (parts.isInRange(record.order())) {
             Memtable active = parts.memtables.getFirst();
             MemorySegment key = record.key();
-            Old old = findOld(parts, record.order(), key, deadline()); // All that can fail comes before any change.
-            RecordView added = null;
-            if (record.kind() != RecordCodec.KIND_DELETE) {
-                added = active.record(active.add(record, position));
-                records++;
-                bytes += record.size();
+            Old old = findOld(parts, record.order(), key, deadline()); // What may fail often comes before any change.
+            try {
+                RecordView added = null;
+                if (record.kind() != RecordCodec.KIND_DELETE) {
+                    added = active.record(active.add(record, position));
+                    records++;
+                    bytes += record.size();
+                }
+                if (old != null) {
+                    markGone(active, old, position);
+                    records--;
+                    bytes -= old.size();
+                }
+                if (added != null || old != null) {
+                    tellIndex(position, added, old == null ? null : key);
+                }
+                shown = before.after(position, entry, records, bytes, parts);
+            } catch (RuntimeException | Error e) {
+                // Too little memory, for example. Applied again, the entry would meet its own traces.
+                halfApplied = e;
+                throw log.fail(e);
             }
-            if (old != null) {
-                markGone(active, old, position);
-                records--;
-                bytes -= old.size();
-            }
-            if (added != null || old != null) {
-                tellIndex(position, added, old == null ? null : key);
-            }
-        } else if (settings.has(Mistake.OUTSIDE_RANGE_COUNTS)) {
+            return;
+        }
+        if (settings.has(Mistake.OUTSIDE_RANGE_COUNTS)) {
             records++;
         }
         shown = before.after(position, entry, records, bytes, parts);
@@ -681,10 +696,11 @@ public final class ShardStore implements AutoCloseable {
             if (now == null || closed || !atOnce && untilNextTry() > 0) {
                 return false;
             }
-            if (dead != null) {
-                throw new LogFailed("a manifest of " + replica + " could not be put in force", dead);
-            }
             try {
+                // Inside, so that whoever waits for a flush learns that none will come.
+                if (dead != null) {
+                    throw new LogFailed("a manifest of " + replica + " could not be put in force", dead);
+                }
                 log.checkNotFailed(); // Otherwise a whole segment would be written for nothing.
                 write(now);
                 failures.set(0);
@@ -755,15 +771,9 @@ public final class ShardStore implements AutoCloseable {
                 written.made().segment().release();
             }
             throw log.fail(e);
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException | Error e) { // The manifest before is still there.
             if (written != null) {
                 discard(written.made());
-            }
-            throw e;
-        } catch (Error e) {
-            // The manifest may have its name already, so the files it lists stay. A start deletes them if not.
-            if (written != null) {
-                written.made().segment().release();
             }
             throw e;
         }
@@ -827,6 +837,7 @@ public final class ShardStore implements AutoCloseable {
         Path directory = segments.resolve(Long.toString(number));
         Disk through = settings.segmentDisk().apply(disk);
         through.createDirectory(directory);
+        Segment segment = null;
         try {
             try (SegmentWriter writer = new SegmentWriter(through, directory, dimension)) {
                 rows.writeTo(writer);
@@ -834,7 +845,7 @@ public final class ShardStore implements AutoCloseable {
             }
             through.syncDirectory(segments);
             // Opened before the manifest names it, so nothing can fail after that.
-            Segment segment = Segment.open(disk, background, shared.cache(), directory, dimension, deadline());
+            segment = Segment.open(disk, background, shared.cache(), directory, dimension, deadline());
             List<Manifest.File> files = new ArrayList<>();
             for (BlockFileType type : List.of(BlockFileType.KEYS, BlockFileType.RECORDS, BlockFileType.VECTORS)) {
                 BlockFile file = segment.file(type);
@@ -842,6 +853,9 @@ public final class ShardStore implements AutoCloseable {
             }
             return new NewSegment(number, directory, segment, List.copyOf(files));
         } catch (IOException | RuntimeException | Error e) {
+            if (segment != null) {
+                segment.release();
+            }
             deleteDirectory(directory);
             throw e;
         }
@@ -1011,14 +1025,9 @@ public final class ShardStore implements AutoCloseable {
                     made.segment().release();
                 }
                 throw log.fail(e);
-            } catch (IOException | RuntimeException e) {
+            } catch (IOException | RuntimeException | Error e) { // The manifest before is still there.
                 if (made != null) {
                     discard(made);
-                }
-                throw e;
-            } catch (Error e) {
-                if (made != null) {
-                    made.segment().release(); // The manifest may have its name already, so the files stay.
                 }
                 throw e;
             }

@@ -40,8 +40,8 @@ final class VersionedFile {
      * loss. When it throws, the file has the old or the new content, and nothing says which.
      *
      * @throws NotOpened when its temporary file could not be made; then the old content is still there
-     * @throws NameUnsure when it failed after the content was written, so either version may be there. Any other
-     *     error leaves the old one
+     * @throws NameUnsure when it failed after the content was written, so either version may be there. Whatever
+     *     else is thrown, an {@link Error} too, leaves the old one
      * @throws IllegalArgumentException when the content is larger than its kind allows
      */
     static void replace(Disk disk, Path path, Kind kind, byte[] content, Set<Mistake> mistakes) throws IOException {
@@ -62,21 +62,25 @@ final class VersionedFile {
                 file.sync();
             }
         }
+        // Made before, because there may be no memory for it when it is needed.
+        NameUnsure unsure = new NameUnsure("the new " + path.getFileName()
+                + " may or may not have replaced the old one");
         try {
             disk.rename(unfinished, path);
             if (!mistakes.contains(Mistake.NO_DIRECTORY_SYNC)) {
                 disk.syncDirectory(path.getParent());
             }
-        } catch (IOException e) {
-            throw new NameUnsure("the new " + path.getFileName() + " may or may not have replaced the old one", e);
+        } catch (IOException | RuntimeException | Error e) {
+            unsure.initCause(e);
+            throw unsure;
         }
     }
 
     /** Thrown when a rename or the sync after it failed, so nobody knows which version is on disk. */
     static final class NameUnsure extends IOException {
 
-        NameUnsure(String message, Throwable cause) {
-            super(message, cause);
+        NameUnsure(String message) {
+            super(message);
         }
     }
 

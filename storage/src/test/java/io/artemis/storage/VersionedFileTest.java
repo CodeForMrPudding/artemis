@@ -148,8 +148,8 @@ class VersionedFileTest {
             try {
                 log.writeState(content(1_100, 2));
                 done = true;
-            } catch (ModelDisk.Stopped e) {
-                // Looked at below.
+            } catch (ModelDisk.Stopped | LogFailed e) { // At the rename and after it, every error ends the log.
+                assertTrue(fixture.model().isStopped());
             }
             for (BitSet kept : ModelDisk.combinations(fixture.model().openChoices(), 1_000, new Random(stop))) {
                 byte[] state = fixture.on(fixture.model().afterPowerLoss(kept)).open().readState();

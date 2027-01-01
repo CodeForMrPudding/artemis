@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import java.io.IOException;
+import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.HashSet;
@@ -466,6 +468,131 @@ class CompactionTest {
             assertThrows(LogFailed.class, fixture.log::close);
             assertEquals(0, fixture.model().openFiles());
         }
+    }
+
+    @Test
+    void anErrorBeforeTheManifestLeavesNoFiles() throws Exception {
+        // TST-005 I-1, REQ-002 AC11: each try would leave a whole segment otherwise
+        StoreFixture fixture = StoreFixture.inMemory(7).compacting().start();
+        for (int i = 0; i < 4; i++) {
+            fixture.write(true, puts(i * 50, i * 50 + 60, i));
+            fixture.store.flush();
+        }
+        int files = fixture.model().openFiles();
+        int[] left = {0};
+        int[] errors = {0};
+        fixture.model().failNext(1, (op, path) -> {
+            if (op == ModelDisk.Op.CREATE && path.getFileName().toString().startsWith("manifest") && left[0]-- > 0) {
+                errors[0]++;
+                throw new OutOfMemoryError("of the test");
+            }
+            return false;
+        });
+        left[0] = 3;
+        fixture.clock().run();
+        fixture.clock().advance(21 * SECOND);
+        assertEquals(3, errors[0]);
+        assertEquals(List.of("1", "2", "3", "4"), segments(fixture));
+        assertEquals(files, fixture.model().openFiles());
+        fixture.write(true, List.of(delete(2)));
+        left[0] = 1;
+        assertThrows(OutOfMemoryError.class, fixture.store::flush); // Without a segment, and the next with one:
+        fixture.write(true, List.of(put(3, 9)));
+        fixture.store.flush();
+        fixture.write(true, List.of(put(4, 9)));
+        left[0] = 1;
+        assertThrows(OutOfMemoryError.class, fixture.store::flush);
+        assertEquals(5, segments(fixture).size());
+        fixture.clock().advance(11 * SECOND);
+        assertEquals(segments(fixture), manifest(fixture).segments().stream().map(s -> Long.toString(s.number()))
+                .sorted().toList());
+        assertNull(fixture.difference());
+        fixture.close();
+    }
+
+    @Test
+    void anyFailureOfTheRenameKeepsTheFilesOfBothManifests() throws Exception {
+        // TST-005 I-1, DES-005 Failure handling: an exception of any kind, before and after the rename
+        for (ModelDisk.Op failing : List.of(ModelDisk.Op.RENAME, ModelDisk.Op.SYNC_DIRECTORY)) {
+            for (boolean error : new boolean[]{true, false}) {
+                StoreFixture fixture = StoreFixture.inMemory(7).compacting().start();
+                for (int i = 0; i < 4; i++) {
+                    fixture.write(true, puts(i * 50, i * 50 + 60, i));
+                    fixture.store.flush();
+                }
+                fixture.model().failNext(1, (op, path) -> {
+                    if (op == failing && (path.equals(StoreFixture.MANIFEST) || path.equals(StoreFixture.REPLICA))) {
+                        if (error) {
+                            throw new OutOfMemoryError("of the test");
+                        }
+                        throw new IllegalStateException("of the test");
+                    }
+                    return false;
+                });
+                fixture.clock().run();
+                assertEquals(5, segments(fixture).size());
+                assertThrows(LogFailed.class, fixture.log::checkNotFailed);
+                assertNull(fixture.difference());
+                for (ModelDisk disk : afterStops(fixture)) {
+                    StoreFixture next = fixture.on(disk).start();
+                    assertNull(next.difference(), failing + " " + error);
+                    next.close();
+                }
+                fixture.store.close();
+            }
+        }
+    }
+
+    @Test
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void noWriterWaitsForMemoryAfterACompactionEndedTheLog() throws Exception {
+        // TST-005 U-28, I-1, DES-005 Failure handling
+        StoreFixture fixture = StoreFixture.inMemory(7).compacting()
+                .with(Mistake.NO_MEMORY_AFTER_MANIFEST_OF_COMPACTION);
+        fixture.memory = new MemtableMemory(Arena.ofAuto(), 4L << 20); // Two pieces.
+        fixture.start();
+        for (int i = 0; i < 4; i++) {
+            fixture.write(true, puts(i * 50, i * 50 + 60, i));
+            fixture.store.flush();
+        }
+        fixture.clock().run();
+        fixture.clock().mostPaused = SECOND;
+        long first = fixture.store.position() + 1;
+        List<AppliedEntry> many = StoreFixture.applied(first, puts(1_000, 60_000, 1));
+        assertThrows(LogFailed.class, () -> fixture.store.apply(first, many));
+        assertTrue(fixture.store.position() > first, "some found room");
+        fixture.store.close();
+    }
+
+    @Test
+    void anEntryThatWasAppliedInPartEndsTheLog() throws Exception {
+        // TST-005 I-1, REQ-009 AC2: applied again, it would count the record it replaced twice
+        StoreFixture fixture = StoreFixture.inMemory(7).compacting();
+        boolean[] broken = {false};
+        fixture.index = new ShardIndex() {
+            @Override
+            public void applied(long position, RecordView added, MemorySegment goneKey) {
+                if (broken[0]) {
+                    throw new InternalError("of the test"); // The test run itself would end with one for memory.
+                }
+            }
+        };
+        fixture.start();
+        fixture.write(true, puts(0, 50, 1));
+        fixture.store.flush();
+        broken[0] = true;
+        assertThrows(LogFailed.class, () -> fixture.write(true, List.of(delete(1))));
+        broken[0] = false;
+        assertEquals(50, fixture.store.position());
+        assertNull(fixture.difference(), "readers do not see it");
+        assertThrows(LogFailed.class, () -> fixture.store.apply(51, StoreFixture.applied(51, List.of(delete(1)))));
+        for (ModelDisk disk : afterStops(fixture)) {
+            StoreFixture next = fixture.on(disk).start();
+            assertEquals(51, next.store.position());
+            assertNull(next.difference());
+            next.close();
+        }
+        fixture.store.close();
     }
 
     @Test
