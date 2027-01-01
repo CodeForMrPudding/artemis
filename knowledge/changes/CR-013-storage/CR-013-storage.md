@@ -99,13 +99,14 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 | 5 | Opening a replica, and what was found | `Replica.java`, `ReplicaReport.java`, `ShardLog.java` | U-12b; the process kill of F-1 | as above |
 | 6 | Crashes, failing disks and the mistakes that must be found | `Mistake.java`; `StoreCrashRun.java` and `StoreFixture.java` in the tests | C-1 to C-10, C-18, C-20; I-1, I-3, I-6; M-1 to M-4, M-9 | as above |
 
-**Part 4** comes as three merge requests (proposed), because it is larger than the others:
+**Part 4** comes as four merge requests (proposed), because it is larger than the others. Part 4c was split in two when it began:
 
 | Request | What it builds | Cases |
 |---|---|---|
 | 4a | Compaction | U-21, U-22, C-11, M-6, M-10, F-4; compactions in U-13, U-15, U-16, U-24, U-25, I-1 and I-3; I-4; P-3 |
 | 4b | Split, snapshots, `clear` | U-19, U-20, U-32; C-12 to C-15, C-17; M-7; S-2, S-3; P-4 |
-| 4c | `Storage`, disk space, the check in the background, metrics, `checkpointFile`, and the code for the change of the design. Also the memory of a store whose log ended (P4-3) | All others |
+| 4c | `Storage` with its directories and its lock, disk space, the shares of memory, and the code for the change of the design. Also the memory of a store whose log ended (P4-3) | U-28, U-31, U-34 to U-37, C-16, C-18 to C-20c, I-1 and I-6 for these, UC-1 |
+| 4d | The check in the background, metrics, `checkpointFile`, the log line for damage, and `StorageEngine` removed | U-30, F-2, F-3, I-8, S-5, P-1, P-2, P-5 to P-7, and all others |
 
 **Part 4a,** on branch `cr-013-storage-node`:
 
@@ -236,8 +237,7 @@ Those of part 4b:
 - (smari) F-1 with a power cut and S-4 need a Linux machine. Which one can be used?
 - (smari) The notice is an interface that `storage` declares and `replication` implements. ARCH-001 lists such interfaces. Should its table get the row at its next change (proposed)?
 - (smari) When memory runs out in the middle of an entry, or between a manifest and the change for readers, the log of the shard ends. `replication` then fills the replica again. Should DES-005 get a row for both cases at its next change (proposed)?
-- (smari) Three rows of the Operations table of DES-005 differ from what is built. `clear` needs the collection, the dimension and the range, because the manifest may be damaged. `clear` and `finish` give back a new replica. `split` gives none when the second one was there. Should the table say so at the next change of DES-005 (proposed)?
-- (smari) Should a later change protect the block cache also against a member that forges a file's id and checksum (proposed: no, because of ARCH-001, Security)?
+- Settled on 2026-12-31, after part 4b (Approvals): its choices are accepted. The Operations table of DES-005 names, at its next change, the inputs of `clear`, the new replica that `clear` and `finish` give back, and that `split` may give none. The block cache gets no protection against a member that forges a file's id and checksum.
 - Settled on 2026-12-31 (Approvals): the choices of part 3; `apply` gives up after 10 s without memory; `writeState` still tries after the log failed. The code follows with part 4c.
 - Settled by the approval of DES-005 and TST-005 on 2026-12-31: the choices of parts 1 and 2, the notice when a log fails, `writeState` after `close`, and the closing of an opening that failed. smari merged parts 1 to 4a as merge requests of their own, so 4b and 4c follow in the same way.
 
@@ -377,6 +377,7 @@ Rounds 2 and 3 of the change of the design ended with blocking findings, which w
 |---|---|---|---|---|
 | development, part 3 | Its choices inside the design, and two changes of DES-005: `apply` gives up after 10 s without memory, and `writeState` still tries after the log failed | smari | 2026-12-31 | in conversation: "I accept all four recs, merged 20", answering a list that named them. The new texts of DES-005 and TST-005 are not approved by this |
 | pre-development, change of the design | DES-005 and TST-005, with the three new additions and the written-down choices of parts 1 and 2 | smari | 2026-12-31 | in conversation: "I approve DES-005 and TST-005, continue", answering the question that named them. smari also merged pull requests #22 and #23 |
+| development, part 4b | Its choices inside the design; an update of the Operations table at the next change of DES-005; no protection of the block cache against a forging member | smari | 2026-12-31 | in conversation: "I accept all three recs, merged 24, continue", answering the three questions of the report |
 
 ## Hand-off
 
