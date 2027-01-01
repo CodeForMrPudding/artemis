@@ -89,6 +89,11 @@ final class OpenFiles implements Disk {
     }
 
     @Override
+    public void link(Path file, Path name) throws IOException {
+        disk.link(file, name);
+    }
+
+    @Override
     public void delete(Path file) throws IOException {
         disk.delete(file);
     }

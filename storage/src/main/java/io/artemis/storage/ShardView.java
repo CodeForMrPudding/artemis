@@ -319,6 +319,31 @@ public final class ShardView implements AutoCloseable {
         return new ShardStore.Usage(records, bytes);
     }
 
+    /** Takes the {@code order} and the size of one record. */
+    interface SizeUser {
+        void use(long order, long size);
+    }
+
+    /** Gives the size of each record between two values of {@code order}, both included, in no order. */
+    void eachSize(long low, long high, SizeUser user) throws IOException {
+        for (Iterable<RecordView> memtable : memtables()) {
+            for (RecordView record : memtable) {
+                if (Long.compareUnsigned(record.order(), low) >= 0 && Long.compareUnsigned(record.order(), high) <= 0) {
+                    user.use(record.order(), record.size());
+                }
+            }
+        }
+        for (StoreParts.Part part : parts.segments) {
+            SegmentReader reader = new SegmentReader(part.segment(), deadline);
+            long end = Math.min(part.endRow(), reader.endOf(high));
+            for (long row = Math.max(part.firstRow(), reader.firstFrom(low)); row < end; row++) {
+                if (parts.isVisible(part, row, position)) {
+                    user.use(reader.order(row), reader.sizeFromKeys(row));
+                }
+            }
+        }
+    }
+
     @Override
     public void close() {
         if (closed.compareAndSet(false, true)) {

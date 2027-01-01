@@ -85,6 +85,11 @@ final class Compactor {
         queue.awaitEnd(this);
     }
 
+    /** The same without waiting for the job that runs. */
+    void stopSoon() {
+        stopped = true;
+    }
+
     boolean isStopped() {
         return stopped;
     }
@@ -185,7 +190,8 @@ final class Compactor {
         return new CompactionRules.Facts(part.number(), part.diskBytes(), all, wasted, end - first - goneRows);
     }
 
-    private static SegmentReader direct(Segment segment, Arena arena) {
+    /** A reader past the cache. */
+    static SegmentReader direct(Segment segment, Arena arena) {
         return new SegmentReader(segment, new DirectBlocks(segment.file(BlockFileType.KEYS), arena),
                 new DirectBlocks(segment.file(BlockFileType.RECORDS), arena),
                 new DirectBlocks(segment.file(BlockFileType.VECTORS), arena));
@@ -204,6 +210,16 @@ final class Compactor {
 
         private void set(long row, int number) {
             numbers.setAtIndex(NUMBER, row, number);
+        }
+
+        /** The row after the new number of the last one before this row that was copied, or {@code otherwise}. */
+        int endBefore(long row, int otherwise) {
+            for (long at = row - 1; at >= 0; at--) {
+                if (of(at) >= 0) {
+                    return of(at) + 1;
+                }
+            }
+            return otherwise;
         }
 
         /** The new number of the first row from this one on that was copied, or {@code otherwise}. */

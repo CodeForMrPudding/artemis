@@ -35,8 +35,14 @@ interface Disk {
     /** Creates one directory; the one above must exist. */
     void createDirectory(Path directory) throws IOException;
 
-    /** Gives a file another name in one step, and replaces a file that has it. */
+    /**
+     * Gives a file another name in one step, and replaces a file that has it. A directory moves with everything
+     * in it, and only to a name that is free. No file in it may be open, because Windows refuses that.
+     */
     void rename(Path from, Path to) throws IOException;
+
+    /** Gives a file one more name. Its content stays until the last of its names is deleted. */
+    void link(Path file, Path name) throws IOException;
 
     /** Deletes a file or an empty directory. */
     void delete(Path file) throws IOException;

@@ -124,15 +124,56 @@ final class BlockFile implements AutoCloseable {
      */
     void read(int block, MemorySegment target) throws IOException {
         MemorySegment bytes = target.asSlice(0, length(block));
-        try {
-            CheckedRead.fill(file, path, background, bytes, offset(block));
-        } catch (NoSuchFileException e) {
-            throw new Damaged(path, offset(block), "the file is missing", e);
-        }
+        fill(bytes, offset(block));
         if (!matches(block, bytes)) {
             throw new Damaged(path, offset(block), "the checksum of block " + block + " does not match");
         }
         target.asSlice(bytes.byteSize()).fill((byte) 0);
+    }
+
+    /**
+     * Reads bytes of the file as they are on disk, the header and the list too. Each part is checked first.
+     *
+     * @param offset a place in the file before its end
+     * @param buffer room for one block
+     * @return how many bytes it read, at least one. They end with their block, the header or the list
+     * @throws Damaged when they are not what was written
+     */
+    int readRaw(long offset, MemorySegment target, MemorySegment buffer) throws IOException {
+        long inContent = offset - BlockFormat.HEADER;
+        if (inContent < 0) {
+            MemorySegment header = buffer.asSlice(0, BlockFormat.HEADER);
+            fill(header, 0);
+            if (BlockFormat.decodeHeader(header, path, type, fileSize()).checksum() != checksum) {
+                throw new Damaged(path, 0, "the header is not the one that was there when the file was opened");
+            }
+            return copy(header, offset, target);
+        }
+        if (inContent < contentSize) {
+            int block = (int) (inContent / BlockFormat.BLOCK);
+            read(block, buffer);
+            return copy(buffer.asSlice(0, length(block)), inContent % BlockFormat.BLOCK, target);
+        }
+        int first = (int) ((inContent - contentSize) / Integer.BYTES);
+        int count = Math.min(checksums.length - first, BlockFormat.BLOCK / Integer.BYTES);
+        for (int i = 0; i < count; i++) {
+            buffer.set(RecordCodec.U32, Integer.BYTES * (long) i, checksums[first + i]);
+        }
+        return copy(buffer.asSlice(0, Integer.BYTES * (long) count), (inContent - contentSize) % Integer.BYTES, target);
+    }
+
+    private static int copy(MemorySegment from, long offset, MemorySegment target) {
+        int length = (int) Math.min(from.byteSize() - offset, target.byteSize());
+        MemorySegment.copy(from, offset, target, 0, length);
+        return length;
+    }
+
+    private void fill(MemorySegment bytes, long offset) throws IOException {
+        try {
+            CheckedRead.fill(file, path, background, bytes, offset);
+        } catch (NoSuchFileException e) {
+            throw new Damaged(path, offset, "the file is missing", e);
+        }
     }
 
     /** Reads following blocks with one read and checks none of them. Whether all of it could be read. */

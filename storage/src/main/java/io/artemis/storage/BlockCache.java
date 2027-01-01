@@ -41,10 +41,13 @@ class BlockCache {
         /** For each block, its place plus 1, or 0. */
         private final AtomicIntegerArray places;
         private final FileId id;
+        /** The checksum of the file's header, which stands for its content. */
+        private final int checksum;
         private int users;
 
-        private Table(FileId id, int blocks) {
+        private Table(FileId id, int checksum, int blocks) {
             this.id = id;
+            this.checksum = checksum;
             this.places = new AtomicIntegerArray(blocks);
         }
     }
@@ -130,13 +133,23 @@ class BlockCache {
 
     // ---- Files ----
 
-    /** Makes room in the table for a file. Every call needs one {@link #remove}. */
-    Table add(BlockFile file) {
-        return files.compute(file.id(), (id, table) -> {
-            Table result = table == null ? new Table(id, file.blocks()) : table;
+    /**
+     * Makes room in the table for a file. Every call needs one {@link #remove}.
+     *
+     * @throws Damaged when a file with other content is there under the same id. Ids are random, so no honest
+     *     node makes such a file, but one from another node is not trusted
+     */
+    Table add(BlockFile file) throws Damaged {
+        Table added = files.compute(file.id(), (id, table) -> {
+            Table result = table == null ? new Table(id, file.checksum(), file.blocks()) : table;
             result.users++;
             return result;
         });
+        if (added.checksum != file.checksum() || added.places.length() != file.blocks()) {
+            remove(added);
+            throw new Damaged(file.path(), 0, "another file has its id");
+        }
+        return added;
     }
 
     /** Forgets a file. When no other file has its id, its blocks are free at once. No block may be held. */

@@ -57,7 +57,7 @@ class BlockCacheTest {
         return BlockFile.open(disk, background, path, type);
     }
 
-    private BlockReader reader(BlockCache cache, BlockFile file, long waitNanos) {
+    private BlockReader reader(BlockCache cache, BlockFile file, long waitNanos) throws Damaged {
         return new BlockReader(cache, cache.add(file), file, background, background.nanoTime() + waitNanos);
     }
 

@@ -4,7 +4,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
+import java.util.List;
 
 /** Files that nothing needs any more. */
 final class Leftover {
@@ -26,5 +29,23 @@ final class Leftover {
         } catch (IOException e) {
             LOG.warn("The file {} could not be deleted. It stays until the next start.", file, e);
         }
+    }
+
+    /** The same for a directory with everything in it. */
+    static void deleteTree(Disk disk, Path directory) {
+        List<String> names;
+        try {
+            if (!disk.exists(directory)) {
+                return;
+            }
+            names = disk.list(directory);
+        } catch (NotDirectoryException | NoSuchFileException e) {
+            names = List.of(); // It is a file.
+        } catch (IOException e) {
+            LOG.warn("The directory {} could not be read to delete it. It stays until the next start.", directory, e);
+            return;
+        }
+        names.forEach(name -> deleteTree(disk, directory.resolve(name)));
+        delete(disk, directory);
     }
 }

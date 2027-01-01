@@ -2,12 +2,16 @@ package io.artemis.storage;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 
 /**
  * One segment on disk: its three files, open and checked but for their blocks. The files stay open until the
  * last user lets the segment go. Safe for any number of threads.
  */
 final class Segment extends Counted {
+
+    /** The files of every segment, in the order of their numbers. */
+    static final List<BlockFileType> TYPES = List.of(BlockFileType.KEYS, BlockFileType.RECORDS, BlockFileType.VECTORS);
 
     private final BlockCache cache;
     private final Background background;
@@ -20,14 +24,15 @@ final class Segment extends Counted {
     private volatile Runnable afterwards = () -> {
     };
 
-    private Segment(BlockCache cache, Background background, int dimension, BlockFile[] opened) {
+    private Segment(BlockCache cache, Background background, int dimension, BlockFile[] opened,
+                    BlockCache.Table[] added) {
         this.cache = cache;
         this.background = background;
         this.dimension = dimension;
         this.rows = opened[0].contentSize() / (2 * Long.BYTES);
         for (int i = 0; i < files.length; i++) {
             files[i] = opened[i];
-            tables[i] = cache.add(opened[i]);
+            tables[i] = added[i];
         }
     }
 
@@ -41,12 +46,13 @@ final class Segment extends Counted {
      */
     static Segment open(Disk disk, Background background, BlockCache cache, Path directory, int dimension,
                         long deadline) throws IOException {
-        BlockFileType[] types = {BlockFileType.KEYS, BlockFileType.RECORDS, BlockFileType.VECTORS};
-        BlockFile[] opened = new BlockFile[types.length];
+        BlockFile[] opened = new BlockFile[TYPES.size()];
+        BlockCache.Table[] added = new BlockCache.Table[opened.length];
         Segment segment = null;
         try {
-            for (int i = 0; i < types.length; i++) {
-                opened[i] = BlockFile.open(disk, background, directory.resolve(types[i].fileName()), types[i]);
+            for (int i = 0; i < opened.length; i++) {
+                BlockFileType type = TYPES.get(i);
+                opened[i] = BlockFile.open(disk, background, directory.resolve(type.fileName()), type);
             }
             long keySize = opened[0].contentSize();
             if (keySize % (2 * Long.BYTES) != 0) {
@@ -57,13 +63,21 @@ final class Segment extends Counted {
                 throw new Damaged(opened[2].path(), 40, "its size does not fit " + rows + " rows of " + dimension
                         + " dimensions");
             }
-            segment = new Segment(cache, background, dimension, opened);
+            for (int i = 0; i < opened.length; i++) {
+                added[i] = cache.add(opened[i]);
+            }
+            segment = new Segment(cache, background, dimension, opened, added);
             segment.readEnds(deadline);
             return segment;
         } catch (IOException | RuntimeException | Error e) {
             if (segment != null) {
                 segment.release();
             } else {
+                for (BlockCache.Table table : added) {
+                    if (table != null) {
+                        cache.remove(table);
+                    }
+                }
                 closeAll(opened);
             }
             throw e;

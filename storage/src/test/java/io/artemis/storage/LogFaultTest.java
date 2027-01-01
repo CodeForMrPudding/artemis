@@ -253,7 +253,7 @@ class LogFaultTest {
             }
             System.out.println("I-1: each of " + (n - 1) + " operations failed " + times + " times: " + counts);
             for (ModelDisk.Op op : ModelDisk.Op.values()) {
-                assertTrue(op == ModelDisk.Op.CREATE_DIRECTORY || counts.getOrDefault(op, 0) > 0, op + " never failed");
+                assertTrue(op == ModelDisk.Op.CREATE_DIRECTORY || op == ModelDisk.Op.LINK || counts.getOrDefault(op, 0) > 0, op + " never failed");
             }
         }
     }

@@ -65,6 +65,11 @@ final class SystemDisk implements Disk {
     }
 
     @Override
+    public void link(Path file, Path name) throws IOException {
+        Files.createLink(name, file);
+    }
+
+    @Override
     public void delete(Path file) throws IOException {
         Files.delete(file);
     }

@@ -31,7 +31,7 @@ final class ModelDisk implements Disk {
 
     static final int SECTOR = 512;
 
-    enum Op { CREATE, OPEN, READ, WRITE, SYNC, RENAME, DELETE, SYNC_DIRECTORY, CREATE_DIRECTORY }
+    enum Op { CREATE, OPEN, READ, WRITE, SYNC, RENAME, DELETE, LINK, SYNC_DIRECTORY, CREATE_DIRECTORY }
 
     /** One step that changed the disk or synced it, for tests that stop at a certain one. */
     record Step(Op op, Path path) {
@@ -61,6 +61,19 @@ final class ModelDisk implements Disk {
         final Set<Long> dropped = new HashSet<>();
         long syncedSize;
         long size;
+        /** The names in a directory, and null for a file. */
+        final Map<String, Node> names;
+        /** The names that a directory sync covered. */
+        final Map<String, Node> syncedNames;
+
+        private Node(boolean isDirectory) {
+            names = isDirectory ? new java.util.TreeMap<>() : null;
+            syncedNames = isDirectory ? new java.util.TreeMap<>() : null;
+        }
+
+        boolean isDirectory() {
+            return names != null;
+        }
 
         byte[] sector(long number) {
             byte[] bytes = unsynced.get(number);
@@ -68,38 +81,89 @@ final class ModelDisk implements Disk {
         }
     }
 
-    /** A change of names that no directory sync covered yet. {@code node} is null for a deletion. */
-    private record NameChange(Path directory, Path removed, Path added, Node node) {
+    /**
+     * A change of names that no directory sync covered yet. Null stands for a name that is not there. A move to
+     * another directory reaches the disk with the sync of that one.
+     */
+    private record NameChange(Node from, String removed, Node to, String added, Node node) {
 
-        void applyTo(Map<Path, Node> names) {
+        void applyTo(java.util.function.Function<Node, Map<String, Node>> names) {
             if (removed != null) {
-                names.remove(removed);
+                names.apply(from).remove(removed);
             }
             if (added != null) {
-                names.put(added, node);
+                names.apply(to).put(added, node);
             }
+        }
+
+        NameChange in(Map<Node, Node> copies) {
+            return new NameChange(copies.get(from), removed, copies.get(to), added, copies.get(node));
         }
     }
 
-    /** Stands for a directory among the names. */
-    private final Node directory = new Node();
-
-    private final Map<Path, Node> names = new HashMap<>();
-    private final Map<Path, Node> syncedNames = new HashMap<>();
+    /** What all paths begin in. */
+    private final Node root = new Node(true);
     private final List<NameChange> pending = new ArrayList<>();
     private final List<Step> steps = new ArrayList<>();
     private final List<Fault> faults = new ArrayList<>();
     private int stopAt = Integer.MAX_VALUE;
     private boolean stopped;
     private long capacity = Long.MAX_VALUE;
-    private int openFiles;
+    private final Set<ModelFile> open = new HashSet<>();
     private final java.util.concurrent.atomic.AtomicLong memoryTaken = new java.util.concurrent.atomic.AtomicLong();
 
     /** Makes a directory that is on the disk already. */
     synchronized ModelDisk with(Path path) {
-        names.put(path, directory);
-        syncedNames.put(path, directory);
+        Node at = root;
+        for (String name : parts(path)) {
+            Node next = at.names.get(name);
+            if (next == null) {
+                next = new Node(true);
+                at.names.put(name, next);
+                at.syncedNames.put(name, next);
+            }
+            at = next;
+        }
         return this;
+    }
+
+    private static List<String> parts(Path path) {
+        List<String> parts = new ArrayList<>();
+        if (path.getRoot() != null) {
+            parts.add(path.getRoot().toString());
+        }
+        path.forEach(part -> parts.add(part.toString()));
+        return parts;
+    }
+
+    /** What has this name, or null. */
+    private Node at(Path path) {
+        Node at = root;
+        if (path != null) {
+            for (String name : parts(path)) {
+                at = at == null || !at.isDirectory() ? null : at.names.get(name);
+            }
+        }
+        return at;
+    }
+
+    private Node directoryAt(Path path) throws NoSuchFileException {
+        Node node = at(path);
+        if (node == null || !node.isDirectory()) {
+            throw new NoSuchFileException(String.valueOf(path));
+        }
+        return node;
+    }
+
+    /** All that lies below a directory, with its paths, now or after the syncs. */
+    private static void walk(Node directory, Path above, boolean synced, java.util.function.BiConsumer<Path, Node> user) {
+        (synced ? directory.syncedNames : directory.names).forEach((name, node) -> {
+            Path path = above == null ? Path.of(name) : above.resolve(name);
+            user.accept(path, node);
+            if (node.isDirectory()) {
+                walk(node, path, synced, user);
+            }
+        });
     }
 
     // ---- What tests set ----
@@ -129,7 +193,7 @@ final class ModelDisk implements Disk {
 
     /** Files that were opened or created and not closed. */
     synchronized int openFiles() {
-        return openFiles;
+        return open.size();
     }
 
     /** All bytes taken so far from {@link #memory}, also those given back. */
@@ -160,11 +224,13 @@ final class ModelDisk implements Disk {
     }
 
     synchronized long used() {
-        return new HashSet<>(names.values()).stream().mapToLong(node -> node.size).sum();
+        Set<Node> all = new HashSet<>();
+        walk(root, null, false, (path, node) -> all.add(node));
+        return all.stream().mapToLong(node -> node.size).sum();
     }
 
     synchronized byte[] content(Path path) {
-        Node node = names.get(path);
+        Node node = at(path);
         byte[] bytes = new byte[Math.toIntExact(node.size)];
         for (long sector = 0; sector * SECTOR < node.size; sector++) {
             byte[] from = node.sector(sector);
@@ -178,7 +244,7 @@ final class ModelDisk implements Disk {
 
     /** Replaces a file by these bytes, synced, as damage would. */
     synchronized void put(Path path, byte[] bytes) {
-        Node node = new Node();
+        Node node = new Node(false);
         node.size = bytes.length;
         node.syncedSize = bytes.length;
         for (long sector = 0; sector * SECTOR < bytes.length; sector++) {
@@ -187,17 +253,24 @@ final class ModelDisk implements Disk {
                     (int) Math.min(SECTOR, bytes.length - sector * SECTOR));
             node.synced.put(sector, part);
         }
-        names.put(path, node);
-        syncedNames.put(path, node);
+        String name = path.getFileName().toString();
+        at(path.getParent()).names.put(name, node);
+        at(path.getParent()).syncedNames.put(name, node);
     }
 
     synchronized void remove(Path path) {
-        names.remove(path);
-        syncedNames.remove(path);
+        at(path.getParent()).names.remove(path.getFileName().toString());
+        at(path.getParent()).syncedNames.remove(path.getFileName().toString());
     }
 
     synchronized List<Path> files() {
-        return names.entrySet().stream().filter(e -> e.getValue() != directory).map(Map.Entry::getKey).sorted().toList();
+        List<Path> files = new ArrayList<>();
+        walk(root, null, false, (path, node) -> {
+            if (!node.isDirectory()) {
+                files.add(path);
+            }
+        });
+        return files.stream().sorted().toList();
     }
 
     // ---- What a stop leaves ----
@@ -211,40 +284,55 @@ final class ModelDisk implements Disk {
         return count;
     }
 
-    /** The nodes any name may lead to, in an order that is the same in each run. */
+    /** All that a name may lead to, in an order that is the same in each run. */
     private Set<Node> nodes() {
         Set<Node> nodes = new java.util.LinkedHashSet<>();
-        Map<Path, Node> all = new java.util.TreeMap<>(syncedNames);
-        nodes.addAll(all.values());
-        pending.stream().filter(change -> change.node() != null).forEach(change -> nodes.add(change.node()));
-        nodes.remove(directory);
+        collect(root, nodes);
+        for (NameChange change : pending) {
+            collect(change.from(), nodes);
+            collect(change.to(), nodes);
+            collect(change.node(), nodes);
+        }
         return nodes;
+    }
+
+    private static void collect(Node node, Set<Node> nodes) {
+        if (node != null && nodes.add(node) && node.isDirectory()) {
+            node.syncedNames.values().forEach(inside -> collect(inside, nodes));
+            node.names.values().forEach(inside -> collect(inside, nodes));
+        }
+    }
+
+    /** A copy of each, still without names. */
+    private static Map<Node, Node> copies(Set<Node> nodes, ModelDisk to) {
+        Map<Node, Node> copies = new java.util.LinkedHashMap<>();
+        for (Node node : nodes) {
+            Node copy = copies.isEmpty() ? to.root : new Node(node.isDirectory());
+            copy.synced.putAll(node.synced);
+            copy.syncedSize = node.syncedSize;
+            copies.put(node, copy);
+        }
+        return copies;
     }
 
     /** The disk after a power loss now, where {@code kept} says which of the {@link #openChoices} came through. */
     synchronized ModelDisk afterPowerLoss(BitSet kept) {
         ModelDisk after = new ModelDisk();
-        Map<Path, Node> left = new HashMap<>(syncedNames);
+        Map<Node, Node> copies = copies(nodes(), after);
+        copies.forEach((node, copy) -> {
+            if (node.isDirectory()) {
+                node.syncedNames.forEach((name, inside) -> copy.names.put(name, copies.get(inside)));
+            }
+        });
         int choice = 0;
         for (NameChange change : pending) {
             if (kept.get(choice++)) {
-                change.applyTo(left);
+                change.in(copies).applyTo(node -> node.names);
             }
         }
-        // What lies in a directory that did not come through is gone with it.
-        Set<Path> gone = new java.util.HashSet<>(names.keySet());
-        gone.addAll(syncedNames.keySet());
-        pending.forEach(change -> gone.add(change.directory()));
-        gone.removeAll(left.keySet());
-        while (left.keySet().removeIf(path -> gone.contains(path.getParent()) && gone.add(path))) {
-            // Again, for what lay in a directory that was just taken away.
-        }
-        Map<Node, Node> copies = new HashMap<>();
-        copies.put(directory, after.directory);
-        for (Node node : nodes()) {
-            Node copy = new Node();
-            copy.synced.putAll(node.synced);
-            copy.syncedSize = node.syncedSize;
+        for (Map.Entry<Node, Node> entry : copies.entrySet()) {
+            Node node = entry.getKey();
+            Node copy = entry.getValue();
             if (node.size != node.syncedSize && kept.get(choice++)) {
                 copy.syncedSize = node.size;
             }
@@ -254,35 +342,27 @@ final class ModelDisk implements Disk {
                 }
             }
             copy.size = copy.syncedSize;
-            copies.put(node, copy);
+            if (node.isDirectory()) {
+                copy.syncedNames.putAll(copy.names);
+            }
         }
-        left.forEach((path, node) -> {
-            after.names.put(path, copies.get(node));
-            after.syncedNames.put(path, copies.get(node));
-        });
         return after;
     }
 
     /** The disk after the end of the process alone: nothing written is lost, but nothing more is synced. */
     synchronized ModelDisk afterKill() {
         ModelDisk after = new ModelDisk();
-        Map<Node, Node> copies = new HashMap<>();
-        copies.put(directory, after.directory);
-        for (Node node : nodes()) {
-            Node copy = new Node();
-            copy.synced.putAll(node.synced);
+        Map<Node, Node> copies = copies(nodes(), after);
+        copies.forEach((node, copy) -> {
             copy.unsynced.putAll(node.unsynced); // A write replaces these bytes and never changes them.
             copy.dropped.addAll(node.dropped);
-            copy.syncedSize = node.syncedSize;
             copy.size = node.size;
-            copies.put(node, copy);
-        }
-        names.forEach((path, node) -> after.names.put(path, copies.get(node)));
-        syncedNames.forEach((path, node) -> after.syncedNames.put(path, copies.get(node)));
-        for (NameChange change : pending) {
-            after.pending.add(new NameChange(change.directory(), change.removed(), change.added(),
-                    copies.get(change.node())));
-        }
+            if (node.isDirectory()) {
+                node.names.forEach((name, inside) -> copy.names.put(name, copies.get(inside)));
+                node.syncedNames.forEach((name, inside) -> copy.syncedNames.put(name, copies.get(inside)));
+            }
+        });
+        pending.forEach(change -> after.pending.add(change.in(copies)));
         return after;
     }
 
@@ -337,14 +417,19 @@ final class ModelDisk implements Disk {
         }
     }
 
-    private void change(NameChange change) {
-        change.applyTo(names);
+    private void change(Node from, String removed, Node to, String added, Node node) {
+        NameChange change = new NameChange(from, removed, to, added, node);
+        change.applyTo(directory -> directory.names);
         pending.add(change);
     }
 
+    private static String nameOf(Path path) {
+        return path.getFileName().toString();
+    }
+
     private Node find(Path path) throws IOException {
-        Node node = names.get(path);
-        if (node == null || node == directory) {
+        Node node = at(path);
+        if (node == null || node.isDirectory()) {
             throw new NoSuchFileException(path.toString());
         }
         return node;
@@ -353,14 +438,12 @@ final class ModelDisk implements Disk {
     @Override
     public synchronized File create(Path file) throws IOException {
         step(Op.CREATE, file);
-        if (names.containsKey(file)) {
+        if (at(file) != null) {
             throw new FileAlreadyExistsException(file.toString());
         }
-        if (names.get(file.getParent()) != directory) {
-            throw new NoSuchFileException(file.getParent().toString());
-        }
-        Node node = new Node();
-        change(new NameChange(file.getParent(), null, file, node));
+        Node above = directoryAt(file.getParent());
+        Node node = new Node(false);
+        change(above, null, above, nameOf(file), node);
         return new ModelFile(file, node);
     }
 
@@ -372,42 +455,64 @@ final class ModelDisk implements Disk {
 
     @Override
     public synchronized boolean exists(Path path) {
-        return names.containsKey(path);
+        return at(path) != null;
     }
 
     @Override
     public synchronized List<String> list(Path directory) throws IOException {
-        if (names.get(directory) != this.directory) {
-            throw new NoSuchFileException(directory.toString());
-        }
-        return names.keySet().stream().filter(path -> directory.equals(path.getParent()))
-                .map(path -> path.getFileName().toString()).toList();
+        return List.copyOf(directoryAt(directory).names.keySet());
     }
 
     @Override
     public synchronized void createDirectory(Path directory) throws IOException {
         step(Op.CREATE_DIRECTORY, directory);
-        change(new NameChange(directory.getParent(), null, directory, this.directory));
+        if (at(directory) != null) {
+            throw new FileAlreadyExistsException(directory.toString());
+        }
+        Node above = directoryAt(directory.getParent());
+        change(above, null, above, nameOf(directory), new Node(true));
     }
 
     @Override
     public synchronized void rename(Path from, Path to) throws IOException {
         step(Op.RENAME, to);
-        if (!from.getParent().equals(to.getParent())) {
-            throw new UnsupportedOperationException("the model renames inside one directory only");
+        Node node = at(from);
+        if (node == null) {
+            throw new NoSuchFileException(from.toString());
         }
-        change(new NameChange(to.getParent(), from, to, find(from)));
+        if (node.isDirectory() || at(to) != null && at(to).isDirectory()) {
+            if (at(to) != null) {
+                throw new FileAlreadyExistsException(to.toString());
+            }
+            if (open.stream().anyMatch(file -> file.path.startsWith(from))) {
+                throw new IOException("Windows moves no directory with an open file, " + from);
+            }
+        }
+        change(directoryAt(from.getParent()), nameOf(from), directoryAt(to.getParent()), nameOf(to), node);
+    }
+
+    @Override
+    public synchronized void link(Path file, Path name) throws IOException {
+        step(Op.LINK, name);
+        if (at(name) != null) {
+            throw new FileAlreadyExistsException(name.toString());
+        }
+        Node above = directoryAt(name.getParent());
+        change(above, null, above, nameOf(name), find(file));
     }
 
     @Override
     public synchronized void delete(Path file) throws IOException {
         step(Op.DELETE, file);
-        if (names.get(file) != directory) {
-            find(file);
-        } else if (!list(file).isEmpty()) {
+        Node node = at(file);
+        if (node == null) {
+            throw new NoSuchFileException(file.toString());
+        }
+        if (node.isDirectory() && !node.names.isEmpty()) {
             throw new java.nio.file.DirectoryNotEmptyException(file.toString());
         }
-        change(new NameChange(file.getParent(), file, null, null));
+        Node above = directoryAt(file.getParent());
+        change(above, nameOf(file), above, null, null);
     }
 
     @Override
@@ -418,13 +523,16 @@ final class ModelDisk implements Disk {
             throw new NotOpened("the directory " + directory + " could not be opened", e);
         }
         step(Op.SYNC_DIRECTORY, directory);
-        for (Iterator<NameChange> changes = pending.iterator(); changes.hasNext(); ) {
-            NameChange change = changes.next();
-            if (change.directory().equals(directory)) {
-                change.applyTo(syncedNames);
-                changes.remove();
+        Node synced = directoryAt(directory);
+        List<NameChange> done = pending.stream().filter(change -> change.to() == synced).toList();
+        for (NameChange change : done) {
+            change.applyTo(node -> node.syncedNames);
+            if (change.from() != change.to()) { // It is not in the other directory too, even if it is new there.
+                pending.subList(0, pending.indexOf(change))
+                        .removeIf(before -> before.to() == change.from() && before.node() == change.node());
             }
         }
+        pending.removeAll(done);
     }
 
     @Override
@@ -441,7 +549,7 @@ final class ModelDisk implements Disk {
         ModelFile(Path path, Node node) {
             this.path = path;
             this.node = node;
-            openFiles++;
+            open.add(this);
         }
 
         private void checkOpen() throws IOException {
@@ -544,7 +652,7 @@ final class ModelDisk implements Disk {
         @Override
         public void close() {
             synchronized (ModelDisk.this) {
-                openFiles -= closed ? 0 : 1;
+                open.remove(this);
                 closed = true;
             }
         }

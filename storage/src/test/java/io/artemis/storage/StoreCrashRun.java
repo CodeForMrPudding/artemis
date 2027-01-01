@@ -79,6 +79,24 @@ final class StoreCrashRun {
             }
         }
 
+        /** Fills the replica by a snapshot of one that has these entries, which begin with those here. */
+        void receive(SentSnapshot sent) throws IOException {
+            SnapshotTarget target = sent.write(fixture.store, 700);
+            fixture.entries.clear();
+            fixture.entries.addAll(sent.entries());
+            Replica filled = target.finish();
+            durable = fixture.entries.size();
+            fixture.goOnWith(filled);
+        }
+
+        /** Empties the replica. What was there may be found until this returns, and not after. */
+        void clear() throws IOException {
+            durable = 0;
+            Replica cleared = fixture.replica.clear(77, fixture.dimension, fixture.low, fixture.high);
+            fixture.entries.clear();
+            fixture.goOnWith(cleared);
+        }
+
         void restart() throws IOException {
             fixture.close();
             durable = fixture.entries.size();
@@ -228,6 +246,9 @@ final class StoreCrashRun {
                 Manifest.KIND), StoreFixture.MANIFEST);
         List<String> named = manifest.segments().stream().map(s -> Long.toString(s.number())).sorted().toList();
         List<String> there = after.disk.list(StoreFixture.SEGMENTS).stream().sorted().toList();
+        if (after.disk.exists(StoreFixture.REPLICA.resolve("incoming"))) {
+            return "a part of a snapshot is left";
+        }
         return named.equals(there) && !after.disk.exists(StoreFixture.REPLICA.resolve("manifest.tmp")) ? null
                 : "the manifest names " + named + ", and " + there + " are there";
     }
