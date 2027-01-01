@@ -140,6 +140,11 @@ final class StoreCrashRun {
             if (killed != null) {
                 return new Result(stop, disks, killed + "; after a kill at stop " + stop + " with seed " + seed);
             }
+            String lost = killedThenPowerLoss(session, disk.afterKill());
+            if (lost != null) {
+                return new Result(stop, disks, lost + "; after a kill at stop " + stop + ", a confirmed write and a "
+                        + "power loss, with seed " + seed);
+            }
             if (!disk.isStopped()) {
                 return new Result(stop, disks, null);
             }
@@ -230,15 +235,47 @@ final class StoreCrashRun {
             return left;
         }
         // It goes on: entries, a flush, and everything again.
+        writeMore(after, before);
+        after.store.flush();
+        return after.difference();
+    }
+
+    private static void writeMore(StoreFixture after, long seed) throws IOException {
         if (after.dimension == 0) {
             after.write(true, List.of(StoreFixture.record(SegmentFixture.event(200, "more", 10)),
                     StoreFixture.raiseLow(103)));
         } else {
-            after.write(true, List.of(StoreFixture.record(SegmentFixture.put(3, "more", after.dimension, before)),
+            after.write(true, List.of(StoreFixture.record(SegmentFixture.put(3, "more", after.dimension, seed)),
                     StoreFixture.delete(1, "key-1")));
         }
-        after.store.flush();
-        return after.difference();
+    }
+
+    /**
+     * The next run finds everything that the killed one wrote, and confirms more. Nothing of it may be lost then,
+     * although the killed one may have left a name unsynced. There is no flush, because it would sync them.
+     */
+    private static String killedThenPowerLoss(Session session, ModelDisk disk) throws IOException {
+        StoreFixture after = session.fixture.on(disk);
+        try (Arena blocks = Arena.ofShared()) {
+            after.cache = new BlockCache(blocks, after.background, 8L * BlockFormat.BLOCK);
+            after.start();
+            after.entries.subList((int) after.store.position(), after.entries.size()).clear();
+            writeMore(after, 1);
+            after.store.close();
+        }
+        StoreFixture again = session.fixture.on(after.model().afterPowerLoss(new BitSet()));
+        again.entries.clear();
+        again.entries.addAll(after.entries);
+        try (Arena blocks = Arena.ofShared()) {
+            again.cache = new BlockCache(blocks, again.background, 8L * BlockFormat.BLOCK);
+            again.start();
+            String wrong = again.store.position() == again.entries.size() ? again.difference()
+                    : again.entries.size() + " entries were confirmed, " + again.store.position() + " are there";
+            again.close();
+            return wrong;
+        } catch (AssertionError e) {
+            return e.toString(); // The start found damage.
+        }
     }
 
     private static String leftovers(StoreFixture after) throws IOException {

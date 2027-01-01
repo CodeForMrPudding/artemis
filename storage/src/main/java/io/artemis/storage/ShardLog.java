@@ -232,6 +232,7 @@ public final class ShardLog implements AutoCloseable {
         if (leftovers.isEmpty()) {
             return;
         }
+        syncFirst();
         List<Path> stay = new ArrayList<>();
         preparing.lock(); // The next file may be prepared under the name of a leftover, and then it is none.
         try {
@@ -640,7 +641,8 @@ public final class ShardLog implements AutoCloseable {
 
     /**
      * Makes every entry written before the call survive a power loss. Callers that wait together share one
-     * sync. The first call after {@link #open} syncs every file, because the run before may not have.
+     * sync. The first call after {@link #open} syncs every file and the names of the replica, because the run
+     * before may not have.
      *
      * @return the position up to which the log is durable
      * @throws LogFailed when a write or a sync failed, now or earlier. A failed sync is never tried again,
@@ -658,6 +660,22 @@ public final class ShardLog implements AutoCloseable {
                 syncHeld();
             }
             return durable;
+        } finally {
+            syncing.unlock();
+        }
+    }
+
+    /**
+     * Syncs what the run before may have left unsynced, unless it was done. Before that, nothing may be deleted:
+     * a power loss could still bring back an older manifest, which names other files.
+     */
+    void syncFirst() throws IOException {
+        syncing.lock();
+        try {
+            if (wholeLogUnsynced) {
+                checkUsable();
+                syncHeld();
+            }
         } finally {
             syncing.unlock();
         }
@@ -693,7 +711,11 @@ public final class ShardLog implements AutoCloseable {
         shared.syncTimes().accept(background.nanoTime() - start);
     }
 
-    /** Syncs what the run before may have left unsynced. Nothing was written in this run yet. */
+    /**
+     * Syncs what the run before may have left unsynced. Nothing was written in this run yet. The process may have
+     * been killed just after it renamed a manifest, or the directory of a new replica. Both are there now, but a
+     * power loss could still take them away, with everything that this run confirms.
+     */
     private void syncWholeLog() throws IOException {
         for (LogFile file : files) {
             Disk.File open;
@@ -713,6 +735,8 @@ public final class ShardLog implements AutoCloseable {
         }
         try {
             disk.syncDirectory(directory);
+            disk.syncDirectory(replica);
+            disk.syncDirectory(replica.getParent()); // `Storage` syncs the ones above when it opens.
         } catch (NotOpened e) {
             throw e;
         } catch (IOException | RuntimeException e) {

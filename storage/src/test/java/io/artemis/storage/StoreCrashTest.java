@@ -296,7 +296,7 @@ class StoreCrashTest {
                 fixture.model().failNext(times, (op, path) -> {
                     boolean ofFlush = path.startsWith(StoreFixture.SEGMENTS) || path.toString().contains("manifest")
                             || path.equals(StoreFixture.REPLICA) && op == ModelDisk.Op.SYNC_DIRECTORY;
-                    if (fixture.store == null || !ofFlush || op == ModelDisk.Op.READ && !flushing[0]) {
+                    if (fixture.entries.isEmpty() || !ofFlush || op == ModelDisk.Op.READ && !flushing[0]) {
                         return false;
                     }
                     if (failed[0] == null && --left[0] == 0) {

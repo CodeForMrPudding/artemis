@@ -171,6 +171,56 @@ class CompactionTest {
     }
 
     @Test
+    void theDiskDecidesWhetherACompactionStarts() throws Exception {
+        // TST-005 U-37, DES-005 Disk space
+        StoreFixture fixture = StoreFixture.inMemory(7).compacting().start();
+        fixture.write(true, puts(0, 200, 1));
+        fixture.store.flush();
+        for (int id = 0; id < 120; id++) {
+            fixture.write(delete(id));
+        }
+        fixture.space.room = 100; // Too little for the job, in whatever state the disk is.
+        fixture.store.flush();
+        fixture.clock().advance(601 * SECOND);
+        assertEquals(200, mostRows(fixture));
+        fixture.space.room = Long.MAX_VALUE;
+        fixture.space.level = DiskState.Level.LOW;
+        fixture.shared.spaceChanged();
+        fixture.clock().run();
+        assertEquals(80, mostRows(fixture));
+        assertEquals(0, fixture.space.reserved());
+
+        // At FULL nothing starts, also what needs no room. It starts when the state ends.
+        for (int id = 120; id < 200; id++) {
+            fixture.write(delete(id));
+        }
+        fixture.space.level = DiskState.Level.FULL;
+        fixture.store.flush();
+        fixture.clock().advance(601 * SECOND);
+        assertEquals(1, segments(fixture).size());
+        fixture.space.level = DiskState.Level.LOW;
+        fixture.shared.spaceChanged();
+        fixture.clock().run();
+        assertEquals(List.of(), segments(fixture));
+
+        // A job that fails gives its room back too.
+        fixture.write(true, puts(0, 200, 1));
+        fixture.store.flush();
+        for (int id = 0; id < 120; id++) {
+            fixture.write(delete(id));
+        }
+        fixture.store.flush();
+        fixture.model().failNext(1, (op, path) -> op == ModelDisk.Op.CREATE);
+        fixture.clock().run();
+        assertEquals(200, mostRows(fixture));
+        assertEquals(0, fixture.space.reserved());
+        fixture.clock().advance(11 * SECOND);
+        assertEquals(80, mostRows(fixture));
+        assertNull(fixture.difference());
+        fixture.close();
+    }
+
+    @Test
     void theWholeShardIsCheckedEveryTenMinutes() throws Exception {
         // TST-005 U-21, REQ-002 AC11
         StoreFixture fixture = StoreFixture.inMemory(7).compacting().start();

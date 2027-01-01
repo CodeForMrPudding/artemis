@@ -75,6 +75,10 @@ final class StoreFixture {
         public synchronized void giveBack(long bytes) {
             reserved -= bytes;
         }
+
+        synchronized long reserved() {
+            return reserved;
+        }
     }
 
     final SetSpace space = new SetSpace();

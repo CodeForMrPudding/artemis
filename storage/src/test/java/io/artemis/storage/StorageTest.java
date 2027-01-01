@@ -107,7 +107,8 @@ class StorageTest {
         replica.store().flush();
         ShardView view = replica.store().view(Long.MAX_VALUE);
         NodeFixture.close(replica);
-        assertThrows(IOException.class, () -> node.storage.deleteReplica(FIRST));
+        IOException error = assertThrows(IOException.class, () -> node.storage.deleteReplica(FIRST));
+        assertTrue(error.getMessage().startsWith("a view or a snapshot still reads"), error::toString);
         assertEquals(List.of(FIRST), node.storage.replicas());
         StoreFixture.Model model = new StoreFixture.Model(0, -1);
         for (long i = 1; i <= 20; i++) {
@@ -162,12 +163,12 @@ class StorageTest {
     void onlyOneStorageUsesADirectory() throws Exception {
         // TST-005 U-36
         NodeFixture node = NodeFixture.inMemory().open();
-        int steps = node.model().steps().size();
+        List<Path> files = node.model().files();
         DataDirectoryInUse error = assertThrows(DataDirectoryInUse.class,
                 () -> new NodeFixture(node.disk, new ManualBackground()).open());
         assertEquals("Data directory " + DATA + " is used by another process. Stop that process, or set "
                 + "artemis.storage.data-dir to another directory, then restart.", error.getMessage());
-        assertEquals(steps, node.model().steps().size());
+        assertEquals(files, node.model().files());
         node.storage.close();
         new NodeFixture(node.disk, new ManualBackground()).open().storage.close();
     }
@@ -342,6 +343,64 @@ class StorageTest {
         assertTrue(steps > 10 && found[0] > 0 && found[1] > 0);
     }
 
+    @Test
+    void aKillAndThenAPowerLossLoseNoConfirmedWrite() throws Exception {
+        // TST-005 C-16, UC-1, REQ-009 AC1, AC2: what the killed run had not synced counts as soon as the next run
+        // confirms something that builds on it
+        ModelDisk before = NodeFixture.emptyDisk();
+        NodeFixture.on(before).open().storage.close();
+        int disks = 0;
+        int goneOn = 0;
+        boolean done = false;
+        int stop = 1;
+        for (; !done; stop++) {
+            NodeFixture node = NodeFixture.on(before.afterKill()).open();
+            node.model().stopBefore(node.model().steps().size() + stop);
+            long confirmed = 0;
+            try {
+                node.create(FIRST);
+                Replica replica = node.start(FIRST);
+                for (int i = 1; i <= 12; i++) {
+                    NodeFixture.write(replica, i);
+                    confirmed = i;
+                    if (i % 4 == 0) {
+                        replica.store().flush();
+                        replica.log().notNeededBefore(i + 1);
+                        node.clock().run();
+                    }
+                }
+                done = true;
+            } catch (ModelDisk.Stopped | LogFailed e) {
+                // The process is killed here.
+            }
+            NodeFixture second = NodeFixture.on(node.model().afterKill()).open();
+            if (!second.storage.replicas().contains(FIRST)) {
+                assertEquals(0, confirmed);
+                continue;
+            }
+            goneOn++;
+            Replica replica = second.start(FIRST);
+            long position = replica.store().position() + 1;
+            assertTrue(position > confirmed);
+            NodeFixture.write(replica, position); // Confirmed, so everything before it is too.
+            second.clock().run();
+            for (BitSet kept : ModelDisk.combinations(second.model().openChoices(), 32, new Random(stop))) {
+                String what = "killed at stop " + stop + " with " + confirmed + " confirmed, " + position
+                        + " confirmed by the next run, kept " + kept;
+                NodeFixture third = NodeFixture.on(second.model().afterPowerLoss(kept)).open();
+                assertTrue(third.storage.replicas().contains(FIRST), what + ": the replica is gone");
+                Replica last = third.openReplica(FIRST);
+                assertEquals(ReplicaReport.State.INTACT, last.report().state(), what + ": " + last.report());
+                NodeFixture.begin(last);
+                NodeFixture.check(last, position);
+                disks++;
+            }
+        }
+        System.out.println("node simulator, killed and then a power loss: " + (stop - 2) + " stops, " + goneOn
+                + " with the replica, " + disks + " disks");
+        assertTrue(goneOn > 50);
+    }
+
     // ---- A disk that fails or is full ----
 
     @Test
@@ -419,8 +478,19 @@ class StorageTest {
                 boolean[] on = {true};
                 boolean[] did = failAt(node.model(), n, times, on);
                 String what = "operation " + n + " failed " + times + " times";
-                untilDone(() -> node.create(FIRST), FileAlreadyExistsException.class, what);
+                untilDone(() -> {
+                    try {
+                        node.create(FIRST);
+                    } catch (FileAlreadyExistsException e) {
+                        throw e;
+                    } catch (IOException e) {
+                        assertTrue(times > 1 || !node.storage.replicas().contains(FIRST), what + ": it was not taken back");
+                        throw e;
+                    }
+                }, FileAlreadyExistsException.class, what);
                 assertEquals(Set.of(FIRST, SECOND), Set.copyOf(node.storage.replicas()), what);
+                assertTrue(times > 1 || NodeFixture.on(node.model().afterPowerLoss(new BitSet())).open().storage
+                        .replicas().contains(FIRST), what + ": it does not survive a power loss");
                 Replica replica = openPatiently(node, what);
                 on[0] = false; // Other tests let the operations of its use fail.
                 NodeFixture.begin(replica);
@@ -472,6 +542,33 @@ class StorageTest {
             }
         }, null, what);
         return opened[0];
+    }
+
+    @Test
+    void aNewReplicaThatCannotBeTakenBackIsNotUsed() throws Exception {
+        // TST-005 I-1, REQ-009 AC2: nobody knows whether its name survives a power loss
+        Path directory = NodeFixture.directory(FIRST);
+        boolean[] on = {true};
+        NodeFixture node = NodeFixture.inMemory().open();
+        node.model().failNext(1, (op, path) -> op == ModelDisk.Op.SYNC_DIRECTORY && path.equals(directory.getParent()));
+        node.model().failNext(100, (op, path) -> on[0] && op == ModelDisk.Op.RENAME && path.startsWith(TRASH));
+        assertThrows(IOException.class, () -> node.create(FIRST));
+        assertTrue(node.model().exists(directory));
+        assertEquals(List.of(), node.storage.replicas());
+        assertThrows(IOException.class, () -> node.openReplica(FIRST));
+        assertThrows(IOException.class, () -> node.storage.deleteReplica(FIRST));
+        on[0] = false;
+        assertEquals(ReplicaReport.State.MISSING, node.openReplica(FIRST).report().state());
+        NodeFixture.check(node.create(FIRST).start(FIRST), 0);
+
+        // One that got no name, and whose files can neither be deleted nor moved.
+        boolean[] stuck = {true};
+        node.model().failNext(100, (op, path) -> stuck[0] && (op == ModelDisk.Op.RENAME || op == ModelDisk.Op.DELETE));
+        assertThrows(IOException.class, () -> node.create(SECOND));
+        assertEquals(List.of(FIRST), node.storage.replicas());
+        stuck[0] = false;
+        NodeFixture.check(node.create(SECOND).start(SECOND), 0);
+        node.storage.close();
     }
 
     @Test

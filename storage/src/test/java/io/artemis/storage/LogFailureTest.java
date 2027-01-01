@@ -18,6 +18,7 @@ import static io.artemis.storage.NodeFixture.FIRST;
 import static io.artemis.storage.NodeFixture.SECOND;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -58,6 +59,7 @@ class LogFailureTest {
             Replica replica = failed(node);
             if (closed) {
                 assertThrows(LogFailed.class, replica.log()::close);
+                replica.log().close(); // Once more changes nothing.
             }
             replica.log().writeState(MARK);
             assertArrayEquals(MARK, stateAfter(node.model().afterPowerLoss(new BitSet())));
@@ -68,6 +70,57 @@ class LogFailureTest {
             assertThrows(LogFailed.class, () -> replica.log().startFileAt(1));
             replica.log().writeState(new byte[]{8});
             assertArrayEquals(new byte[]{8}, stateAfter(node.model().afterPowerLoss(new BitSet())));
+        }
+    }
+
+    @Test
+    void aCloseThatCannotOpenAFileLosesNothing() throws Exception {
+        // C-20a, REQ-009 AC1: its sync has to open the files of an earlier run first
+        NodeFixture node = NodeFixture.inMemory();
+        node.policy = SyncPolicy.every(java.time.Duration.ofSeconds(1));
+        node.open().create(FIRST);
+        Replica first = node.start(FIRST);
+        NodeFixture.write(first, 1);
+        first.log().sync();
+        NodeFixture.write(first, 2);
+        NodeFixture after = NodeFixture.on(node.model().afterKill()).open();
+        Replica replica = after.openReplica(FIRST);
+        replica.store().close();
+        after.model().failNext(1, (op, path) -> op == ModelDisk.Op.OPEN && inLog(path));
+        IOException error = assertThrows(IOException.class, replica.log()::close);
+        assertFalse(error instanceof LogFailed, error::toString);
+        replica.log().close();
+        after.clock().run();
+        assertEquals(List.of(), after.told, "nothing is wrong with the log");
+        for (BitSet kept : ModelDisk.combinations(after.model().openChoices(), 256, new Random(1))) {
+            NodeFixture later = NodeFixture.on(after.model().afterPowerLoss(kept)).open();
+            Replica again = later.openReplica(FIRST);
+            assertTrue(again.report().position() >= 1, "kept " + kept + ": " + again.report());
+            NodeFixture.begin(again);
+            NodeFixture.check(again, again.store().position());
+        }
+    }
+
+    @Test
+    void theFirstSyncOfAStartCoversTheNamesOfTheReplica() throws Exception {
+        // I-1, REQ-009 AC1: when it fails, nobody knows what a power loss would leave, so the log ends
+        Path replica = NodeFixture.directory(FIRST);
+        for (Path directory : List.of(replica.resolve("log"), replica, replica.getParent())) {
+            NodeFixture node = NodeFixture.inMemory().open().create(FIRST);
+            Replica opened = node.openReplica(FIRST);
+            node.model().failNext(1, (op, path) -> op == ModelDisk.Op.SYNC_DIRECTORY && path.equals(directory));
+            assertThrows(LogFailed.class, opened.log()::sync, directory::toString);
+            assertThrows(LogFailed.class, opened.store()::start, directory::toString);
+            node.clock().run();
+            assertEquals(List.of(FIRST), node.told);
+        }
+        // A caller that forgets the sync gets it with `start`, before anything is deleted.
+        NodeFixture node = NodeFixture.inMemory().open().create(FIRST);
+        int before = node.model().steps().size();
+        node.openReplica(FIRST).store().start();
+        List<ModelDisk.Step> steps = node.model().steps().subList(before, node.model().steps().size());
+        for (Path directory : List.of(replica.resolve("log"), replica, replica.getParent())) {
+            assertTrue(steps.contains(new ModelDisk.Step(ModelDisk.Op.SYNC_DIRECTORY, directory)), steps::toString);
         }
     }
 

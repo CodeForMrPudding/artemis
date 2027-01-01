@@ -193,6 +193,7 @@ public final class ShardStore implements AutoCloseable {
      *     flush would use its number, so nothing goes on before it is gone. The same call may be made again
      */
     public void start() throws IOException {
+        log.syncFirst(); // The caller did it already (DES-005, Opening a shard).
         log.deleteLeftovers();
         changing.lock();
         try {

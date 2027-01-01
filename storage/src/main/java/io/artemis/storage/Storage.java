@@ -51,6 +51,8 @@ public final class Storage implements AutoCloseable {
     private final Semaphore opening = new Semaphore(Math.max(1, CORES / 2));
     /** Replicas that a call makes, opens or deletes now. */
     private final Set<ReplicaId> busy = ConcurrentHashMap.newKeySet();
+    /** New replicas that failed when they had their name already, and could not be taken away. Nobody may use them. */
+    private final Set<ReplicaId> unsure = ConcurrentHashMap.newKeySet();
     private volatile boolean closed;
 
     private Storage(OpenFiles files, Background background, Path directory, Disk.Lock lock, MemoryShares memory,
@@ -125,17 +127,17 @@ public final class Storage implements AutoCloseable {
         }
     }
 
+    /** Makes sure that a directory is there, and stays there after a power loss. */
     private static void makeDirectory(Disk disk, Path directory) throws IOException {
-        if (disk.exists(directory)) {
-            return;
-        }
         Path above = directory.getParent();
-        if (above != null) {
-            makeDirectory(disk, above);
+        if (!disk.exists(directory)) {
+            if (above != null) {
+                makeDirectory(disk, above);
+            }
+            disk.createDirectory(directory);
         }
-        disk.createDirectory(directory);
         if (above != null) {
-            disk.syncDirectory(above);
+            disk.syncDirectory(above); // Also when it was there: the run that made it may have ended just then.
         }
     }
 
@@ -204,7 +206,7 @@ public final class Storage implements AutoCloseable {
     /** The replicas that have a directory here, in no order. Whether one can be used shows when it is opened. */
     public List<ReplicaId> replicas() throws IOException {
         checkOpen();
-        return replicasIn(disk, shards);
+        return replicasIn(disk, shards).stream().filter(id -> !unsure.contains(id)).toList();
     }
 
     private static List<ReplicaId> replicasIn(Disk disk, Path shards) throws IOException {
@@ -235,8 +237,8 @@ public final class Storage implements AutoCloseable {
      * @param high the largest one
      * @param state the first content of the file {@code state} (DES-007)
      * @throws FileAlreadyExistsException when there is such a replica
-     * @throws IOException when it failed for another reason. The same call may be made again. There is no such
-     *     replica then, or a complete one when it could not be taken back either
+     * @throws IOException when it failed for another reason. There is no such replica then, and the same call may be
+     *     made again
      */
     public void createReplica(ReplicaId id, long collection, int dimension, long low, long high, byte[] state)
             throws IOException {
@@ -257,10 +259,9 @@ public final class Storage implements AutoCloseable {
                 Replica.create(logs, unfinished, id, collection, dimension, low, high, state);
                 disk.rename(unfinished, directory);
                 disk.syncDirectory(directory.getParent());
-                disk.syncDirectory(shards); // An earlier call may have made the directory above and failed.
             } catch (IOException | RuntimeException | Error e) {
                 trash.deleteTree(unfinished);
-                takeBack(directory, e);
+                takeBack(id, e);
                 throw e;
             }
             return null;
@@ -268,14 +269,20 @@ public final class Storage implements AutoCloseable {
     }
 
     /** Takes a new replica away in one step, so that a crash leaves no part of it under its name. */
-    private void takeBack(Path directory, Throwable cause) {
+    private void takeBack(ReplicaId id, Throwable cause) {
         try {
-            if (disk.exists(directory)) {
-                trash.move(directory);
+            if (disk.exists(directoryOf(shards, id))) {
+                unsure.add(id);
+                takeAway(id);
             }
         } catch (IOException e) {
-            cause.addSuppressed(e);
+            cause.addSuppressed(e); // The next call about this replica tries it again.
         }
+    }
+
+    private void takeAway(ReplicaId id) throws IOException {
+        trash.move(directoryOf(shards, id));
+        unsure.remove(id);
     }
 
     /**
@@ -343,6 +350,9 @@ public final class Storage implements AutoCloseable {
         }
         try {
             checkOpen();
+            if (unsure.contains(id)) {
+                takeAway(id);
+            }
             return work.run();
         } finally {
             busy.remove(id);

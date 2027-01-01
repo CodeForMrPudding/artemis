@@ -403,8 +403,7 @@ class LogFaultTest {
         ShardLog log = fixture.start();
         fixture.model().failNext(1, (op, path) -> op == ModelDisk.Op.DELETE && path.equals(next));
         fixture.model().failNext(1, (op, path) -> op == ModelDisk.Op.OPEN && path.endsWith("2")
-                && fixture.model().steps().stream().anyMatch(s -> s.op() == ModelDisk.Op.CREATE)
-                && fixture.model().steps().getLast().path().equals(LogFixture.LOG));
+                && fixture.model().steps().stream().anyMatch(s -> s.op() == ModelDisk.Op.CREATE));
         assertThrows(IOException.class, () -> log.append(2, LogFixture.entries(1, 100, 2), 1, true));
         assertTrue(fixture.model().exists(next), "the file is prepared for the next try");
         assertEquals(2, log.append(2, LogFixture.entries(1, 100, 2), 1, true));
