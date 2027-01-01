@@ -41,11 +41,17 @@ class SplitBenchmark {
         }
     }
 
+    /** One supply for all, as on a node. Closed stores stay reachable until their next planned look at the clock. */
+    private static final MemtableMemory MEMTABLES = new MemtableMemory(Arena.ofAuto(), 160L << 20);
+    private static final LogMemory TAILS = new LogMemory(Arena.ofAuto(), 16L << 20);
+
     private static StoreFixture fixture(Path directory, BackgroundThreads threads, BlockCache cache) {
         StoreFixture fixture = new StoreFixture(new SystemDisk(), threads, DIMENSION);
         fixture.directory = directory;
         fixture.logs.settings = LogSettings.DEFAULT;
         fixture.cache = cache;
+        fixture.memory = MEMTABLES;
+        fixture.logs.memory = TAILS;
         return fixture;
     }
 

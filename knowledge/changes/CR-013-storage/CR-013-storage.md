@@ -487,3 +487,31 @@ To run a failed crash case again, use the command that the failure prints. It se
 
 - The manifest named segments in an order that the next start would have refused.
 - The block cache took its memory on the thread of a reader. Each step of 64 MiB held that reader, and others with it, for about 10 ms. This was in part 2.
+
+**Part 4b, split, snapshots and `clear`,** on branch `cr-013-storage-copies`.
+
+| Path in `storage/src/main/java/io/artemis/storage/` | What it is |
+|---|---|
+| `SplitPoint` | Finds the hash that halves the bytes of a shard |
+| `SecondReplica`, `SecondDirectory` | What the second half of a split gets, and its directory with hard links |
+| `Snapshot`, `SnapshotFile` | The files of a shard, for a replica on another node |
+| `SnapshotTarget`, `SegmentCheck` | Files that arrive, and the check of every byte and row |
+| `ReplicaPlace` | Where a replica is, and what it shares with others |
+| `Replica.clear`, `Replica.replace`, `ShardLog.replaceBy` | A new store and log in the place of the old ones |
+
+**Checks of part 4b, 2026-12-31,** on the same machine:
+
+- `gradlew.bat build --rerun-tasks`: 445 tests passed, none failed or skipped; 320 of them are in `storage`, 37 more than after part 4a.
+- Crash simulator: a split was stopped at 159 steps, which gave 6,920 disks. Three programs with snapshots and `clear` were stopped at 459 steps, which gave 19,714 disks. None lost or brought back a record. It found M-7.
+- I-1: each of 107 operations of a split, 152 of a snapshot and 23 of `clear` failed once, and then three times in a row. Each time the old state went on, or the log ended and the next start found the old or the new state.
+- S-2: 236 changed bytes in the files of a snapshot were all found. So were 18 rows and counts that broke a rule although every checksum was right.
+- U-24: 8.2 million records were read by four threads while six shards were split.
+- P-4: a shard of 8 GiB with 2.6 million records was split 100 times, each time with an empty block cache. Entries waited 176 ms at the median, 204 ms at p99 and 206 ms at most. The budget is 500 ms at p99. The files were in the memory of the operating system.
+- Defects were put back one at a time, 41 in all. Tests found 34 of them at first, and 40 after tests were added or made stronger. The last one takes away a check that others repeat: a wrong start in `keys` also breaks the order, a record or the sum.
+
+**Defects found before the first review,** all fixed, each with a test:
+
+- A new store deleted segments that a compaction had replaced while a view still read them.
+- The end of an old transfer deleted the files of a new one, when the replica had been opened again in between.
+- A failed sync of one arriving file could be forgotten when the caller went on with the next.
+- The crash simulator took two directories for one when they had the same name one after the other. Each directory now has an identity of its own.
