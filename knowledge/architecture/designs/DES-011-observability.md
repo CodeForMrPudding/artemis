@@ -2,7 +2,7 @@
 id: DES-011
 type: design
 title: Metrics, logs, traces and health endpoints
-status: approved
+status: proposed
 owner: smari
 created: 2026-12-18
 links:
@@ -13,7 +13,7 @@ links:
   standards: [STD-003]
   plans: [PLAN-001]
   test_specs: [TST-011]
-  changes: [CR-002, CR-004, CR-006, CR-008, CR-010]
+  changes: [CR-002, CR-004, CR-006, CR-008, CR-010, CR-012]
   code: [node/src/main/resources/logback.xml, observability/src/main/java/io/artemis/observability/Counter.java, observability/src/main/java/io/artemis/observability/EmptyErrorBody.java, observability/src/main/java/io/artemis/observability/Histogram.java, observability/src/main/java/io/artemis/observability/InvalidSettingException.java, observability/src/main/java/io/artemis/observability/LogAppender.java, observability/src/main/java/io/artemis/observability/LogLine.java, observability/src/main/java/io/artemis/observability/LogQueue.java, observability/src/main/java/io/artemis/observability/Logs.java, observability/src/main/java/io/artemis/observability/Meters.java, observability/src/main/java/io/artemis/observability/MetricCatalogue.java, observability/src/main/java/io/artemis/observability/MetricsPage.java, observability/src/main/java/io/artemis/observability/MetricsText.java, observability/src/main/java/io/artemis/observability/MonitoringConfiguration.java, observability/src/main/java/io/artemis/observability/MonitoringController.java, observability/src/main/java/io/artemis/observability/MonitoringServer.java, observability/src/main/java/io/artemis/observability/NodeIdentity.java, observability/src/main/java/io/artemis/observability/ObservabilityConfiguration.java, observability/src/main/java/io/artemis/observability/ObservabilityFactory.java, observability/src/main/java/io/artemis/observability/PortLimits.java, observability/src/main/java/io/artemis/observability/RareLog.java, observability/src/main/java/io/artemis/observability/Readiness.java, observability/src/main/java/io/artemis/observability/Registration.java, observability/src/main/java/io/artemis/observability/RequestContext.java, observability/src/main/java/io/artemis/observability/Span.java, observability/src/main/java/io/artemis/observability/SpanAttribute.java, observability/src/main/java/io/artemis/observability/SpanKind.java, observability/src/main/java/io/artemis/observability/SpanQueue.java, observability/src/main/java/io/artemis/observability/Spans.java, observability/src/main/java/io/artemis/observability/TraceEndpoint.java, observability/src/main/java/io/artemis/observability/Utf8Cut.java, node/src/main/java/io/artemis/node/Application.java, node/src/main/java/io/artemis/node/NodeFactory.java, node/src/main/java/io/artemis/node/NodeReadiness.java, node/src/main/java/io/artemis/node/ClusterConfiguration.java]
   tests: [observability/src/test/java/io/artemis/observability/Bench.java, observability/src/test/java/io/artemis/observability/CapturedLogs.java, observability/src/test/java/io/artemis/observability/LogLineTest.java, observability/src/test/java/io/artemis/observability/LogQueueTest.java, observability/src/test/java/io/artemis/observability/MetersTest.java, observability/src/test/java/io/artemis/observability/MonitoringPortTest.java, observability/src/test/java/io/artemis/observability/PortBenchmark.java, observability/src/test/java/io/artemis/observability/PortClient.java, observability/src/test/java/io/artemis/observability/RareLogTest.java, observability/src/test/java/io/artemis/observability/RecordedSpans.java, observability/src/test/java/io/artemis/observability/RequestBenchmark.java, observability/src/test/java/io/artemis/observability/RequestContextTest.java, observability/src/test/java/io/artemis/observability/Scrape.java, observability/src/test/java/io/artemis/observability/SettingsTest.java, observability/src/test/java/io/artemis/observability/SpanQueueTest.java, observability/src/test/java/io/artemis/observability/SpansTest.java, observability/src/test/java/io/artemis/observability/TestLog.java, node/src/test/java/io/artemis/node/ApplicationTest.java, node/src/test/java/io/artemis/node/NodeForTest.java, node/src/test/java/io/artemis/node/NodeReadinessTest.java, node/src/test/java/io/artemis/node/NodeTest.java]
 ---
@@ -129,7 +129,7 @@ Names follow Prometheus: the prefix `artemis_`, units in the name, `_total` for 
 | `artemis_audit_events_counted_total` | counter | `reason` | Failures counted instead of written: `combined` (REQ-020 AC4), `storage_unavailable` (AC6), `file_unwritable` (AC10) | REQ-020 |
 | `artemis_certificate_expiry_timestamp_seconds` | gauge | — | When the node's certificate ends, in Unix seconds (DES-012) | DES-012 |
 | `artemis_math_kernel` | gauge | `width` | 1 for the implementation in use: `512`, `256`, `128` or `plain` (DES-003) | DES-003 |
-| `artemis_math_fallbacks_total` | counter | — | Scores computed again in float64 (DES-003) | DES-003 |
+| `artemis_math_fallbacks_total` | counter | — | Scores computed in float64 instead of float32 (DES-003) | DES-003 |
 | `artemis_log_lines_dropped_total` | counter | `level`, `reason` | Log lines dropped; reason `pressure`, `lines` or `bytes` (Logs) | This design |
 | `artemis_trace_spans_dropped_total` | counter | — | Spans dropped because the queue was full or the endpoint failed | This design |
 
