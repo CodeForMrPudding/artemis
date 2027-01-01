@@ -32,6 +32,8 @@ final class StoreShared {
     private final Space space;
     private final Trash trash;
     private final List<ShardStore> stores = new CopyOnWriteArrayList<>();
+    /** These and the ones that were opened and not started yet. They keep files open too. */
+    private final List<ShardStore> openStores = new CopyOnWriteArrayList<>();
     private final AtomicBoolean reliefPlanned = new AtomicBoolean();
 
     StoreShared(Disk disk, Background background, BlockCache cache, MemtableMemory memory, StoreSettings settings,
@@ -74,9 +76,9 @@ final class StoreShared {
         return trash;
     }
 
-    /** The stores that were started and not closed. */
-    List<ShardStore> stores() {
-        return List.copyOf(stores);
+    /** The stores that were opened and not closed, started or not. */
+    List<ShardStore> openStores() {
+        return List.copyOf(openStores);
     }
 
     /** The level of the disk changed, so other compactions may start now. */
@@ -88,12 +90,17 @@ final class StoreShared {
         return compactions;
     }
 
-    void add(ShardStore store) {
+    void opened(ShardStore store) {
+        openStores.add(store);
+    }
+
+    void started(ShardStore store) {
         stores.add(store);
     }
 
     void remove(ShardStore store) {
         stores.remove(store);
+        openStores.remove(store);
     }
 
     private boolean isShort() {

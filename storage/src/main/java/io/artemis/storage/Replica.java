@@ -135,7 +135,9 @@ public final class Replica {
                 return new Replica(place, ReplicaReport.of(log.report()), log, null, null);
             }
             ShardStore store = new ShardStore(place, manifest, segments, log, number, inUse);
-            return new Replica(place, ReplicaReport.of(log.report()), log, store, manifest.state());
+            Replica opened = new Replica(place, ReplicaReport.of(log.report()), log, store, manifest.state());
+            place.stores().opened(store); // Last, because nothing may fail after it.
+            return opened;
         } catch (IOException | RuntimeException | Error e) {
             segments.forEach(Segment::release);
             if (log != null) {

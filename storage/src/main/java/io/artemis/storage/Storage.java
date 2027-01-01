@@ -151,7 +151,11 @@ public final class Storage implements AutoCloseable {
                     throw e;
                 }
                 if (!wasThere) {
-                    disk.delete(directory); // The next start would take it for an old one, which a power loss spares.
+                    try {
+                        disk.delete(directory); // The next start would take it for an old one, which a power loss spares.
+                    } catch (IOException again) {
+                        e.addSuppressed(again);
+                    }
                     throw e;
                 }
                 LOG.warn("{} may not be read, so nobody can make sure that {} stays there after a power loss. It does "
@@ -389,7 +393,7 @@ public final class Storage implements AutoCloseable {
 
     private void checkClosed(ReplicaId id) {
         ShardLog last = open.of(id);
-        if (last != null && !last.isClosed() || stores.stores().stream().anyMatch(store -> store.id().equals(id))) {
+        if (last != null && !last.isClosed() || stores.openStores().stream().anyMatch(store -> store.id().equals(id))) {
             throw new IllegalStateException(id + " is open");
         }
     }
@@ -413,7 +417,7 @@ public final class Storage implements AutoCloseable {
             return;
         }
         IOException failure = null;
-        for (ShardStore store : stores.stores()) {
+        for (ShardStore store : stores.openStores()) {
             store.close();
         }
         for (ShardLog log : open.all()) {

@@ -201,7 +201,7 @@ public final class ShardStore implements AutoCloseable {
         } finally {
             changing.unlock();
         }
-        shared.add(this);
+        shared.started(this);
         started = true;
         index.opened(view(background.nanoTime() + PATIENT));
         compactor.start();

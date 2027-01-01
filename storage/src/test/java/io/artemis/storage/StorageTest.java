@@ -223,12 +223,40 @@ class StorageTest {
         }
     }
 
+    @Test
+    void closingWaitsForASnapshotThatTakesEffectAndForASplit() throws Exception {
+        // TST-005 U-36
+        NodeFixture leader = NodeFixture.inMemory().open().create(FIRST);
+        Replica full = leader.start(FIRST);
+        NodeFixture.write(full, 1);
+        SentSnapshot sent;
+        try (Snapshot snapshot = full.store().openSnapshot()) {
+            sent = SentSnapshot.of(snapshot, 1 << 16, List.of());
+        }
+        NodeFixture node = NodeFixture.inMemory().open().create(FIRST);
+        SnapshotTarget target = sent.write(node.start(FIRST).store(), 1 << 16);
+        Replica filled = closingDuring(node, ModelDisk.Op.RENAME, target::finish);
+        assertTrue(filled.log().isClosed());
+        assertEquals(0, node.model().openFiles());
+        NodeFixture.check(NodeFixture.on(node.model().afterPowerLoss(new BitSet())).open().start(FIRST), 1);
+
+        full.log().append(2, List.of(StoreFixture.split(5)), 1, true);
+        Replica second = closingDuring(leader, ModelDisk.Op.CREATE, () -> full.store().split(2,
+                AppliedEntry.nothing(1, 10), 5, new SecondReplica(SECOND.shard(), SECOND.replica(), new byte[]{2},
+                        new byte[0], ShardIndex.NONE)));
+        assertTrue(second.log().isClosed());
+        assertEquals(0, leader.model().openFiles());
+        NodeFixture after = NodeFixture.on(leader.model().afterPowerLoss(new BitSet())).open();
+        assertEquals(2, after.start(FIRST).store().position());
+        assertEquals(2, after.start(SECOND).store().position());
+    }
+
     /** Runs a call, and closes the storage from another thread at its first operation of this kind. */
     private static Replica closingDuring(NodeFixture node, ModelDisk.Op when, java.util.concurrent.Callable<Replica> call)
             throws Exception {
         Thread[] closing = {null};
         node.model().failNext(1, (op, path) -> {
-            if (closing[0] == null && op == when && path.startsWith(NodeFixture.directory(FIRST))) {
+            if (closing[0] == null && op == when && path.startsWith(DATA.resolve("shards"))) {
                 closing[0] = Thread.ofPlatform().start(() -> {
                     try {
                         node.storage.close();
