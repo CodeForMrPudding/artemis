@@ -607,6 +607,8 @@ class ShardStoreTest {
                 return false;
             });
             assertThrows(OutOfMemoryError.class, fixture.store::flush, where);
+            // A segment that was not finished is deleted. One that a manifest may name stays until the next start.
+            assertEquals(where.equals("records") ? 0 : 1, fixture.model().list(StoreFixture.SEGMENTS).size(), where);
             assertEquals(0, fixture.store.flushedPosition());
             fixture.clock().advance(10 * SECOND);
             assertEquals(1, fixture.store.flushedPosition(), where);

@@ -240,6 +240,10 @@ Those of part 3:
 | 3 | development, part 3 | security | T3-3: the largest possible number of a segment overflowed a check of the manifest | DES-005 Security; TST-005 S-1 | advisory | Fixed |
 | 3 | development, part 3 | reliability | T3-4: the simulator puts no entry before the flush's own sync of the log, and the text said "every step" | TST-005 I-3 | advisory | The text names the steps now |
 | 3 | development, part 3 | all | T2-1 to T2-7 verified | | | |
+| 4 | development, part 3 | all | Passed, no blocking finding. T3-1 to T3-4 verified; the test of T3-2 in part, see T4-1 | | | |
+| 4 | development, part 3 | reliability, requirement-fit | T4-1: the test of T3-2 found its defect only by chance, because two equal stores had no fixed order | DES-005 Records in memory | advisory | Fixed after the round: of equal ones, the oldest store is flushed first |
+| 4 | development, part 3 | reliability | T4-2: a flush that ended in an `Error`, such as no memory, planned no further try | DES-005 Failure handling | advisory | Fixed after the round, with a test |
+| 4 | development, part 3 | reliability, requirement-fit | T4-3, T4-4: a log that had ended was reported every 10 s; the text on waiting left out `flush()` | DES-005 Failure handling, Operations | advisory | Fixed after the round, with a test for the first |
 
 ## Approvals
 
@@ -323,15 +327,15 @@ To run a failed crash case again, use the command that the failure prints. It se
 
 **Checks of part 3, 2026-12-31,** on the same machine, with six cores:
 
-- `gradlew.bat build --rerun-tasks`: 366 tests passed, none skipped; 51 of them are new in part 3.
+- `gradlew.bat build --rerun-tasks`: 368 tests passed, none skipped; 53 of them are new in part 3.
 - Crash simulator with stores: 4 programs, 589 stops, 29,922 disks. One program applies an entry before every step of two flushes on the files of segments and the manifest. The sync of the log inside a flush and reads are not among these steps. After each stop, records and counts equalled those of a plain map, and the store went on. It found M-1 to M-4 and M-9.
-- U-26: 16 threads read 286 million records and 15,395 whole views while 10 million entries were applied and 248 flushes ran. None saw a part of a record. This ran on x86; ARM is CR-014.
+- U-26: 16 threads read 302 million records and 12,804 whole views while 10 million entries were applied and 246 flushes ran. None saw a part of a record. This ran on x86; ARM is CR-014.
 - F-1 without the power cut: a real process was killed six times during flushes, three times with a sync per write and three with one every 10 ms. No confirmed record was lost.
 - I-1: each of 114 disk operations of three flushes, reads included, failed once, and then three times in a row. Six left a manifest that nobody can know, and ended the log. The others were tried again and succeeded.
 - I-6: the disk filled up at 87 places of a flush. Each flush succeeded once there was space.
 - U-7: every bit of a small manifest on disk was flipped, and it was cut at each byte. Each case was reported as damage of the manifest.
 - S-1: the largest valid numbers of rows, segments and bytes of state were accepted, and one more was refused. 300,000 random or changed manifests gave a manifest or `Damaged`, and took less than 1 MiB of memory each.
-- 36 defects were put back one at a time. Tests found 29 at first. Four cases were made stronger and two were added, and they found the other seven. After review round 1, 11 more were put back, after round 2 another two, and after round 3 another five. All were found.
+- 36 defects were put back one at a time. Tests found 29 at first. Four cases were made stronger and two were added, and they found the other seven. After review round 1, 11 more were put back, after round 2 another two, after round 3 another five, and after round 4 another four. All were found, one of them only after its test was made stronger.
 
 **Defects that these tests found in part 3 itself,** before the first review, all fixed:
 
