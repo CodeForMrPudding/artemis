@@ -6,6 +6,7 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.Set;
 
 /**
  * A small file that is always replaced as a whole, the form that {@code state} and {@code manifest} share
@@ -39,9 +40,11 @@ final class VersionedFile {
      * loss. When it throws, the file has the old or the new content, and nothing says which.
      *
      * @throws NotOpened when its temporary file could not be made; then the old content is still there
+     * @throws NameUnsure when it failed after the content was written, so either version may be there. Any other
+     *     error leaves the old one
      * @throws IllegalArgumentException when the content is larger than its kind allows
      */
-    static void replace(Disk disk, Path path, Kind kind, byte[] content, LogSettings settings) throws IOException {
+    static void replace(Disk disk, Path path, Kind kind, byte[] content, Set<Mistake> mistakes) throws IOException {
         if (content.length > kind.largest()) {
             throw new IllegalArgumentException(path.getFileName() + " has " + content.length + " bytes, max is "
                     + kind.largest());
@@ -55,17 +58,25 @@ final class VersionedFile {
             MemorySegment.copy(content, 0, bytes, ValueLayout.JAVA_BYTE, HEADER, content.length);
             bytes.set(RecordCodec.U32, CHECKSUM_AT, checksum(bytes));
             file.write(bytes, 0);
-            if (!settings.has(Mistake.RENAME_BEFORE_SYNC)) {
+            if (!mistakes.contains(Mistake.RENAME_BEFORE_SYNC)) {
                 file.sync();
             }
         }
-        disk.rename(unfinished, path);
-        if (!settings.has(Mistake.NO_DIRECTORY_SYNC)) {
-            try {
+        try {
+            disk.rename(unfinished, path);
+            if (!mistakes.contains(Mistake.NO_DIRECTORY_SYNC)) {
                 disk.syncDirectory(path.getParent());
-            } catch (NotOpened e) {
-                throw new IOException(path.getFileName() + " was renamed, and the directory was not synced", e);
             }
+        } catch (IOException e) {
+            throw new NameUnsure("the new " + path.getFileName() + " may or may not have replaced the old one", e);
+        }
+    }
+
+    /** Thrown when a rename or the sync after it failed, so nobody knows which version is on disk. */
+    static final class NameUnsure extends IOException {
+
+        NameUnsure(String message, Throwable cause) {
+            super(message, cause);
         }
     }
 

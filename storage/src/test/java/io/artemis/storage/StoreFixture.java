@@ -1,0 +1,325 @@
+package io.artemis.storage;
+
+import java.io.IOException;
+import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.atomic.LongAdder;
+import java.util.function.UnaryOperator;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** One replica on a disk of the simulator, driven as {@code replication} would, beside a plain map. */
+final class StoreFixture {
+
+    static final Path REPLICA = LogFixture.REPLICA;
+    static final Path MANIFEST = REPLICA.resolve("manifest");
+    static final Path SEGMENTS = REPLICA.resolve("segments");
+
+    /** What the types of entries mean here. */
+    private static final int RECORD = 1;
+    private static final int RAISE_LOW = 2;
+    private static final int NOTHING = 3;
+
+    final Disk disk;
+    final Background background;
+    final LogFixture logs;
+    /** Another one on a real disk. */
+    Path directory = REPLICA;
+    int dimension;
+    long low = 0;
+    long high = -1L;
+    StoreSettings settings = StoreSettings.DEFAULT;
+    MemtableMemory memory = new MemtableMemory(Arena.ofAuto(), 160L << 20);
+    BlockCache cache;
+    StoreShared shared;
+    ShardIndex index = ShardIndex.NONE;
+    Replica replica;
+    ShardStore store;
+    ShardLog log;
+    /** Every entry that was appended, from position 1. */
+    final List<LogEntry> entries = new ArrayList<>();
+
+    StoreFixture(Disk disk, Background background, int dimension) {
+        this.disk = disk;
+        this.background = background;
+        this.dimension = dimension;
+        this.logs = new LogFixture(disk, background);
+        this.cache = SegmentFixture.cache(background, 64);
+    }
+
+    /** An empty replica on an empty disk. */
+    static StoreFixture inMemory(int dimension) throws IOException {
+        return inMemory(dimension, 0, -1L);
+    }
+
+    static StoreFixture inMemory(int dimension, long low, long high) throws IOException {
+        StoreFixture fixture = new StoreFixture(new ModelDisk().with(REPLICA), new ManualBackground(), dimension);
+        fixture.low = low;
+        fixture.high = high;
+        fixture.create();
+        return fixture;
+    }
+
+    void create() throws IOException {
+        Replica.create(logs.shared(), directory, LogFixture.ID, 77, dimension, low, high, new byte[]{1});
+    }
+
+    /** The same replica on another disk, with a clock and memory of its own. */
+    StoreFixture on(ModelDisk other) {
+        StoreFixture fixture = new StoreFixture(other, new ManualBackground(), dimension);
+        fixture.low = low;
+        fixture.high = high;
+        fixture.settings = settings;
+        fixture.logs.settings = logs.settings;
+        fixture.logs.memory = logs.memory;
+        fixture.memory = memory;
+        fixture.entries.addAll(entries);
+        return fixture;
+    }
+
+    ModelDisk model() {
+        return (ModelDisk) disk;
+    }
+
+    ManualBackground clock() {
+        return (ManualBackground) background;
+    }
+
+    StoreFixture with(Mistake mistake) {
+        settings = settings(settings.segmentDisk(), Set.of(mistake));
+        return this;
+    }
+
+    StoreFixture segmentsThrough(UnaryOperator<Disk> through) {
+        settings = settings(through, settings.mistakes());
+        return this;
+    }
+
+    private StoreSettings settings(UnaryOperator<Disk> through, Set<Mistake> mistakes) {
+        return new StoreSettings(settings.flushAfterNanos(), settings.quietNanos(), settings.flushAfterLogBytes(),
+                settings.retryNanos(), settings.failuresTold(), settings.oldViewNanos(), settings.lookupNanos(), through,
+                mistakes);
+    }
+
+    // ---- Opening ----
+
+    Replica open() throws IOException {
+        shared = new StoreShared(disk, background, cache, memory, settings);
+        replica = Replica.open(logs.shared(), shared, directory, LogFixture.ID, false, index);
+        store = replica.store();
+        log = replica.log();
+        return replica;
+    }
+
+    /** What {@code replication} would keep after a position. Each third entry changes it. */
+    static byte[] stateAt(long position) {
+        return position < 3 ? new byte[0] : ("state " + position / 3 * 3).getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** Entries from this position on, each third with a new state. */
+    static List<AppliedEntry> applied(long first, List<LogEntry> entries) {
+        List<AppliedEntry> all = new ArrayList<>();
+        for (LogEntry entry : entries) {
+            long position = first + all.size();
+            all.add(position % 3 == 0 ? applied(entry).withState(() -> stateAt(position)) : applied(entry));
+        }
+        return all;
+    }
+
+    /** Opens the replica and applies the log up to its last usable entry, as a start does. */
+    StoreFixture start() throws IOException {
+        open();
+        assertTrue(replica.report().state() == ReplicaReport.State.INTACT
+                || replica.report().state() == ReplicaReport.State.INTERRUPTED, replica.report()::toString);
+        assertEquals(new String(stateAt(store.position()), StandardCharsets.UTF_8),
+                new String(replica.state(), StandardCharsets.UTF_8));
+        log.sync();
+        log.startFileAt(replica.report().position() + 1);
+        store.start();
+        long first = store.position() + 1;
+        List<LogEntry> kept = LogFixture.readAll(log, first);
+        store.apply(first, applied(first, kept));
+        assertEquals(replica.report().position(), store.position());
+        return this;
+    }
+
+    static AppliedEntry applied(LogEntry entry) {
+        long size = entry.body().byteSize();
+        return switch (entry.type()) {
+            case RECORD -> AppliedEntry.record(entry.term(), entry.body());
+            case RAISE_LOW -> AppliedEntry.raiseLow(entry.term(), entry.body().get(ValueLayout.JAVA_LONG_UNALIGNED, 0), size);
+            default -> AppliedEntry.nothing(entry.term(), size);
+        };
+    }
+
+    // ---- Writing ----
+
+    static LogEntry record(RecordView record) {
+        return new LogEntry(1, RECORD, record.entry());
+    }
+
+    static LogEntry delete(long order, String key) {
+        Key named = Key.of(key);
+        MemorySegment entry = MemorySegment.ofArray(new byte[Math.toIntExact(RecordCodec.sizeOfDelete(named))]);
+        RecordCodec.encodeDelete(named, order, entry, 0);
+        return new LogEntry(1, RECORD, entry);
+    }
+
+    static LogEntry raiseLow(long low) {
+        MemorySegment body = MemorySegment.ofArray(new byte[8]);
+        body.set(ValueLayout.JAVA_LONG_UNALIGNED, 0, low);
+        return new LogEntry(1, RAISE_LOW, body);
+    }
+
+    static LogEntry nothing(int size) {
+        return new LogEntry(1, NOTHING, MemorySegment.ofArray(new byte[size]));
+    }
+
+    /** Appends to the log and applies. */
+    void write(boolean syncNow, List<LogEntry> more) throws IOException {
+        long first = entries.size() + 1L;
+        entries.addAll(more);
+        log.append(first, more, first - 1, syncNow);
+        store.apply(first, applied(first, more));
+    }
+
+    void write(LogEntry... more) throws IOException {
+        write(false, List.of(more));
+    }
+
+    /**
+     * Runs this before each step that a flush takes on the disk, but not inside another one. Reads are left out,
+     * because the block that is being read cannot be read again on the same thread.
+     */
+    static Runnable atEachStepOfAFlush(ModelDisk disk, Work work) {
+        boolean[] state = {true, false};
+        disk.failNext(1, (op, path) -> {
+            boolean ofFlush = path.startsWith(SEGMENTS) || path.startsWith(MANIFEST)
+                    || path.getFileName().toString().startsWith("manifest") || path.equals(REPLICA);
+            if (state[0] && !state[1] && ofFlush && op != ModelDisk.Op.READ) {
+                state[1] = true;
+                try {
+                    work.run();
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                } finally {
+                    state[1] = false;
+                }
+            }
+            return false;
+        });
+        return () -> state[0] = false;
+    }
+
+    interface Work {
+        void run() throws IOException;
+    }
+
+    // ---- Comparing ----
+
+    record Name(long order, String key) implements Comparable<Name> {
+        @Override
+        public int compareTo(Name other) {
+            int byOrder = Long.compareUnsigned(order, other.order);
+            return byOrder != 0 ? byOrder : key.compareTo(other.key); // Keys here are ASCII.
+        }
+    }
+
+    static Name nameOf(RecordView record) {
+        return new Name(record.order(), new String(record.key().toArray(ValueLayout.JAVA_BYTE), StandardCharsets.UTF_8));
+    }
+
+    /** The shard as a plain map. */
+    static final class Model {
+
+        final TreeMap<Name, RecordView> records = new TreeMap<>();
+        long low;
+        final long high;
+        long position;
+
+        Model(long low, long high) {
+            this.low = low;
+            this.high = high;
+        }
+
+        void apply(LogEntry entry) {
+            position++;
+            if (entry.type() == RAISE_LOW) {
+                long to = entry.body().get(ValueLayout.JAVA_LONG_UNALIGNED, 0);
+                if (Long.compareUnsigned(to, low) > 0) {
+                    low = to;
+                    records.keySet().removeIf(name -> Long.compareUnsigned(name.order(), low) < 0);
+                }
+            } else if (entry.type() == RECORD) {
+                RecordView record = view(entry);
+                if (Long.compareUnsigned(record.order(), low) < 0 || Long.compareUnsigned(record.order(), high) > 0) {
+                    return;
+                }
+                if (record.kind() == RecordCodec.KIND_DELETE) {
+                    records.remove(nameOf(record));
+                } else {
+                    records.put(nameOf(record), record);
+                }
+            }
+        }
+
+        long bytes() {
+            return records.values().stream().mapToLong(RecordView::size).sum();
+        }
+    }
+
+    static RecordView view(LogEntry entry) {
+        try {
+            return RecordCodec.open(entry.body(), 0, entry.body().byteSize());
+        } catch (CorruptRecordException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    Model modelAt(long position) {
+        Model model = new Model(low, high);
+        entries.subList(0, (int) position).forEach(model::apply);
+        return model;
+    }
+
+    /** Null when the view shows exactly the map, otherwise what differs. */
+    static String difference(Model model, ShardView view) throws IOException {
+        ShardView.Scan scan = view.scan();
+        for (RecordView wanted : model.records.values()) {
+            RecordView found = scan.next();
+            if (found == null) {
+                return nameOf(wanted) + " is missing at position " + view.position();
+            }
+            if (!SegmentFixture.same(wanted, found)) {
+                return "position " + view.position() + " has " + nameOf(found) + ", expected " + nameOf(wanted);
+            }
+        }
+        RecordView more = scan.next();
+        return more == null ? null : nameOf(more) + " should not be there at position " + view.position();
+    }
+
+    /** Compares records and counts with the map at the applied position. */
+    String difference() throws IOException {
+        Model model = modelAt(store.position());
+        ShardStore.Usage usage = store.usage();
+        if (usage.records() != model.records.size() || usage.bytes() != model.bytes()) {
+            return "counts " + usage + ", expected " + model.records.size() + " records and " + model.bytes() + " bytes";
+        }
+        try (ShardView view = store.view(Long.MAX_VALUE)) {
+            return difference(model, view);
+        }
+    }
+
+    void close() throws IOException {
+        store.close();
+        log.close();
+    }
+}

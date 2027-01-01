@@ -35,7 +35,12 @@ final class BlockFormat {
     private static final int LIST_CHECKSUM_AT = 48;
 
     /** What the header of a file says. */
-    record Header(FileId id, long contentSize, int listChecksum) {
+    record Header(FileId id, long contentSize, int listChecksum, int checksum) {
+
+        /** One that is not written yet, so its own checksum is not known. */
+        Header(FileId id, long contentSize, int listChecksum) {
+            this(id, contentSize, listChecksum, 0);
+        }
     }
 
     private BlockFormat() {
@@ -90,7 +95,7 @@ final class BlockFormat {
                     + content + " bytes of content, max is " + LARGEST_CONTENT);
         }
         return new Header(new FileId(bytes.get(RecordCodec.I64, ID_AT), bytes.get(RecordCodec.I64, ID_AT + 8)),
-                content, bytes.get(RecordCodec.U32, LIST_CHECKSUM_AT));
+                content, bytes.get(RecordCodec.U32, LIST_CHECKSUM_AT), bytes.get(RecordCodec.U32, CHECKSUM_AT));
     }
 
     static int checksumOfBlock(Checksum checksum, FileId id, long number, MemorySegment bytes) {

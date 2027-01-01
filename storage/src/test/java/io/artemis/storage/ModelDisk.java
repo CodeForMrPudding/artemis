@@ -231,6 +231,14 @@ final class ModelDisk implements Disk {
                 change.applyTo(left);
             }
         }
+        // What lies in a directory that did not come through is gone with it.
+        Set<Path> gone = new java.util.HashSet<>(names.keySet());
+        gone.addAll(syncedNames.keySet());
+        pending.forEach(change -> gone.add(change.directory()));
+        gone.removeAll(left.keySet());
+        while (left.keySet().removeIf(path -> gone.contains(path.getParent()) && gone.add(path))) {
+            // Again, for what lay in a directory that was just taken away.
+        }
         Map<Node, Node> copies = new HashMap<>();
         copies.put(directory, after.directory);
         for (Node node : nodes()) {
@@ -394,7 +402,11 @@ final class ModelDisk implements Disk {
     @Override
     public synchronized void delete(Path file) throws IOException {
         step(Op.DELETE, file);
-        find(file);
+        if (names.get(file) != directory) {
+            find(file);
+        } else if (!list(file).isEmpty()) {
+            throw new java.nio.file.DirectoryNotEmptyException(file.toString());
+        }
         change(new NameChange(file.getParent(), file, null, null));
     }
 

@@ -19,6 +19,7 @@ final class BlockFile implements AutoCloseable {
     private final FileId id;
     private final long contentSize;
     private final int[] checksums;
+    private final int checksum;
 
     private BlockFile(Path path, Background background, Disk.File file, BlockFileType type,
                       BlockFormat.Header header, int[] checksums) {
@@ -28,6 +29,7 @@ final class BlockFile implements AutoCloseable {
         this.type = type;
         this.id = header.id();
         this.contentSize = header.contentSize();
+        this.checksum = header.checksum();
         this.checksums = checksums;
     }
 
@@ -90,6 +92,16 @@ final class BlockFile implements AutoCloseable {
 
     long contentSize() {
         return contentSize;
+    }
+
+    /** The size of the whole file. */
+    long fileSize() {
+        return BlockFormat.fileSize(contentSize);
+    }
+
+    /** The checksum of the header. It covers the checksums of all blocks, so it stands for the whole file. */
+    int checksum() {
+        return checksum;
     }
 
     int blocks() {
