@@ -171,7 +171,14 @@ class StorageTest {
         // TST-005 U-36: another process may use the directory then
         NodeFixture node = NodeFixture.inMemory().open().create(FIRST, SECOND);
         Replica whole = node.start(FIRST);
-        NodeFixture.write(whole, 1);
+        NodeFixture other = NodeFixture.inMemory().open().create(FIRST);
+        Replica leader = other.start(FIRST);
+        NodeFixture.write(leader, 1);
+        SentSnapshot sent;
+        try (Snapshot snapshot = leader.store().openSnapshot()) {
+            sent = SentSnapshot.of(snapshot, 1 << 16, List.of());
+        }
+        SnapshotTarget target = sent.write(whole.store(), 1 << 16);
         NodeFixture.close(node.start(SECOND));
         node.model().remove(NodeFixture.directory(SECOND).resolve("manifest"));
         Replica damaged = node.openReplica(SECOND);
@@ -182,6 +189,7 @@ class StorageTest {
         assertThrows(IllegalStateException.class, () -> whole.clear(77, NodeFixture.DIMENSION, 0, -1));
         assertThrows(IllegalStateException.class, () -> whole.store().split(2, AppliedEntry.nothing(1, 10), 5,
                 new SecondReplica(9, 1, new byte[]{2}, new byte[0], ShardIndex.NONE)));
+        assertThrows(IllegalStateException.class, target::finish);
         assertEquals(steps, node.model().steps().size(), "nothing was written");
         assertEquals(0, node.model().openFiles());
     }
@@ -190,9 +198,36 @@ class StorageTest {
     void closingWaitsForAReplicaThatIsBeingOpened() throws Exception {
         // TST-005 U-36: after `close` another process may use the directory, so nothing may be open then
         NodeFixture node = NodeFixture.inMemory().open().create(FIRST);
+        Replica replica = closingDuring(node, ModelDisk.Op.READ, () -> node.openReplica(FIRST));
+        assertTrue(replica.log().isClosed());
+        assertEquals(0, node.model().openFiles());
+    }
+
+    @Test
+    void closingWaitsForAReplicaThatIsBeingCleared() throws Exception {
+        // TST-005 U-36: a damaged one has no store, so only its log and the new one know of it
+        for (boolean isDamaged : new boolean[]{true, false}) {
+            NodeFixture node = NodeFixture.inMemory().open().create(FIRST);
+            if (isDamaged) {
+                node.model().remove(NodeFixture.directory(FIRST).resolve("manifest"));
+            }
+            Replica replica = node.openReplica(FIRST);
+            assertEquals(isDamaged, replica.store() == null);
+            Replica cleared = closingDuring(node, ModelDisk.Op.CREATE,
+                    () -> replica.clear(77, NodeFixture.DIMENSION, 0, -1));
+            assertTrue(cleared.log().isClosed());
+            assertEquals(0, node.model().openFiles());
+            NodeFixture after = NodeFixture.on(node.model().afterPowerLoss(new BitSet())).open();
+            NodeFixture.check(after.start(FIRST), 0);
+        }
+    }
+
+    /** Runs a call, and closes the storage from another thread at its first operation of this kind. */
+    private static Replica closingDuring(NodeFixture node, ModelDisk.Op when, java.util.concurrent.Callable<Replica> call)
+            throws Exception {
         Thread[] closing = {null};
         node.model().failNext(1, (op, path) -> {
-            if (closing[0] == null && op == ModelDisk.Op.READ && path.startsWith(NodeFixture.directory(FIRST))) {
+            if (closing[0] == null && op == when && path.startsWith(NodeFixture.directory(FIRST))) {
                 closing[0] = Thread.ofPlatform().start(() -> {
                     try {
                         node.storage.close();
@@ -208,10 +243,9 @@ class StorageTest {
             }
             return false;
         });
-        Replica replica = node.openReplica(FIRST);
+        Replica replica = call.call();
         closing[0].join();
-        assertTrue(replica.log().isClosed());
-        assertEquals(0, node.model().openFiles());
+        return replica;
     }
 
     // ---- The start ----
@@ -273,7 +307,11 @@ class StorageTest {
                 super.syncDirectory(directory);
             }
         };
-        assertThrows(NotOpened.class, () -> new NodeFixture(disk, new ManualBackground()).open(), "it is new");
+        for (int i = 1; i <= 2; i++) { // The second start must not take what the first one made for an old one.
+            assertThrows(NotOpened.class, () -> new NodeFixture(disk, new ManualBackground()).open(), "it is new");
+            assertFalse(model.exists(DATA));
+        }
+        model.createDirectory(DATA);
         new NodeFixture(disk, new ManualBackground()).open().storage.close();
         isDenied[0] = false;
         assertThrows(NotOpened.class, () -> new NodeFixture(disk, new ManualBackground()).open(), "another reason");
@@ -598,10 +636,15 @@ class StorageTest {
         moves[0] = true;
         node.clock().run();
         assertFalse(moves[0]);
-        NodeFixture after = NodeFixture.on(disk.afterPowerLoss(new BitSet())).open();
-        if (after.storage.replicas().contains(FIRST)) {
-            NodeFixture.check(after.start(FIRST), 1);
+        int whole = 0;
+        for (BitSet kept : ModelDisk.combinations(disk.openChoices(), 256, new java.util.Random(1))) {
+            NodeFixture after = NodeFixture.on(disk.afterPowerLoss(kept)).open();
+            if (after.storage.replicas().contains(FIRST)) {
+                NodeFixture.check(after.start(FIRST), 1);
+                whole++;
+            }
         }
+        System.out.println("C-19: the replica was whole on " + whole + " disks, and gone on the others");
     }
 
     // ---- A disk that fails or is full ----
@@ -787,22 +830,12 @@ class StorageTest {
     @Test
     void theDiskIsFullAtAStart() throws Exception {
         // TST-005 I-6, U-37: a start needs hardly any room, and a full disk must not keep the operator out
-        int stopped = 0;
         for (long room = 0; room <= 4_096; room += 512) {
             for (boolean isNew : new boolean[]{true, false}) {
                 NodeFixture node = NodeFixture.on(isNew ? NodeFixture.emptyDisk() : diskOfAKilledRun());
                 node.model().capacity(node.model().used() + room);
                 String what = (isNew ? "a new node, " : "an old node, ") + room + " bytes free";
-                try {
-                    node.open();
-                } catch (IOException e) {
-                    assertFalse(e instanceof HardLinksMissing, what);
-                    assertEquals(0, node.model().openFiles(), what);
-                    stopped++;
-                    node = NodeFixture.on(node.model());
-                    node.model().capacity(Long.MAX_VALUE);
-                    node.open();
-                }
+                node.open(); // It writes nothing but names.
                 node.model().capacity(Long.MAX_VALUE);
                 if (isNew) {
                     node.create(FIRST, SECOND);
@@ -814,7 +847,7 @@ class StorageTest {
                 checkStarted(node, what);
             }
         }
-        System.out.println("I-6: " + stopped + " of 18 starts found too little space");
+        System.out.println("I-6: 18 starts on a disk with at most 4 KiB free");
     }
 
     private static void untilDone(StoreFixture.Work work, Class<? extends IOException> alsoDone, String what)

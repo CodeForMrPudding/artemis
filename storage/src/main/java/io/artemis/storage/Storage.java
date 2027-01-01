@@ -147,7 +147,11 @@ public final class Storage implements AutoCloseable {
             try {
                 disk.syncDirectory(above); // Also when it was there: the run that made it may have ended just then.
             } catch (NotOpened e) {
-                if (!wasThere || !(e.getCause() instanceof AccessDeniedException)) {
+                if (!(e.getCause() instanceof AccessDeniedException)) {
+                    throw e;
+                }
+                if (!wasThere) {
+                    disk.delete(directory); // The next start would take it for an old one, which a power loss spares.
                     throw e;
                 }
                 LOG.warn("{} may not be read, so nobody can make sure that {} stays there after a power loss. It does "

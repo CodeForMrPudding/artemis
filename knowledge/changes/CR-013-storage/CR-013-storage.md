@@ -244,8 +244,8 @@ Those of part 4c:
 - A new replica that fails after it has its name is moved to `trash/`. When that fails too, nobody can use it, and the next call about it tries again.
 - A log file that cannot be deleted stays in its place, and is tried again each minute. DES-005 says that it moves to `trash/`. It can still be read where it is, and a log needs its files without a gap. Files left by a cut are tried again with the next new file.
 - Once the storage is closed, `clear`, `finish` and `split` are refused too. Closing waits for those that run.
-- When the directory above the data directory may not be read, its sync is not possible. This stops only the first start, which makes the data directory. Later ones log a warning.
-- At the start, the version of every file of every replica is checked before anything is deleted. This reads one small piece of each file, 16 at a time. A damaged file does not stop the start, because the opening of its replica reports it.
+- When the directory above the data directory may not be read, its sync is not possible. A start that would have to make the data directory then stops, and leaves nothing behind. With a directory that was there before, it logs a warning.
+- At the start, the version of every file of every replica is checked before anything is deleted. This reads the manifest and `state` whole, and only the first bytes of each log file and block file, 16 files at a time. A damaged file does not stop the start, because the opening of its replica reports it.
 - The data directory is made private when the node starts, also when somebody else made it. If that fails, a warning says so.
 - Ids are 0 or more. Shard 0 is the one of the cluster records (DES-009).
 - On a disk below 100 GiB a state ends at 1% of the disk above its limit, and not at 1 GiB (proposed). Otherwise it could never end on a very small disk.
@@ -418,6 +418,10 @@ Those of part 4c:
 | 2 | development, part 4c | requirement-fit | R2-6: the log lines for the disk space were not those of UX-002. R2-10: a node did not check the settings of `storage` when it starts | UX-002 Log messages; REQ-014 AC7 | advisory | Fixed, with tests |
 | 2 | development, part 4c | architecture-standards | R2-7: no test of `apply` on a machine without memory. R2-8: the margin on small disks differs from DES-005. R2-9: log files do not move to `trash/` | TST-005 U-28; DES-005 | advisory | R2-7: test added. R2-8 and R2-9: choices, asked under Open questions |
 | 2 | development, part 4c | requirement-fit, architecture-standards | R2-11: this text named more cases than ran, and no requirements for part 4c. R2-12: tests without a case, and no check for null. R2-13: the notice can come for two replicas at the same time | AGENTS.md; STD-003 rules 3 and 9 | advisory | Fixed |
+| 3 | development, part 4c | all | R2-1 to R2-13 verified in the code; the tests of R2-1, R2-2 and R2-4 were too weak (below) | | | |
+| 3 | development, part 4c | reliability, architecture-standards | R3-1: the test of R2-2 tried only a power loss that undoes everything, so it passed with the fault put back. The mutation check found the same | TST-005 C-19 | blocking | Fixed: 256 disks after a power loss. It fails now with the fault put back |
+| 3 | development, part 4c | reliability | R3-2: the test on a full disk would have accepted a start that fails. R3-3: a second start took the data directory of a failed first one for an old one. R3-4: no test closed the storage while `clear` ran, or called `finish` after it | TST-005 I-6, U-36; DES-005 Files | advisory | Fixed, with tests |
+| 3 | development, part 4c | requirement-fit | R3-5: this text said that the version check reads a small piece of every file, but it reads `state` and the manifest whole | DES-005 Performance | advisory | Fixed |
 
 Rounds 2 and 3 of part 4a also ended with blocking findings, and the same instruction of smari covers rounds 3 and 4.
 
