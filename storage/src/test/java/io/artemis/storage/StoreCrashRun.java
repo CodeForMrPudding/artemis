@@ -24,6 +24,7 @@ final class StoreCrashRun {
 
         StoreFixture fixture;
         private long durable;
+        private boolean checked = true;
 
         private Session(StoreFixture fixture) {
             this.fixture = fixture;
@@ -47,17 +48,34 @@ final class StoreCrashRun {
             fixture.clock().run();
         }
 
+        /** What another program covers already: a stop in here is not checked. */
+        void unchecked(StoreFixture.Work work) throws IOException {
+            checked = false;
+            work.run();
+            checked = true;
+        }
+
+        /** The work in the background, with an entry before each step it takes on the disk. */
+        void compactWhile(int leastSteps, java.util.function.IntFunction<LogEntry> during) throws IOException {
+            whileSteps(leastSteps, during, fixture.clock()::run);
+        }
+
         /** A flush, with the entry for step n applied before the n-th step it takes on the disk, from 0. */
         void flushWhile(int leastSteps, java.util.function.IntFunction<LogEntry> during) throws IOException {
+            whileSteps(leastSteps, during, this::flush);
+        }
+
+        private void whileSteps(int leastSteps, java.util.function.IntFunction<LogEntry> during,
+                                StoreFixture.Work work) throws IOException {
             int[] steps = {0};
             Runnable end = StoreFixture.atEachStepOfAFlush(fixture.model(), () -> {
                 int step = steps[0]++;
                 write(step % 2 == 0, during.apply(step));
             });
-            flush();
+            work.run();
             end.run();
             if (steps[0] < leastSteps) {
-                throw new IllegalStateException("the flush took only " + steps[0] + " steps");
+                throw new IllegalStateException("the work took only " + steps[0] + " steps");
             }
         }
 
@@ -89,6 +107,9 @@ final class StoreCrashRun {
         for (int stop = 1; ; stop++) {
             Session session = runTo(stop);
             ModelDisk disk = session.fixture.model();
+            if (!session.checked && disk.isStopped()) {
+                continue;
+            }
             Random random = new Random(seed * 31 + stop);
             for (BitSet kept : ModelDisk.combinations(disk.openChoices(), draws, random)) {
                 String what = check(session, disk.afterPowerLoss(kept), disks++ % 8 == 0);

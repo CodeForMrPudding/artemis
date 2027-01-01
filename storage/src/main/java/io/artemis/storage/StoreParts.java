@@ -12,17 +12,19 @@ final class StoreParts extends Counted {
      * One segment as the manifest describes it.
      *
      * @param gone the bits of the manifest; later marks are in the memtables
+     * @param moved later marks that it took over from the segments it replaced
      * @param firstRow the first row inside the range of the shard
      * @param endRow the row after the last one inside it
      */
-    record Part(long number, Segment segment, List<Manifest.File> files, long[] gone, long firstRow, long endRow) {
+    record Part(long number, Segment segment, List<Manifest.File> files, long[] gone, RowMarks moved, long firstRow,
+                long endRow) {
 
-        Part withGone(long[] bits) {
-            return new Part(number, segment, files, bits, firstRow, endRow);
+        Part withGone(long[] bits, RowMarks later) {
+            return new Part(number, segment, files, bits, later, firstRow, endRow);
         }
 
         Part withRange(long first, long end) {
-            return new Part(number, segment, files, gone, first, end);
+            return new Part(number, segment, files, gone, moved, first, end);
         }
 
         long diskBytes() {
@@ -64,6 +66,10 @@ final class StoreParts extends Counted {
     long gone(Part part, long row) {
         if ((part.gone()[(int) (row >>> 6)] >>> row & 1) != 0) {
             return 1; // Before every view that has these bits.
+        }
+        long before = part.moved().gone(row);
+        if (before != 0) {
+            return before;
         }
         for (Memtable memtable : memtables) {
             long position = memtable.goneRow(part.number(), (int) row);

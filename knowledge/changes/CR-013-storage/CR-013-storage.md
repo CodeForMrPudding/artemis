@@ -54,6 +54,8 @@ Step 4 builds DES-005, which was approved at the start, and implements the cases
 
 None: steps 1 and 3 of PLAN-001 are merged. CR-012 was to come first by smari's choice of order. Its design waits for approval as pull request #17, and nothing here depends on it.
 
+The first merge request of part 4 branches from `cr-013-storage-design` (#22), because both change this CR. Its code follows the text on compaction, which that change leaves as it was approved.
+
 ## Implementation plan
 
 The step is built in four parts, each a merge request of its own (proposed), so that each can be reviewed closely. A part that needs an unmerged one branches from it, and names it here.
@@ -96,6 +98,23 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 | 4 | Views | `ShardView.java`, `SegmentReader.java`, `Segment.java` | U-24 to U-26, TST-013 I-3 | as above |
 | 5 | Opening a replica, and what was found | `Replica.java`, `ReplicaReport.java`, `ShardLog.java` | U-12b; the process kill of F-1 | as above |
 | 6 | Crashes, failing disks and the mistakes that must be found | `Mistake.java`; `StoreCrashRun.java` and `StoreFixture.java` in the tests | C-1 to C-10, C-18, C-20; I-1, I-3, I-6; M-1 to M-4, M-9 | as above |
+
+**Part 4** comes as three merge requests (proposed), because it is larger than the others:
+
+| Request | What it builds | Cases |
+|---|---|---|
+| 4a | Compaction | U-21, U-22, C-11, M-6, M-10, F-4; compactions in U-13, U-15, U-16, U-24, U-25, I-1 and I-3; I-4; P-3 |
+| 4b | Split, snapshots, `clear` | U-19, U-20, U-32; C-12 to C-15, C-17; M-7; S-2, S-3; P-4 |
+| 4c | `Storage`, disk space, the check in the background, metrics, `checkpointFile`, and the code for the change of the design. Also the memory of a store whose log ended (P4-3) | All others |
+
+**Part 4a,** on branch `cr-013-storage-node`:
+
+| Step | What changes | Files in `storage/src/main/java/io/artemis/storage/` | Test cases | How to verify locally |
+|---|---|---|---|---|
+| 1 | Which segments are written again, and the limits of the node | `CompactionRules.java`, `CompactionQueue.java` | U-21, U-22 | `gradlew.bat :storage:test` |
+| 2 | Copying rows past the cache | `Compactor.java`, `Blocks.java`, `DirectBlocks.java`, `BlockReader.java`, `SegmentReader.java` | U-22 | as above |
+| 3 | The new manifest, and the change between two entries | `ShardStore.java`, `StoreParts.java`, `RowMarks.java`, `Segment.java` | U-13, U-15, U-16, U-24, U-25, I-1, I-3, C-11, M-6, M-10 | as above |
+| 4 | Space and pauses on a real disk | `CompactionBenchmark.java` in the tests; `BlockCache.java` | F-4, P-3 | `gradlew.bat :storage:performanceTest` |
 
 **A change of the design** between parts 3 and 4, on branch `cr-013-storage-design`. It is at the level of Design, as AGENTS.md asks for a protected area. It changes DES-005 and TST-005 only:
 
@@ -154,6 +173,22 @@ Those of part 3:
 - When the largest memtable of the node cannot be flushed, the next largest one is. One broken shard then stops no other.
 - A view that a caller asks for has a time limit for its reads, because they may wait for memory.
 
+Those of part 4a:
+
+- A shard looks for a job after its start, after each flush and each job, and every 10 minutes. Segments without any row left go first. Then comes the one with the most waste above 30%, then four similar ones, the smallest first, and then the waste of the whole shard.
+- Waste is what the manifest marks as gone or leaves out of the range. What only memory knows does not count yet.
+- Marks that no manifest has yet are kept beside the new segment until the next flush. They are collected before the manifest is written and while entries go on. Only those made meanwhile are added while none is applied.
+- The manifest names segments in the order of their numbers, whichever of a flush and a compaction ends first.
+- After damage is found, the shard is not compacted again until it is opened again. For now the log of the node says so. Part 4c tells `replication`, together with the check in the background.
+- Other failures are tried again after 10 s, and not earlier.
+- What needs much memory happens before a manifest is written, in a flush and in a compaction. If the small rest still fails, readers would stay behind the manifest. The use of the log then ends, as when nobody knows which manifest is on disk. Reading goes on, no other manifest is written, and a start goes on from the one on disk.
+- Any error in the rename of a manifest or of `state`, or in the sync after it, leaves the name unsure and ends the log. This includes a lack of memory. Any earlier error leaves the old file, and the new segment is deleted.
+- An entry that fails in the middle, for example for lack of memory, ends the log too. Readers do not see it. Applied again, it would count the record it replaced twice.
+- A job holds its segments, but no memtable, so the memory of a flush comes back while the job runs.
+- Old files are deleted in the background, not on the thread of the last reader.
+- The rate of 200 MiB per second counts the bytes of records.
+- The block cache takes each step of 64 MiB but the first in the background, once three quarters of the one before are used. Until it is there, old blocks give way.
+
 **Not run in this step:**
 
 - F-1 needs a Linux disk and a virtual machine whose power can be cut. U-3 in part 1 and F-1 in part 3 kill the process on Windows, and the simulator stands for the power loss. The rest waits for a Linux machine.
@@ -161,7 +196,7 @@ Those of part 3:
 - U-26 and U-27b on ARM go to CR-014.
 - P-1 to P-7 name the reference machine of REQ-021, which does not exist yet. Part 4 runs them here, and the report says so.
 
-**Traces to:** the criteria in the coverage table of TST-005; part 1 to REQ-009 AC1 to AC5 and AC7 to AC9, and REQ-015 AC1 for the cache of log entries; part 2 to REQ-002 AC1 to AC3 and REQ-003 AC1, AC2 for records in memory and in segments, REQ-009 AC3 and AC8 for damage in block files, and REQ-015 AC1 for the block cache; part 3 to the same criteria through the store, REQ-001 AC10, REQ-002 AC9, REQ-004 AC7, REQ-009 AC1, AC2, AC5, AC9, REQ-013 AC2 and REQ-020 AC3.
+**Traces to:** the criteria in the coverage table of TST-005; part 1 to REQ-009 AC1 to AC5 and AC7 to AC9, and REQ-015 AC1 for the cache of log entries; part 2 to REQ-002 AC1 to AC3 and REQ-003 AC1, AC2 for records in memory and in segments, REQ-009 AC3 and AC8 for damage in block files, and REQ-015 AC1 for the block cache; part 3 to the same criteria through the store, REQ-001 AC10, REQ-002 AC9, REQ-004 AC7, REQ-009 AC1, AC2, AC5, AC9, REQ-013 AC2 and REQ-020 AC3; part 4a to REQ-001 AC10, REQ-002 AC1 to AC3 and AC11, and REQ-009 AC1, AC2, AC4 and AC9.
 
 **Risk and rollback.** No other module uses the log yet, so nothing else changes. Rolling back removes the new classes.
 
@@ -172,6 +207,8 @@ Those of part 3:
 - (smari) Confirm the choices of parts 1 and 2 (proposed). They are in DES-005 now, so its approval covers them.
 - (smari) Confirm the notice to `replication` when a log fails, `writeState` after `close`, and the closing of an opening that failed (proposed). They came out of the reviews of the design change, and DES-005 contains them.
 - (smari) The notice is an interface that `storage` declares and `replication` implements. ARCH-001 lists such interfaces. Should its table get the row at its next change (proposed)?
+- (smari) Confirm the choices of part 4a (proposed). The main one: when memory runs out in the middle of an entry, or between a manifest and the change for readers, the log of the shard ends. `replication` then fills the replica again. Should DES-005 get a row for both cases at its next change (proposed)?
+- (smari) Confirm the three merge requests of part 4 (proposed).
 - Settled on 2026-12-31 (Approvals): the choices of part 3; `apply` gives up after 10 s without memory; `writeState` still tries after the log failed. The texts are in DES-005 and TST-005, which are drafts until smari approves them. The code follows with part 4.
 
 ## Reviews
@@ -276,8 +313,22 @@ Those of part 3:
 | 4 | pre-development, change of the design | all | Passed, no blocking finding. D1-1 to D3-11 verified, but for long paragraphs and one stale sentence, see D4-6 and D4-7 | | | |
 | 4 | pre-development, change of the design | reliability, requirement-fit | D4-1 to D4-4: `readState` after `close`; a second `close`; a case for the slow flush of another thread; which mark a failed `close` needs | DES-007 steps 1 to 3; TST-005 | advisory | Fixed after the round |
 | 4 | pre-development, change of the design | architecture-standards | D4-5 to D4-7: the notice is not in the table of ARCH-001; long paragraphs; a stale sentence in this CR | ARCH-001; STD-001 | advisory | The first is an open question for smari. The others were fixed after the round |
+| 1 | development, part 4a | reliability, requirement-fit | P1-1: a job held the memtables that were there when it began, so their memory came back only at its end. With little memory, writes would have waited for the whole job | DES-005 Records in memory, Flush; TST-005 U-25 | blocking | Fixed: a job holds segments only, with a test |
+| 1 | development, part 4a | reliability | P1-2: when memory ran out just after the manifest of a compaction, the next try listed every row twice, and a deleted record could come back | REQ-009 AC2; DES-005 Manifest | blocking | Fixed: each manifest names the segments that readers see; a fault test with four ways to go on |
+| 1 | development, part 4a | requirement-fit | P1-3: the flush of 64 MiB in 2 s of P-3 was not measured | TST-005 P-3 | blocking | Fixed: measured |
+| 1 | development, part 4a | reliability, requirement-fit, architecture-standards | P1-4 to P1-8: two steps whose time grows with the number of marks, while no entry is applied; who reports damage; a retry before 10 s; P-3 did not check that a compaction ran; the range rose before the job and not during it | DES-005; TST-005 | advisory | Fixed; for damage, the choices name part 4c |
+| 2 | development, part 4a | reliability, architecture-standards | P2-1, caused by the fix of P1-2: memory ran out just after the manifest of a flush, and a compaction then wrote one without the new segment. A power loss would have lost the flushed records | REQ-009 AC2; DES-005 Manifest | blocking | Fixed: after such a failure no manifest is written any more, and the log ends. Two fault tests, each with the end of the process and a power loss |
+| 2 | development, part 4a | reliability | P2-2, from part 3: after the same failure, a second try of the flush would have shown deleted rows again. P2-3: each failed compaction left a whole segment until the next start | REQ-009 AC2; DES-005 Failure handling | advisory | Fixed with P2-1: there is no second try |
+| 2 | development, part 4a | requirement-fit | P2-4 to P2-6: no test for the wait of 10 s, for a range that rises after the marks were collected, and for views in other threads during compactions | TST-005 U-16, U-21, U-24 | advisory | Fixed: tests added |
+| 3 | development, part 4a | reliability | P3-1: after a compaction had ended the log, a writer without memory waited for ever, because nothing told it that no flush would come | DES-005 Writing to the log, Failure handling | blocking | Fixed: every try of a flush notes that the log ended, with a test |
+| 3 | development, part 4a | reliability | P3-2: when memory ran out before the manifest, each try left a whole new segment on disk until the next start | DES-005 Failure handling; REQ-002 AC11 | blocking | Fixed: an error of any kind before the rename deletes the new files, with a test |
+| 3 | development, part 4a | reliability | P3-3 to P3-5: an unexpected kind of exception at the rename; an entry that failed in the middle could be applied again; a segment stayed open after an error while it was opened | DES-005 Failure handling; REQ-009 AC2 | advisory | Fixed, with tests for the first two |
+| 4 | development, part 4a | architecture-standards | P4-1: a comment named the wrong lock for a field. P4-2: DES-005 does not list the two new cases in which a lack of memory ends the log | ADR-004; DES-005 Failure handling | advisory | P4-1 fixed after the round. P4-2 is an open question for smari |
+| 4 | development, part 4a | reliability | P4-3: a store whose log ended keeps its memtables until it is closed, and other shards may wait for that memory | DES-005 Memory | advisory | Part 4c: `Storage` closes such a store or gives its memtables back |
 
-Rounds 2 and 3 ended with blocking findings, which would hand the stage to smari. smari's standing instruction of 2026-12-31 covers it: "If something fails fix it and run a review round on the proposed fix."
+Rounds 2 and 3 of part 4a also ended with blocking findings, and the same instruction of smari covers rounds 3 and 4.
+
+Rounds 2 and 3 of the change of the design ended with blocking findings, which would hand the stage to smari. smari's standing instruction of 2026-12-31 covers it: "If something fails fix it and run a review round on the proposed fix."
 
 ## Approvals
 
@@ -377,3 +428,27 @@ To run a failed crash case again, use the command that the failure prints. It se
 - The 1,001st segment gave a manifest that the next start would have refused. The flush now fails before it writes one.
 - The helpers of a batch had no limit, so a slow disk could have filled the memory with waiting batches.
 - `apply` told nobody when it waited for memory for memtables that never came free.
+
+**Part 4a, compaction,** on branch `cr-013-storage-node`.
+
+| Path in `storage/src/main/java/io/artemis/storage/` | What it is |
+|---|---|
+| `CompactionRules` | Which segments are written again, and why |
+| `CompactionQueue` | How many jobs run on a node, and how fast they write |
+| `Compactor` | One job: counting waste, and copying rows |
+| `Blocks`, `DirectBlocks` | Reading blocks past the cache |
+| `RowMarks` | Marks that a new segment took over and that no manifest has yet |
+
+**Checks of part 4a, 2026-12-31,** on the same machine:
+
+- `gradlew.bat build --rerun-tasks`: 398 tests passed, none failed or skipped; 283 of them are in `storage`, 30 more than after part 3. This was after the fixes of review round 3, like F-4 and P-3 below.
+- Crash simulator: a program with two compactions and an entry before each of their steps, and one with a flush that ends inside a compaction. It found M-6 and M-10.
+- I-4, before the first review: `storage_model.py` ended with exit code 0. Its four cases have no failure, and it found one in each of the nine broken ones.
+- F-4 on a shard of 1 GiB: 55% less disk space when the deleted half was spread evenly, 50% when it came from some segments. This took 5 to 6 s. The check every 10 minutes can add 600 s.
+- P-3: at 5,000 puts per second, with flushes and a compaction, the slowest of 100,000 `apply` calls took 0.8 ms. The highest of the runs on that day was 1.6 ms. The budget for a pause is 5 ms. A full memtable of 64 MiB was flushed in 49 ms at the median and 61 ms at most. The budget is 2 s.
+- Defects were put back one at a time: 12 before the first review, 7 after round 1, 7 after round 2, two of them for the second time, and 5 after round 3. Tests found 8, 6, 7 and 5 of them at first. The others were found after tests were added or made stronger.
+
+**Defects that these tests found,** before the first review, both fixed:
+
+- The manifest named segments in an order that the next start would have refused.
+- The block cache took its memory on the thread of a reader. Each step of 64 MiB held that reader, and others with it, for about 10 ms. This was in part 2.

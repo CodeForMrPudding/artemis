@@ -15,18 +15,24 @@ final class SegmentReader {
 
     private final Segment segment;
     private final long rows;
-    private final BlockReader keys;
-    private final BlockReader records;
-    private final BlockReader vectors;
+    private final Blocks keys;
+    private final Blocks records;
+    private final Blocks vectors;
     /** Room for a header and a key. */
     private final MemorySegment scratch = MemorySegment.ofArray(new byte[RecordCodec.HEADER_SIZE + Key.MAX_LENGTH]);
 
     SegmentReader(Segment segment, long deadline) {
+        this(segment, segment.reader(BlockFileType.KEYS, deadline), segment.reader(BlockFileType.RECORDS, deadline),
+                segment.reader(BlockFileType.VECTORS, deadline));
+    }
+
+    /** With another way to the blocks of its files. */
+    SegmentReader(Segment segment, Blocks keys, Blocks records, Blocks vectors) {
         this.segment = segment;
         this.rows = segment.rows();
-        this.keys = segment.reader(BlockFileType.KEYS, deadline);
-        this.records = segment.reader(BlockFileType.RECORDS, deadline);
-        this.vectors = segment.reader(BlockFileType.VECTORS, deadline);
+        this.keys = keys;
+        this.records = records;
+        this.vectors = vectors;
     }
 
     long order(long row) throws IOException {
@@ -86,6 +92,11 @@ final class SegmentReader {
             }
         }
         return low;
+    }
+
+    /** The row after the last one whose {@code order} is at most this one. */
+    long endOf(long order) throws IOException {
+        return order == -1L ? rows : firstFrom(order + 1);
     }
 
     /** How far a value lies between two others, from 0 to 1. */
@@ -151,6 +162,15 @@ final class SegmentReader {
                     "row " + row + " has no place in its file");
         }
         return end - start + RecordCodec.up8(4L * segment.dimension());
+    }
+
+    /** The size of the entries from one row to before another, from {@code keys} alone. */
+    long sizeOfRows(long first, long end) throws IOException {
+        return startOf(end) - startOf(first) + (end - first) * RecordCodec.up8(4L * segment.dimension());
+    }
+
+    private long startOf(long row) throws IOException {
+        return row < rows ? keys.number(SegmentLayout.startAt(rows, row)) : records.file().contentSize();
     }
 
     /** The size of the whole entry of a row (DES-013). */

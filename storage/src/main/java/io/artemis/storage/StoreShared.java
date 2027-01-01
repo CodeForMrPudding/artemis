@@ -28,6 +28,7 @@ final class StoreShared {
     private final BlockCache cache;
     private final MemtableMemory memory;
     private final StoreSettings settings;
+    private final CompactionQueue compactions;
     private final List<ShardStore> stores = new CopyOnWriteArrayList<>();
     private final AtomicBoolean reliefPlanned = new AtomicBoolean();
 
@@ -37,6 +38,7 @@ final class StoreShared {
         this.cache = cache;
         this.memory = memory;
         this.settings = settings;
+        this.compactions = new CompactionQueue(background, settings.compaction());
     }
 
     Disk disk() {
@@ -57,6 +59,10 @@ final class StoreShared {
 
     StoreSettings settings() {
         return settings;
+    }
+
+    CompactionQueue compactions() {
+        return compactions;
     }
 
     void add(ShardStore store) {

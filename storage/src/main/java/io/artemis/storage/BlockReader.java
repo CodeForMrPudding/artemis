@@ -9,7 +9,7 @@ import java.util.concurrent.TimeUnit;
  * Reads the blocks of one file through the cache, for one user (DES-005, Memory). A block is held while its
  * bytes are used, and let go after. At most {@link #MOST_HOLDS} are held at a time.
  */
-public final class BlockReader {
+public final class BlockReader implements Blocks {
 
     /** So that one reader cannot keep the cache from the others. */
     public static final int MOST_HOLDS = 8;
@@ -30,7 +30,8 @@ public final class BlockReader {
         this.deadline = deadline;
     }
 
-    BlockFile file() {
+    @Override
+    public BlockFile file() {
         return file;
     }
 
@@ -41,6 +42,7 @@ public final class BlockReader {
      * @throws Damaged when it is not what was written
      * @throws Overloaded when no memory became free before the deadline
      */
+    @Override
     public int hold(int block) throws IOException {
         java.util.Objects.checkIndex(block, file.blocks());
         if (!holds.tryAcquire()) {
@@ -70,10 +72,12 @@ public final class BlockReader {
     }
 
     /** The 64 KiB of a held block. After the end of a shorter last block come zeros. */
+    @Override
     public MemorySegment memory(int place) {
         return cache.memory(place);
     }
 
+    @Override
     public void release(int place) {
         cache.release(place);
         holds.release();
@@ -82,30 +86,5 @@ public final class BlockReader {
     /** Reads up to 1 MiB of the next blocks in advance. */
     public void readAhead(int first, int count) {
         cache.readAhead(table, file, first, count);
-    }
-
-    /** The number at a place of the content that is a multiple of 8, so it never crosses a block. */
-    long number(long at) throws IOException {
-        int place = hold((int) (at / BlockFormat.BLOCK));
-        try {
-            return memory(place).get(RecordCodec.I64, at % BlockFormat.BLOCK);
-        } finally {
-            release(place);
-        }
-    }
-
-    /** Copies content, across blocks when needed. */
-    void copy(long at, MemorySegment target, long offset, long length) throws IOException {
-        for (long done = 0; done < length; ) {
-            long inBlock = (at + done) % BlockFormat.BLOCK;
-            long part = Math.min(BlockFormat.BLOCK - inBlock, length - done);
-            int place = hold((int) ((at + done) / BlockFormat.BLOCK));
-            try {
-                MemorySegment.copy(memory(place), inBlock, target, offset + done, part);
-            } finally {
-                release(place);
-            }
-            done += part;
-        }
     }
 }
