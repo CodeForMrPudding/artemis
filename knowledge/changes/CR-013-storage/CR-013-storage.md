@@ -12,18 +12,18 @@ entry_step: design
 stage: development
 handoff:
 links:
-  requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-015, REQ-019, REQ-020, REQ-021, REQ-022]
+  requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-015, REQ-019, REQ-020, REQ-021, REQ-022, REQ-014]
   decisions: [ADR-003, ADR-004, ADR-016, ADR-020]
   designs: [DES-005, DES-013]
-  ux: []
+  ux: [UX-002]
   test_specs: [TST-005, TST-013]
   guides: []
   standards: [STD-003]
   plans: [PLAN-001]
   pipelines: []
   changes: [CR-007, CR-014]
-  code: [storage/src/main/java/io/artemis/storage/Disk.java, storage/src/main/java/io/artemis/storage/SystemDisk.java, storage/src/main/java/io/artemis/storage/ShardLog.java, storage/src/main/java/io/artemis/storage/LogScan.java, storage/src/main/java/io/artemis/storage/LogFormat.java, storage/src/main/java/io/artemis/storage/LogFileReader.java, storage/src/main/java/io/artemis/storage/VersionedFile.java, storage/src/main/java/io/artemis/storage/LogTail.java, storage/src/main/java/io/artemis/storage/LogMemory.java, storage/src/main/java/io/artemis/storage/SyncPolicy.java, storage/src/main/java/io/artemis/storage/LogEntry.java, storage/src/main/java/io/artemis/storage/LogFile.java, storage/src/main/java/io/artemis/storage/LogReport.java, storage/src/main/java/io/artemis/storage/LogShared.java, storage/src/main/java/io/artemis/storage/LogSettings.java, storage/src/main/java/io/artemis/storage/Checksum.java, storage/src/main/java/io/artemis/storage/CheckedRead.java, storage/src/main/java/io/artemis/storage/ReplicaId.java, storage/src/main/java/io/artemis/storage/Background.java, storage/src/main/java/io/artemis/storage/BackgroundThreads.java, storage/src/main/java/io/artemis/storage/Mistake.java, storage/src/main/java/io/artemis/storage/Damaged.java, storage/src/main/java/io/artemis/storage/DiskFull.java, storage/src/main/java/io/artemis/storage/LogFailed.java, storage/src/main/java/io/artemis/storage/NoLongerKept.java, storage/src/main/java/io/artemis/storage/UnknownFormat.java, storage/src/main/java/io/artemis/storage/NotOpened.java, storage/src/main/java/io/artemis/storage/BlockFormat.java, storage/src/main/java/io/artemis/storage/BlockFileType.java, storage/src/main/java/io/artemis/storage/FileId.java, storage/src/main/java/io/artemis/storage/BlockFileWriter.java, storage/src/main/java/io/artemis/storage/BlockFile.java, storage/src/main/java/io/artemis/storage/OpenFiles.java, storage/src/main/java/io/artemis/storage/BlockCache.java, storage/src/main/java/io/artemis/storage/BlockReader.java, storage/src/main/java/io/artemis/storage/Overloaded.java, storage/src/main/java/io/artemis/storage/SegmentWriter.java, storage/src/main/java/io/artemis/storage/SpooledNumbers.java, storage/src/main/java/io/artemis/storage/SegmentLayout.java, storage/src/main/java/io/artemis/storage/Segment.java, storage/src/main/java/io/artemis/storage/SegmentReader.java, storage/src/main/java/io/artemis/storage/Counted.java, storage/src/main/java/io/artemis/storage/Keys.java, storage/src/main/java/io/artemis/storage/Memtable.java, storage/src/main/java/io/artemis/storage/MemtableMemory.java, storage/src/main/java/io/artemis/storage/Leftover.java, storage/src/main/java/io/artemis/storage/Manifest.java, storage/src/main/java/io/artemis/storage/ShardStore.java, storage/src/main/java/io/artemis/storage/StoreParts.java, storage/src/main/java/io/artemis/storage/StoreShared.java, storage/src/main/java/io/artemis/storage/StoreSettings.java, storage/src/main/java/io/artemis/storage/AppliedEntry.java, storage/src/main/java/io/artemis/storage/ShardIndex.java, storage/src/main/java/io/artemis/storage/ShardView.java, storage/src/main/java/io/artemis/storage/Replica.java, storage/src/main/java/io/artemis/storage/ReplicaReport.java, storage/src/main/java/io/artemis/storage/ReplicaPlace.java, storage/src/main/java/io/artemis/storage/SecondReplica.java, storage/src/main/java/io/artemis/storage/SecondDirectory.java, storage/src/main/java/io/artemis/storage/SplitPoint.java, storage/src/main/java/io/artemis/storage/Snapshot.java, storage/src/main/java/io/artemis/storage/SnapshotFile.java, storage/src/main/java/io/artemis/storage/SnapshotTarget.java, storage/src/main/java/io/artemis/storage/SegmentCheck.java]
-  tests: [storage/src/test/java/io/artemis/storage/ShardLogTest.java, storage/src/test/java/io/artemis/storage/LogScanTest.java, storage/src/test/java/io/artemis/storage/LogCrashTest.java, storage/src/test/java/io/artemis/storage/VersionedFileTest.java, storage/src/test/java/io/artemis/storage/SystemDiskTest.java, storage/src/test/java/io/artemis/storage/ModelDisk.java, storage/src/test/java/io/artemis/storage/LogFaultTest.java, storage/src/test/java/io/artemis/storage/SegmentTest.java, storage/src/test/java/io/artemis/storage/BlockCacheTest.java, storage/src/test/java/io/artemis/storage/OpenFilesTest.java, storage/src/test/java/io/artemis/storage/MemtableTest.java, storage/src/test/java/io/artemis/storage/ShardStoreTest.java, storage/src/test/java/io/artemis/storage/StoreCrashTest.java, storage/src/test/java/io/artemis/storage/ManifestTest.java, storage/src/test/java/io/artemis/storage/StoreFixture.java, storage/src/test/java/io/artemis/storage/StoreCrashRun.java, storage/src/test/java/io/artemis/storage/SplitTest.java, storage/src/test/java/io/artemis/storage/SnapshotTest.java, storage/src/test/java/io/artemis/storage/SentSnapshot.java, storage/src/test/java/io/artemis/storage/SplitBenchmark.java]
+  code: [storage/src/main/java/io/artemis/storage/Disk.java, storage/src/main/java/io/artemis/storage/SystemDisk.java, storage/src/main/java/io/artemis/storage/ShardLog.java, storage/src/main/java/io/artemis/storage/LogScan.java, storage/src/main/java/io/artemis/storage/LogFormat.java, storage/src/main/java/io/artemis/storage/LogFileReader.java, storage/src/main/java/io/artemis/storage/VersionedFile.java, storage/src/main/java/io/artemis/storage/LogTail.java, storage/src/main/java/io/artemis/storage/LogMemory.java, storage/src/main/java/io/artemis/storage/SyncPolicy.java, storage/src/main/java/io/artemis/storage/LogEntry.java, storage/src/main/java/io/artemis/storage/LogFile.java, storage/src/main/java/io/artemis/storage/LogReport.java, storage/src/main/java/io/artemis/storage/LogShared.java, storage/src/main/java/io/artemis/storage/LogSettings.java, storage/src/main/java/io/artemis/storage/Checksum.java, storage/src/main/java/io/artemis/storage/CheckedRead.java, storage/src/main/java/io/artemis/storage/ReplicaId.java, storage/src/main/java/io/artemis/storage/Background.java, storage/src/main/java/io/artemis/storage/BackgroundThreads.java, storage/src/main/java/io/artemis/storage/Mistake.java, storage/src/main/java/io/artemis/storage/Damaged.java, storage/src/main/java/io/artemis/storage/DiskFull.java, storage/src/main/java/io/artemis/storage/LogFailed.java, storage/src/main/java/io/artemis/storage/NoLongerKept.java, storage/src/main/java/io/artemis/storage/UnknownFormat.java, storage/src/main/java/io/artemis/storage/NotOpened.java, storage/src/main/java/io/artemis/storage/BlockFormat.java, storage/src/main/java/io/artemis/storage/BlockFileType.java, storage/src/main/java/io/artemis/storage/FileId.java, storage/src/main/java/io/artemis/storage/BlockFileWriter.java, storage/src/main/java/io/artemis/storage/BlockFile.java, storage/src/main/java/io/artemis/storage/OpenFiles.java, storage/src/main/java/io/artemis/storage/BlockCache.java, storage/src/main/java/io/artemis/storage/BlockReader.java, storage/src/main/java/io/artemis/storage/Overloaded.java, storage/src/main/java/io/artemis/storage/SegmentWriter.java, storage/src/main/java/io/artemis/storage/SpooledNumbers.java, storage/src/main/java/io/artemis/storage/SegmentLayout.java, storage/src/main/java/io/artemis/storage/Segment.java, storage/src/main/java/io/artemis/storage/SegmentReader.java, storage/src/main/java/io/artemis/storage/Counted.java, storage/src/main/java/io/artemis/storage/Keys.java, storage/src/main/java/io/artemis/storage/Memtable.java, storage/src/main/java/io/artemis/storage/MemtableMemory.java, storage/src/main/java/io/artemis/storage/Leftover.java, storage/src/main/java/io/artemis/storage/Manifest.java, storage/src/main/java/io/artemis/storage/ShardStore.java, storage/src/main/java/io/artemis/storage/StoreParts.java, storage/src/main/java/io/artemis/storage/StoreShared.java, storage/src/main/java/io/artemis/storage/StoreSettings.java, storage/src/main/java/io/artemis/storage/AppliedEntry.java, storage/src/main/java/io/artemis/storage/ShardIndex.java, storage/src/main/java/io/artemis/storage/ShardView.java, storage/src/main/java/io/artemis/storage/Replica.java, storage/src/main/java/io/artemis/storage/ReplicaReport.java, storage/src/main/java/io/artemis/storage/ReplicaPlace.java, storage/src/main/java/io/artemis/storage/SecondReplica.java, storage/src/main/java/io/artemis/storage/SecondDirectory.java, storage/src/main/java/io/artemis/storage/SplitPoint.java, storage/src/main/java/io/artemis/storage/Snapshot.java, storage/src/main/java/io/artemis/storage/SnapshotFile.java, storage/src/main/java/io/artemis/storage/SnapshotTarget.java, storage/src/main/java/io/artemis/storage/SegmentCheck.java, storage/src/main/java/io/artemis/storage/Storage.java, storage/src/main/java/io/artemis/storage/OpenLogs.java, storage/src/main/java/io/artemis/storage/ReplicaListener.java, storage/src/main/java/io/artemis/storage/Trash.java, storage/src/main/java/io/artemis/storage/Space.java, storage/src/main/java/io/artemis/storage/DiskSpace.java, storage/src/main/java/io/artemis/storage/DiskState.java, storage/src/main/java/io/artemis/storage/DataDirectoryInUse.java, storage/src/main/java/io/artemis/storage/HardLinksMissing.java, storage/src/main/java/io/artemis/storage/MemoryShares.java, storage/src/main/java/io/artemis/storage/StorageConfiguration.java, storage/src/main/java/io/artemis/storage/FormatCheck.java, node/src/main/java/io/artemis/node/Application.java]
+  tests: [storage/src/test/java/io/artemis/storage/ShardLogTest.java, storage/src/test/java/io/artemis/storage/LogScanTest.java, storage/src/test/java/io/artemis/storage/LogCrashTest.java, storage/src/test/java/io/artemis/storage/VersionedFileTest.java, storage/src/test/java/io/artemis/storage/SystemDiskTest.java, storage/src/test/java/io/artemis/storage/ModelDisk.java, storage/src/test/java/io/artemis/storage/LogFaultTest.java, storage/src/test/java/io/artemis/storage/SegmentTest.java, storage/src/test/java/io/artemis/storage/BlockCacheTest.java, storage/src/test/java/io/artemis/storage/OpenFilesTest.java, storage/src/test/java/io/artemis/storage/MemtableTest.java, storage/src/test/java/io/artemis/storage/ShardStoreTest.java, storage/src/test/java/io/artemis/storage/StoreCrashTest.java, storage/src/test/java/io/artemis/storage/ManifestTest.java, storage/src/test/java/io/artemis/storage/StoreFixture.java, storage/src/test/java/io/artemis/storage/StoreCrashRun.java, storage/src/test/java/io/artemis/storage/SplitTest.java, storage/src/test/java/io/artemis/storage/SnapshotTest.java, storage/src/test/java/io/artemis/storage/SentSnapshot.java, storage/src/test/java/io/artemis/storage/SplitBenchmark.java, storage/src/test/java/io/artemis/storage/StorageTest.java, storage/src/test/java/io/artemis/storage/LogFailureTest.java, storage/src/test/java/io/artemis/storage/DiskSpaceTest.java, storage/src/test/java/io/artemis/storage/KilledNodeTest.java, storage/src/test/java/io/artemis/storage/NodeFixture.java, storage/src/test/java/io/artemis/storage/StorageConfigurationTest.java]
 ---
 
 ## Request
@@ -99,13 +99,14 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 | 5 | Opening a replica, and what was found | `Replica.java`, `ReplicaReport.java`, `ShardLog.java` | U-12b; the process kill of F-1 | as above |
 | 6 | Crashes, failing disks and the mistakes that must be found | `Mistake.java`; `StoreCrashRun.java` and `StoreFixture.java` in the tests | C-1 to C-10, C-18, C-20; I-1, I-3, I-6; M-1 to M-4, M-9 | as above |
 
-**Part 4** comes as three merge requests (proposed), because it is larger than the others:
+**Part 4** comes as four merge requests (proposed), because it is larger than the others. Part 4c was split in two when it began:
 
 | Request | What it builds | Cases |
 |---|---|---|
 | 4a | Compaction | U-21, U-22, C-11, M-6, M-10, F-4; compactions in U-13, U-15, U-16, U-24, U-25, I-1 and I-3; I-4; P-3 |
 | 4b | Split, snapshots, `clear` | U-19, U-20, U-32; C-12 to C-15, C-17; M-7; S-2, S-3; P-4 |
-| 4c | `Storage`, disk space, the check in the background, metrics, `checkpointFile`, and the code for the change of the design. Also the memory of a store whose log ended (P4-3) | All others |
+| 4c | `Storage` with its directories and its lock, disk space, the shares of memory, and the code for the change of the design. Also the memory of a store whose log ended (P4-3) | U-28, U-31, U-34 to U-37, C-16, C-18 to C-20c, I-1 and I-6 for these, UC-1 |
+| 4d | First the findings R5-1 to R5-3. Then the check in the background, metrics, `checkpointFile`, the log line for damage, and `StorageEngine` removed | U-30, F-2, F-3, I-8, S-5, P-1, P-2, P-5 to P-7, and all others |
 
 **Part 4a,** on branch `cr-013-storage-node`:
 
@@ -125,6 +126,17 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 | 3 | Sending and receiving a snapshot | `Snapshot.java`, `SnapshotFile.java`, `SnapshotTarget.java`, `SegmentCheck.java`, `BlockFile.java`, `BlockCache.java`, `Compactor.java` | U-20, C-15, S-2, S-3, I-1 | as above |
 | 4 | A new store and log in the place of the old ones, also for `clear` | `Replica.java`, `ReplicaPlace.java`, `ShardLog.java`, `ShardStore.java` | U-32, C-15, C-17, I-1 | as above |
 | 5 | The pause of a split on a real disk | `SplitBenchmark.java` in the tests | P-4 | `gradlew.bat :storage:performanceTest --tests *SplitBenchmark` |
+
+**Part 4c,** on branch `cr-013-storage-whole`:
+
+| Step | What changes | Files in `storage/src/main/java/io/artemis/storage/` | Test cases | How to verify locally |
+|---|---|---|---|---|
+| 1 | The change of the design in code: the notice, `writeState` after a failure, an opening that fails, the limit of 10 s | `OpenLogs.java`, `ReplicaListener.java`, `ShardLog.java`, `Replica.java`, `ShardStore.java`, `StoreShared.java`, `BackgroundThreads.java` | U-28, C-18, C-20 to C-20c | `gradlew.bat :storage:test` |
+| 2 | What cannot be deleted goes to `trash/` | `Trash.java`, `Leftover.java`, `SecondDirectory.java`, `SnapshotTarget.java` | U-34, C-19 | as above |
+| 3 | The data directory: lock, hard links, versions, leftovers, and the replicas in it | `Storage.java`, `SystemDisk.java`, `OpenFiles.java`, `FormatCheck.java`, `BlockFile.java`, `DataDirectoryInUse.java`, `HardLinksMissing.java`, `UnknownFormat.java`, `ReplicaId.java` | U-31, U-34 to U-36, C-16, C-19, I-1, I-6, UC-1, S-4 | as above |
+| 4 | Disk space, and which compaction starts | `DiskSpace.java`, `DiskState.java`, `Space.java`, `CompactionRules.java`, `Compactor.java` | U-37 | as above |
+| 5 | Settings and the shares of memory. A node checks these settings when it starts | `StorageConfiguration.java`, `MemoryShares.java`; `Application.java` in `node` | U-28 | `gradlew.bat :storage:test :node:test` |
+| 6 | A start syncs the names that a killed run left unsynced (found in this part) | `ShardLog.java`, `ShardStore.java`, `Storage.java` | The programs of `StoreCrashTest` (C-8 to C-11), C-12 and C-16, each with a kill and then a power loss | as above |
 
 **A change of the design** between parts 3 and 4, on branch `cr-013-storage-design`. It is at the level of Design, as AGENTS.md asks for a protected area. It changes DES-005 and TST-005 only:
 
@@ -179,7 +191,7 @@ Those of part 3:
 - Leftover files are deleted by `start`, after the caller has read the report. Opening alone changes nothing on disk.
 - `index` is not told of audit events that leave by age. It has no graph for them.
 - At most 8 helpers of a shard read blocks for the next entries. Each keeps the keys of its batch in memory, so their number has a limit.
-- `apply` waits for memory as long as it takes, and writes a warning every 10 s. This is how part 3 is built. Part 4 replaces it by the limit of 10 s.
+- `apply` waited for memory as long as it took. Since part 4c it gives up after 10 s (DES-005).
 - When the largest memtable of the node cannot be flushed, the next largest one is. One broken shard then stops no other.
 - A view that a caller asks for has a time limit for its reads, because they may wait for memory.
 
@@ -189,7 +201,7 @@ Those of part 4a:
 - Waste is what the manifest marks as gone or leaves out of the range. What only memory knows does not count yet.
 - Marks that no manifest has yet are kept beside the new segment until the next flush. They are collected before the manifest is written and while entries go on. Only those made meanwhile are added while none is applied.
 - The manifest names segments in the order of their numbers, whichever of a flush and a compaction ends first.
-- After damage is found, the shard is not compacted again until it is opened again. For now the log of the node says so. Part 4c tells `replication`, together with the check in the background.
+- After damage is found, the shard is not compacted again until it is opened again. For now the log of the node says so. Part 4d tells `replication`, together with the check in the background.
 - Other failures are tried again after 10 s, and not earlier.
 - What needs much memory happens before a manifest is written, in a flush and in a compaction. If the small rest still fails, readers would stay behind the manifest. The use of the log then ends, as when nobody knows which manifest is on disk. Reading goes on, no other manifest is written, and a start goes on from the one on disk.
 - Any error in the rename of a manifest or of `state`, or in the sync after it, leaves the name unsure and ends the log. This includes a lack of memory. Any earlier error leaves the old file, and the new segment is deleted.
@@ -220,24 +232,51 @@ Those of part 4b:
 - The block cache refuses a file that has the id of another one and another checksum. Otherwise a wrong snapshot could change what the other file's readers see. This stops accidents. A member of the cluster that forges the checksum too could still do it. ARCH-001 accepts that a stolen node certificate gives access to all data.
 - While a snapshot takes effect or `clear` runs, `replication` applies and appends nothing. It closes snapshots before it closes their store.
 
+Those of part 4c:
+
+- `openReplica` also takes whether the log may use the last part of the disk, as the cluster records do, and the `index` of the shard. The Operations table of DES-005 names neither.
+- `openReplica` and `deleteReplica` refuse a replica that is open. `deleteReplica` also fails with `IOException` while a view or a snapshot reads its files. The same call may be made again.
+- The notice has threads of its own, which are made when needed. It therefore never waits for a flush or a compaction. When the machine has no thread for it, it comes within a second.
+- Nobody is told of a failed log that `replication` has already replaced, because the notice names only the replica.
+- After the notice, `replication` closes the replica, as DES-007 step 3 says. Its memtables are free then, which settles P4-3.
+- Only the newest log of a replica may write `state`. Older ones get an `IllegalStateException`, and so does every log once the storage is closed.
+- A process can be killed between a rename and its sync. The next run sees the new name, but a power loss could still take it away. A start therefore syncs the names of all replicas, and the first sync of a log covers the directory of its replica. Nothing is deleted before these syncs.
+- A new replica that fails after it has its name is moved to `trash/`. When that fails too, nobody can use it, and the next call about it tries again.
+- A log file that cannot be deleted stays in its place, and is tried again each minute. DES-005 says that it moves to `trash/`. It can still be read where it is, and a log needs its files without a gap. Files left by a cut are tried again with the next new file.
+- Once the storage is closed, `clear`, `finish` and `split` are refused too. Closing waits for those that run.
+- When the directory above the data directory may not be read, its sync is not possible. A start that would have to make the data directory then stops, and leaves nothing behind unless it is killed just then. With a directory that was there before, it logs a warning.
+- At the start, the version of every file of every replica is checked before anything is deleted. This reads the manifest and `state` whole, and only the first bytes of each log file and block file, for 16 replicas at a time. A damaged file does not stop the start, because the opening of its replica reports it.
+- The data directory is made private when the node starts, also when somebody else made it. If that fails, a warning says so.
+- Ids are 0 or more. Shard 0 is the one of the cluster records (DES-009).
+- On a disk below 100 GiB a state ends at 1% of the disk above its limit, and not at 1 GiB (proposed). Otherwise it could never end on a very small disk.
+- A compaction that does not fit never starts, in any state of the disk. It would fill the disk before it ends. Those that run at the same time share the room above the limit of `FULL`.
+- At `FULL`, segments without any row left stay too, because DES-005 says that no compaction starts.
+- When the free space cannot be read, the last state stays. The start fails without it.
+- The background has as many threads as the machine has cores, and those for compactions on top.
+- The block cache gets all memory that DES-005 leaves for `index`, until `index` exists. It never gives any back, so step 5 of PLAN-001 must take the share of `index` before the cache grows.
+- Settings are read as text, so that a value that is no number gets the message of UX-002 too.
+
 **Not run in this step:**
 
 - F-1 needs a Linux disk and a virtual machine whose power can be cut. U-3 in part 1 and F-1 in part 3 kill the process on Windows, and the simulator stands for the power loss. The rest waits for a Linux machine.
-- S-4 needs Linux or macOS. The code is written in part 4, and the case waits for such a machine.
+- S-4 needs Linux or macOS. Its code and its test are written, and the test is skipped on Windows.
 - U-26 and U-27b on ARM go to CR-014.
 - P-1 to P-7 name the reference machine of REQ-021, which does not exist yet. Part 4 runs them here, and the report says so.
 
-**Traces to:** the criteria in the coverage table of TST-005; part 1 to REQ-009 AC1 to AC5 and AC7 to AC9, and REQ-015 AC1 for the cache of log entries; part 2 to REQ-002 AC1 to AC3 and REQ-003 AC1, AC2 for records in memory and in segments, REQ-009 AC3 and AC8 for damage in block files, and REQ-015 AC1 for the block cache; part 3 to the same criteria through the store, REQ-001 AC10, REQ-002 AC9, REQ-004 AC7, REQ-009 AC1, AC2, AC5, AC9, REQ-013 AC2 and REQ-020 AC3; part 4a to REQ-001 AC10, REQ-002 AC1 to AC3 and AC11, and REQ-009 AC1, AC2, AC4 and AC9; part 4b to REQ-002 AC3, REQ-009 AC1, AC2 and AC3, REQ-010 AC3, REQ-011 AC9, REQ-012 AC7, and REQ-015 AC1 for blocks that two shards share.
+**Traces to:** the criteria in the coverage table of TST-005; part 1 to REQ-009 AC1 to AC5 and AC7 to AC9, and REQ-015 AC1 for the cache of log entries; part 2 to REQ-002 AC1 to AC3 and REQ-003 AC1, AC2 for records in memory and in segments, REQ-009 AC3 and AC8 for damage in block files, and REQ-015 AC1 for the block cache; part 3 to the same criteria through the store, REQ-001 AC10, REQ-002 AC9, REQ-004 AC7, REQ-009 AC1, AC2, AC5, AC9, REQ-013 AC2 and REQ-020 AC3; part 4a to REQ-001 AC10, REQ-002 AC1 to AC3 and AC11, and REQ-009 AC1, AC2, AC4 and AC9; part 4b to REQ-002 AC3, REQ-009 AC1, AC2 and AC3, REQ-010 AC3, REQ-011 AC9, REQ-012 AC7, and REQ-015 AC1 for blocks that two shards share; part 4c to REQ-009 AC1 to AC4 and AC9 for the start and for replicas that come and go, REQ-002 AC11 for disk space, and REQ-014 AC7 for the settings.
 
 **Risk and rollback.** No other module uses the log yet, so nothing else changes. Rolling back removes the new classes.
 
 ## Open questions
 
+- (smari) Confirm the choices of part 4c, listed under "Those of part 4c".
+- (smari) Should DES-005 say at its next change what the first sync of a start covers, and get the two inputs of `openReplica`, the margin for small disks, and that log files which cannot be deleted stay in place (proposed)?
+- (smari) Should TST-005 get a case for closing the storage while a replica is opened, cleared, filled, split or started (proposed)?
+
 - (smari) F-1 with a power cut and S-4 need a Linux machine. Which one can be used?
 - (smari) The notice is an interface that `storage` declares and `replication` implements. ARCH-001 lists such interfaces. Should its table get the row at its next change (proposed)?
 - (smari) When memory runs out in the middle of an entry, or between a manifest and the change for readers, the log of the shard ends. `replication` then fills the replica again. Should DES-005 get a row for both cases at its next change (proposed)?
-- (smari) Three rows of the Operations table of DES-005 differ from what is built. `clear` needs the collection, the dimension and the range, because the manifest may be damaged. `clear` and `finish` give back a new replica. `split` gives none when the second one was there. Should the table say so at the next change of DES-005 (proposed)?
-- (smari) Should a later change protect the block cache also against a member that forges a file's id and checksum (proposed: no, because of ARCH-001, Security)?
+- Settled on 2026-12-31, after part 4b (Approvals): its choices are accepted. The Operations table of DES-005 names, at its next change, the inputs of `clear`, the new replica that `clear` and `finish` give back, and that `split` may give none. The block cache gets no protection against a member that forges a file's id and checksum.
 - Settled on 2026-12-31 (Approvals): the choices of part 3; `apply` gives up after 10 s without memory; `writeState` still tries after the log failed. The code follows with part 4c.
 - Settled by the approval of DES-005 and TST-005 on 2026-12-31: the choices of parts 1 and 2, the notice when a log fails, `writeState` after `close`, and the closing of an opening that failed. smari merged parts 1 to 4a as merge requests of their own, so 4b and 4c follow in the same way.
 
@@ -366,6 +405,30 @@ Those of part 4b:
 | 2 | development, part 4b | architecture-standards, requirement-fit | Q2-4: `finish` and `split` differ from the Operations table, and not only `clear`. Q2-5, Q2-7: two texts of this CR were not exact | DES-005 Operations; TST-005 P-4 | advisory | Q2-4 is part of the open question; the texts are corrected |
 | 2 | development, part 4b | requirement-fit | Q2-6: I-1 did not cover sending a snapshot | TST-005 I-1 | advisory | Fixed: a test fails each operation once and three times |
 | 2 | development, part 4b | architecture-standards | Q2-8: `SecondReplica` kept arrays without copying them. Q2-9: two tests cited no case | STD-003 rules 1 and 9 | advisory | Fixed |
+| 1 | development, part 4c | reliability | R1-1: after a kill during a split, the directory of all shards was not synced at the next start. A power loss could have lost the second half with its confirmed entries | REQ-009 AC1; DES-005 Testing | blocking | Fixed: `Storage.open` syncs the names of all replicas; a test stops a split at each step |
+| 1 | development, part 4c | reliability, requirement-fit | R1-2: only the manifest and `state` were checked for an unknown version before the start deletes anything | DES-005 Opening a shard; TST-005 U-35 | blocking | Fixed: log files and block files too, each with a test |
+| 1 | development, part 4c | architecture-standards | R1-3: no test for two cases of U-28, a full memtable and a flush of its own that take longer than 10 s, and one test compared counts of zero | TST-005 U-28 | blocking | Fixed: tests added |
+| 1 | development, part 4c | architecture-standards, requirement-fit | R1-4: three new classes were linked from no requirement | AGENTS.md Code rules | blocking | Fixed: linked from REQ-009 |
+| 1 | development, part 4c | reliability | R1-5: the trash was emptied, and log files deleted, before the syncs that make this safe | DES-005 Failure handling; TST-005 C-19 | advisory | Fixed, with tests |
+| 1 | development, part 4c | reliability | R1-6: a slow listener could have stopped the look at the free space. R1-7: a move to `trash/` could have met a name from an earlier run. R1-8: two new replicas of one new shard at once could fail | DES-005 Disk space, Operations | advisory | Fixed |
+| 1 | development, part 4c | reliability | R1-9: a `writeState` that runs while the storage closes could write after the lock is given back. R1-10: what a notice means when the log was replaced meanwhile. R1-11: room of a compaction could be lost when memory runs out | DES-005 Operations, Disk space | advisory | Fixed; R1-10 is a rule in `ReplicaListener` |
+| 2 | development, part 4c | all | R1-1 to R1-11 verified, but for one race in the trash (R2-2) and the same calls as R1-9 in other places (R2-4) | | | |
+| 2 | development, part 4c | architecture-standards, reliability | R2-1: no test let an operation of a start fail, or ran a start on a full disk | TST-005 I-1, I-6 | blocking | Fixed: each operation of a start fails once and three times; starts on full disks |
+| 2 | development, part 4c | reliability | R2-2: a replica that moved to the trash while it was being emptied could lose files before its move was synced | TST-005 C-19 | advisory | Fixed, with a test |
+| 2 | development, part 4c | reliability | R2-3: a full or broken disk was reported as one without hard links. R2-4: `clear`, `finish` and `split` could run after the storage was closed. R2-5: a directory above that may not be read stopped every start | UX-002; DES-005 Operations, Files | advisory | Fixed, with tests |
+| 2 | development, part 4c | requirement-fit | R2-6: the log lines for the disk space were not those of UX-002. R2-10: a node did not check the settings of `storage` when it starts | UX-002 Log messages; REQ-014 AC7 | advisory | Fixed, with tests |
+| 2 | development, part 4c | architecture-standards | R2-7: no test of `apply` on a machine without memory. R2-8: the margin on small disks differs from DES-005. R2-9: log files do not move to `trash/` | TST-005 U-28; DES-005 | advisory | R2-7: test added. R2-8 and R2-9: choices, asked under Open questions |
+| 2 | development, part 4c | requirement-fit, architecture-standards | R2-11: this text named more cases than ran, and no requirements for part 4c. R2-12: tests without a case, and no check for null. R2-13: the notice can come for two replicas at the same time | AGENTS.md; STD-003 rules 3 and 9 | advisory | Fixed |
+| 3 | development, part 4c | all | R2-1 to R2-13 verified in the code; the tests of R2-1, R2-2 and R2-4 were too weak (below) | | | |
+| 3 | development, part 4c | reliability, architecture-standards | R3-1: the test of R2-2 tried only a power loss that undoes everything, so it passed with the fault put back. The mutation check found the same | TST-005 C-19 | blocking | Fixed: 256 disks after a power loss. It fails now with the fault put back |
+| 3 | development, part 4c | reliability | R3-2: the test on a full disk would have accepted a start that fails. R3-3: a second start took the data directory of a failed first one for an old one. R3-4: no test closed the storage while `clear` ran, or called `finish` after it | TST-005 I-6, U-36; DES-005 Files | advisory | Fixed, with tests |
+| 3 | development, part 4c | requirement-fit | R3-5: this text said that the version check reads a small piece of every file, but it reads `state` and the manifest whole | DES-005 Performance | advisory | Fixed |
+| 4 | development, part 4c | all | Passed. R3-1 to R3-5 verified. smari allowed rounds 3 and later on 2026-12-31 | | | |
+| 4 | development, part 4c | reliability | R4-1: no test closed the storage while a snapshot took effect or a split ran. The new test found a fault: closing left the files of a replica open that was opened and not started | DES-005 Operations; TST-005 U-36 | advisory | Fixed: `StoreShared` also knows the stores that were not started |
+| 4 | development, part 4c | reliability, requirement-fit | R4-2: a failure to take back a new data directory hid the first one. R4-3: the version check runs for 16 replicas at a time, not for 16 files | DES-005 Files; STD-001 | advisory | Fixed |
+| 5 | development, part 4c, the last change | reliability | Passed. R5-1: closing the storage does not wait for a `start` that runs, which could then still delete leftover files. `replication` closes its replicas first, so this needs a fault there | DES-005 Operations; TST-005 U-36 | advisory | Part 4d, first step |
+| 5 | development, part 4c, the last change | reliability | R5-2, R5-3: when memory runs out just after a store was made, or while one is closed, its segments are released twice or it still counts as open | ADR-004; AGENTS.md reliability lens | advisory | Part 4d, first step |
+| 5 | development, part 4c, the last change | requirement-fit | R5-4: U-36 does not name the case of closing the storage during another call, which the tests run | AGENTS.md Code rules | advisory | Asked under Open questions |
 
 Rounds 2 and 3 of part 4a also ended with blocking findings, and the same instruction of smari covers rounds 3 and 4.
 
@@ -377,6 +440,7 @@ Rounds 2 and 3 of the change of the design ended with blocking findings, which w
 |---|---|---|---|---|
 | development, part 3 | Its choices inside the design, and two changes of DES-005: `apply` gives up after 10 s without memory, and `writeState` still tries after the log failed | smari | 2026-12-31 | in conversation: "I accept all four recs, merged 20", answering a list that named them. The new texts of DES-005 and TST-005 are not approved by this |
 | pre-development, change of the design | DES-005 and TST-005, with the three new additions and the written-down choices of parts 1 and 2 | smari | 2026-12-31 | in conversation: "I approve DES-005 and TST-005, continue", answering the question that named them. smari also merged pull requests #22 and #23 |
+| development, part 4b | Its choices inside the design; an update of the Operations table at the next change of DES-005; no protection of the block cache against a forging member | smari | 2026-12-31 | in conversation: "I accept all three recs, merged 24, continue", answering the three questions of the report |
 
 ## Hand-off
 
@@ -522,3 +586,38 @@ To run a failed crash case again, use the command that the failure prints. It se
 - The end of an old transfer deleted the files of a new one, when the replica had been opened again in between.
 - A failed sync of one arriving file could be forgotten when the caller went on with the next.
 - The crash simulator took two directories for one when they had the same name one after the other. Each directory now has an identity of its own.
+
+**Part 4c, the storage of a node,** on branch `cr-013-storage-whole`.
+
+| Path in `storage/src/main/java/io/artemis/storage/` | What it is |
+|---|---|
+| `Storage` | The data directory of a node: its lock, its start, and the replicas that come and go |
+| `FormatCheck` | Looks at the version of every file before a start changes anything |
+| `OpenLogs`, `ReplicaListener` | The newest log of each replica, and the notice when one fails |
+| `Trash` | What could not be deleted yet, and replicas that were deleted |
+| `DiskSpace`, `DiskState`, `Space` | The free space, and what it allows |
+| `MemoryShares` | How the memory is divided between blocks, memtables and logs |
+| `DataDirectoryInUse`, `HardLinksMissing` | Why a start was refused |
+
+**Checks of part 4c, 2026-12-31,** on the same machine:
+
+- `gradlew.bat build --rerun-tasks`: 504 tests ran and none failed. One was skipped, S-4, because it needs Linux or macOS. 378 of them are in `storage`, 57 more than after part 4b. This was on the final code.
+- Making and deleting a replica was stopped at each of 44 steps, which gave 2,394 disks. The replica was there complete or gone.
+- A kill and then a power loss: making and deleting a replica was stopped at 168 steps, which gave 5,463 disks. No confirmed write was lost.
+- I-1: each of 50 operations of a start, and each of 57 of making, opening and deleting a replica, failed once and then three times in a row. Each time the next start had every confirmed write.
+- I-6: 33 sizes of free space were too small for a new replica, and none left a part of one. 18 starts with at most 4 KiB free all worked.
+- UC-1: a process with three replicas was killed four times while it wrote. No confirmed write was lost.
+- Defects were put back one at a time, 88 in all. Tests found 85 of them, some only after tests were added or made stronger.
+
+The three defects that no test finds:
+
+- The sync of the directory above is left out after a replica was deleted. The simulator takes a rename for one step, so it cannot show this.
+- A failed opening forgets its files. That log holds no file at that time.
+- The notice comes for a log that was replaced a moment before. The time between the two steps is too short for a test.
+
+**Defects found in this part,** all fixed, each with a test:
+
+- **A confirmed write could be lost,** also in the code that part 3 merged. A process was killed between a rename and its sync, the next run confirmed writes, and then the power failed. The new name was gone, and with it the writes. A start now syncs these names first.
+- Shard 0, the one of the cluster records, was not found again after a restart.
+- A new replica that failed and could not be taken back stayed usable.
+- Closing the storage did not wait for a replica that was being opened. It also left the files of one open that was not started.

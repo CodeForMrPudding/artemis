@@ -326,8 +326,8 @@ class ManifestTest {
     }
 
     @Test
-    void aFailedSyncWhileOpeningIsNotHidden() throws Exception {
-        // DES-005, Failure handling; ADR-016: the log is closed because a segment cannot be read, and its sync fails
+    void anOpeningThatFailsSyncsNothing() throws Exception {
+        // TST-005 C-20c, REQ-009 AC2: a segment cannot be read once the log is open. The next start syncs the log.
         StoreFixture written = StoreFixture.inMemory(0).start();
         List<LogEntry> events = new ArrayList<>();
         for (int i = 0; i < 20_000; i++) { // Several blocks of `keys`, and the range begins inside one.
@@ -346,10 +346,19 @@ class ManifestTest {
             logIsOpen[0] |= path.startsWith(LogFixture.LOG);
             return logIsOpen[0] && op == ModelDisk.Op.READ && path.startsWith(StoreFixture.SEGMENTS);
         });
-        disk.failNext(1, (op, path) -> op == ModelDisk.Op.SYNC && path.startsWith(LogFixture.LOG));
-        LogFailed error = assertThrows(LogFailed.class, () -> written.on(disk).open());
-        assertTrue(Arrays.stream(error.getSuppressed()).anyMatch(e -> e instanceof Damaged), "the first error too");
+        int steps = disk.steps().size();
+        StoreFixture failed = written.on(disk);
+        assertEquals(ReplicaReport.State.DAMAGED, failed.open().report().state());
+        assertEquals(ReplicaReport.Part.SEGMENTS, failed.replica.report().part());
+        assertEquals(steps, disk.steps().size(), "nothing was written or synced");
         assertEquals(0, disk.openFiles());
+        ModelDisk later = disk.afterKill();
+        written.on(later).start().close();
+        List<ModelDisk.Step> first = later.steps();
+        List<String> logs = disk.list(LogFixture.LOG).stream().filter(LogFormat::isNumber).toList();
+        for (String log : logs) {
+            assertTrue(first.contains(new ModelDisk.Step(ModelDisk.Op.SYNC, LogFixture.LOG.resolve(log))), log);
+        }
     }
 
     @Test

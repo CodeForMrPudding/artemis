@@ -244,9 +244,9 @@ class SnapshotTest {
         // TST-005 U-20, S-3, DES-005 Disk space
         SentSnapshot sent = sent();
         StoreFixture follower = follower().start();
-        follower.diskLow.set(true);
+        follower.space.level = DiskState.Level.LOW;
         assertThrows(DiskFull.class, () -> follower.store.receiveSnapshot(sent.manifest()));
-        follower.diskLow.set(false);
+        follower.space.level = DiskState.Level.OK;
         long size = sent.files().keySet().stream().mapToLong(SnapshotFile::size).sum();
         follower.model().capacity(follower.model().used() + size);
         assertThrows(DiskFull.class, () -> follower.store.receiveSnapshot(sent.manifest()));

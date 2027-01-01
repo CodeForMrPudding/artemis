@@ -9,6 +9,7 @@ import io.artemis.observability.MonitoringConfiguration;
 import io.artemis.observability.NodeIdentity;
 import io.artemis.observability.Readiness;
 import io.artemis.observability.Spans;
+import io.artemis.storage.StorageConfiguration;
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.runtime.Micronaut;
 import io.micronaut.runtime.server.EmbeddedServer;
@@ -49,7 +50,8 @@ public class Application {
 
     private static void start(ApplicationContext context) {
         context.start();
-        // Asking for these checks the settings of `observability` before anything opens (REQ-014 AC7).
+        // Asking for these checks the settings of `storage` and `observability` before anything opens (REQ-014 AC7).
+        context.getBean(StorageConfiguration.class);
         MonitoringConfiguration monitoring = context.getBean(MonitoringConfiguration.class);
         context.getBean(Spans.class);
         Logs.bind(context.getBean(NodeIdentity.class).id(), context.getBean(Meters.class));

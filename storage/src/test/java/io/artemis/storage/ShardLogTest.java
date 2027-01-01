@@ -89,7 +89,7 @@ class ShardLogTest {
         assertThrows(IllegalStateException.class, () -> log.read(1, 1));
         assertThrows(IllegalStateException.class, () -> log.startFileAt(2));
         assertThrows(IllegalStateException.class, log::readState);
-        assertThrows(IllegalStateException.class, () -> log.writeState(new byte[0]));
+        log.writeState(new byte[]{7}); // DES-005, Operations: this one still works.
     }
 
     @Test
@@ -371,7 +371,7 @@ class ShardLogTest {
 
     @Test
     void aFileThatCannotBeDeletedIsTriedAgain() throws Exception {
-        // TST-005 I-1: DES-005 names one minute. Part 4 of CR-013 moves such files to `trash/`
+        // TST-005 I-1: DES-005 names one minute. Unlike other files it stays in place, where it is still read
         LogFixture fixture = withKeep(1 << 30);
         ShardLog log = fixture.start();
         for (int i = 1; i <= 5; i++) {

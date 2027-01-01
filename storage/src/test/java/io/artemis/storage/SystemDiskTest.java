@@ -15,6 +15,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -33,6 +34,23 @@ class SystemDiskTest {
                 () -> 1, false);
         log.startFileAt(log.report().position() + 1);
         return log;
+    }
+
+    @Test
+    void aLockIsGivenOnce(@TempDir Path directory) throws Exception {
+        // TST-005 U-36, in one process, also under another name of the same directory
+        Path file = directory.resolve("LOCK");
+        Path other = directory.resolve("x").resolve("..").resolve("LOCK");
+        Files.createDirectory(directory.resolve("x"));
+        Disk.Lock lock = new SystemDisk().lock(file);
+        assertNotNull(lock);
+        assertNull(new SystemDisk().lock(file));
+        assertNull(new SystemDisk().lock(other));
+        lock.close();
+        try (Disk.Lock again = new SystemDisk().lock(other)) {
+            assertNotNull(again);
+            assertNull(new SystemDisk().lock(file));
+        }
     }
 
     @Test
@@ -96,8 +114,9 @@ class SystemDiskTest {
             try (Disk.File file = disk.open(to.resolve("b"))) {
                 assertEquals(5, file.size());
             }
-            Leftover.deleteTree(disk, to.getParent());
-            Leftover.deleteTree(disk, to.getParent()); // What is gone is gone.
+            Trash trash = new Trash(disk, new ManualBackground(), to.resolveSibling("trash"));
+            trash.deleteTree(to.getParent());
+            trash.deleteTree(to.getParent()); // What is gone is gone.
             assertTrue(!disk.exists(to.getParent()));
         }
     }

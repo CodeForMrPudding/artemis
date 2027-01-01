@@ -152,8 +152,9 @@ class SplitBenchmark {
                     second.log().close();
                     fixture.close();
                 }
-                Leftover.deleteTree(new SystemDisk(), first.getParent());
-                Leftover.deleteTree(new SystemDisk(), above.resolve(Long.toString(100 + n)));
+                Trash trash = new Trash(new SystemDisk(), new ManualBackground(), above.resolve("trash"));
+                trash.deleteTree(first.getParent());
+                trash.deleteTree(above.resolve(Long.toString(100 + n)));
             }
             Arrays.sort(nanos);
             Arrays.sort(cold);

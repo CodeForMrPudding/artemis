@@ -407,7 +407,8 @@ class SegmentTest {
             disk.put(path(type), withHeader(bytes, 8, 2, false));
             int steps = disk.steps().size();
             UnknownFormat error = assertThrows(UnknownFormat.class, () -> readAll(disk, 5));
-            assertEquals(path(type) + " has format version 2, this version of Artemis knows up to 1", error.getMessage());
+            assertEquals(path(type) + " has format version 2, but this node knows only 1. "
+                + "Start the version of Artemis that wrote it. No data was changed.", error.getMessage());
             assertEquals(steps, disk.steps().size());
             disk.put(path(type), bytes);
         }

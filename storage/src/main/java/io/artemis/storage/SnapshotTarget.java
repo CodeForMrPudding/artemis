@@ -14,6 +14,7 @@ public final class SnapshotTarget implements AutoCloseable {
 
     private final ShardStore store;
     private final Disk disk;
+    private final Trash trash;
     private final Path incoming;
     private final Manifest manifest;
 
@@ -25,9 +26,10 @@ public final class SnapshotTarget implements AutoCloseable {
     private boolean closed;
 
     /** @param manifest the one of the sender, checked */
-    SnapshotTarget(ShardStore store, Disk disk, Path incoming, Manifest manifest) throws IOException {
+    SnapshotTarget(ShardStore store, Disk disk, Trash trash, Path incoming, Manifest manifest) throws IOException {
         this.store = store;
         this.disk = disk;
+        this.trash = trash;
         this.incoming = incoming;
         this.manifest = manifest;
         try {
@@ -36,7 +38,7 @@ public final class SnapshotTarget implements AutoCloseable {
                 disk.createDirectory(directory(i));
             }
         } catch (IOException | RuntimeException | Error e) {
-            Leftover.deleteTree(disk, incoming);
+            trash.deleteTree(incoming);
             throw e;
         }
     }
@@ -174,7 +176,7 @@ public final class SnapshotTarget implements AutoCloseable {
             // Nothing needs the file any more.
         }
         if (store.isOpen()) {
-            Leftover.deleteTree(disk, incoming);
+            trash.deleteTree(incoming);
         }
         store.transferEnded();
     }

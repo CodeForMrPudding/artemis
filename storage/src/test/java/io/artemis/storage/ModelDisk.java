@@ -109,6 +109,8 @@ final class ModelDisk implements Disk {
     private int stopAt = Integer.MAX_VALUE;
     private boolean stopped;
     private long capacity = Long.MAX_VALUE;
+    private Long free;
+    private final Set<Path> locked = new HashSet<>();
     private final Set<ModelFile> open = new HashSet<>();
     private final java.util.concurrent.atomic.AtomicLong memoryTaken = new java.util.concurrent.atomic.AtomicLong();
 
@@ -189,6 +191,15 @@ final class ModelDisk implements Disk {
 
     synchronized void capacity(long bytes) {
         capacity = bytes;
+    }
+
+    synchronized long capacity() {
+        return capacity;
+    }
+
+    /** From now on the disk says that so much is free, whatever is on it. */
+    synchronized void free(long bytes) {
+        free = bytes;
     }
 
     /** Files that were opened or created and not closed. */
@@ -537,7 +548,29 @@ final class ModelDisk implements Disk {
 
     @Override
     public synchronized long freeBytes(Path path) {
-        return Math.max(0, capacity - used());
+        return free != null ? free : Math.max(0, capacity - used());
+    }
+
+    @Override
+    public synchronized long totalBytes(Path path) {
+        return capacity;
+    }
+
+    @Override
+    public synchronized Lock lock(Path file) throws IOException {
+        if (at(file) == null) {
+            create(file).close();
+        }
+        return locked.add(file) ? () -> unlock(file) : null;
+    }
+
+    private synchronized void unlock(Path file) {
+        locked.remove(file);
+    }
+
+    @Override
+    public void makePrivate(Path directory) {
+        // Nobody else looks into it.
     }
 
     private final class ModelFile implements File {

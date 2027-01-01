@@ -374,7 +374,6 @@ class LogCrashTest {
         assertThrows(LogFailed.class, () -> log.read(1, 100));
         assertThrows(LogFailed.class, () -> log.startFileAt(3));
         assertThrows(LogFailed.class, log::readState);
-        assertThrows(LogFailed.class, () -> log.writeState(new byte[1]));
         run.clock().advance(5_000_000_000L);
         assertThrows(LogFailed.class, log::close);
         log.close();

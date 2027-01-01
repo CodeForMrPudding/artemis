@@ -7,6 +7,7 @@ plugins {
 dependencies {
     // DES-011: modules log through SLF4J, and only `observability` uses Logback.
     implementation("org.slf4j:slf4j-api")
+    implementation(project(":observability"))
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 

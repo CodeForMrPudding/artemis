@@ -96,7 +96,7 @@ public final class ShardLog implements AutoCloseable {
     private boolean deletionUnsynced = true;
 
     // Guarded by `syncing`.
-    private boolean wholeLogUnsynced = true;
+    private volatile boolean wholeLogUnsynced = true;
 
     // Guarded by `preparing`.
     private Unfinished unfinished;
@@ -120,8 +120,10 @@ public final class ShardLog implements AutoCloseable {
     private final AtomicLong flushed;
     private final AtomicLong notNeededBefore = new AtomicLong();
     private volatile Throwable failure;
+    /** Whether {@code replication} was told of the failure. */
+    private final AtomicBoolean told = new AtomicBoolean();
     private volatile boolean closed;
-    /** Whether another log took its place, see {@link #replaceBy}. Guarded by `writing`. */
+    /** Whether another log took its place, see {@link #replaceBy}. Set under all four locks. */
     private boolean replaced;
     private final AtomicBoolean syncPlanned = new AtomicBoolean();
     private final AtomicBoolean closingPlanned = new AtomicBoolean();
@@ -201,6 +203,10 @@ public final class ShardLog implements AutoCloseable {
         return shared;
     }
 
+    ReplicaId id() {
+        return id;
+    }
+
     /** What {@link #open} found. */
     LogReport report() {
         return report;
@@ -226,6 +232,7 @@ public final class ShardLog implements AutoCloseable {
         if (leftovers.isEmpty()) {
             return;
         }
+        syncFirst();
         List<Path> stay = new ArrayList<>();
         preparing.lock(); // The next file may be prepared under the name of a leftover, and then it is none.
         try {
@@ -634,7 +641,8 @@ public final class ShardLog implements AutoCloseable {
 
     /**
      * Makes every entry written before the call survive a power loss. Callers that wait together share one
-     * sync. The first call after {@link #open} syncs every file, because the run before may not have.
+     * sync. The first call after {@link #open} syncs every file and the names of the replica, because the run
+     * before may not have.
      *
      * @return the position up to which the log is durable
      * @throws LogFailed when a write or a sync failed, now or earlier. A failed sync is never tried again,
@@ -652,6 +660,22 @@ public final class ShardLog implements AutoCloseable {
                 syncHeld();
             }
             return durable;
+        } finally {
+            syncing.unlock();
+        }
+    }
+
+    /**
+     * Syncs what the run before may have left unsynced, unless it was done. Before that, nothing may be deleted:
+     * a power loss could still bring back an older manifest, which names other files.
+     */
+    void syncFirst() throws IOException {
+        syncing.lock();
+        try {
+            if (wholeLogUnsynced) {
+                checkUsable();
+                syncHeld();
+            }
         } finally {
             syncing.unlock();
         }
@@ -687,7 +711,11 @@ public final class ShardLog implements AutoCloseable {
         shared.syncTimes().accept(background.nanoTime() - start);
     }
 
-    /** Syncs what the run before may have left unsynced. Nothing was written in this run yet. */
+    /**
+     * Syncs what the run before may have left unsynced. Nothing was written in this run yet. The process may have
+     * been killed just after it renamed a manifest, or the directory of a new replica. Both are there now, but a
+     * power loss could still take them away, with everything that this run confirms.
+     */
     private void syncWholeLog() throws IOException {
         for (LogFile file : files) {
             Disk.File open;
@@ -707,12 +735,15 @@ public final class ShardLog implements AutoCloseable {
         }
         try {
             disk.syncDirectory(directory);
+            disk.syncDirectory(replica);
+            disk.syncDirectory(replica.getParent()); // `Storage` syncs the ones above when it opens.
         } catch (NotOpened e) {
             throw e;
         } catch (IOException | RuntimeException e) {
             throw fail(e);
         }
         wholeLogUnsynced = false;
+        deleteSoon(); // What was asked for before this sync had to wait for it.
     }
 
     /** How long the oldest write has waited that is not synced, in nanoseconds; 0 when all are. */
@@ -920,8 +951,9 @@ public final class ShardLog implements AutoCloseable {
         deleteSoon();
     }
 
+    /** Nothing is deleted before the first sync, see {@link #syncFirst}. */
     private void deleteSoon() {
-        if (nextToDelete() != null) {
+        if (!wholeLogUnsynced && nextToDelete() != null) {
             background.execute(this::deleteOldFiles);
         }
     }
@@ -1133,10 +1165,14 @@ public final class ShardLog implements AutoCloseable {
     }
 
     /**
-     * Replaces the content of the file {@code state}. When it returns, the new content survives a power loss.
+     * Replaces the content of the file {@code state}. When it returns, the new content survives a power loss. This
+     * says nothing about the log: it also works after the log failed or was closed, because {@code replication}
+     * marks the replica then (DES-007). Each call writes a whole new file.
      *
      * @throws IllegalArgumentException when the content has more than 64 MiB
-     * @throws LogFailed when a write or a sync failed, now or earlier
+     * @throws IllegalStateException when a newer log of this replica is open, or the storage of the node is closed
+     * @throws LogFailed when this write failed. It ends the use of the log. The old or the new content is there, and
+     *     the same call may be tried again
      * @throws IOException when its temporary file could not be made, for whatever reason; nothing was written,
      *     and the same call may be tried again
      */
@@ -1147,7 +1183,12 @@ public final class ShardLog implements AutoCloseable {
         }
         syncing.lock(); // Two writers would use the same unfinished file.
         try {
-            checkNotFailed();
+            if (replaced || shared.open().isReplaced(this)) {
+                throw new IllegalStateException("another log took the place of the one in " + directory);
+            }
+            if (shared.open().isOver()) {
+                throw new IllegalStateException("the storage of the node is closed");
+            }
             try {
                 VersionedFile.replace(disk, replica.resolve(STATE_FILE), STATE, content, settings.mistakes());
             } catch (NotOpened e) {
@@ -1164,12 +1205,12 @@ public final class ShardLog implements AutoCloseable {
 
     /** @throws LogFailed when a write or a sync failed, now or earlier */
     void checkNotFailed() throws LogFailed {
+        Throwable cause = failure;
+        if (cause != null) { // Also after `close`, which may be what failed.
+            throw new LogFailed("the log in " + directory + " failed and is not used again", cause);
+        }
         if (closed) {
             throw new IllegalStateException("the log is closed");
-        }
-        Throwable cause = failure;
-        if (cause != null) {
-            throw new LogFailed("the log in " + directory + " failed and is not used again", cause);
         }
     }
 
@@ -1187,9 +1228,31 @@ public final class ShardLog implements AutoCloseable {
     synchronized LogFailed fail(Throwable cause) {
         if (failure == null) {
             failure = cause;
+            shared.open().failed();
         }
         return cause instanceof LogFailed failed ? failed
                 : new LogFailed("a write or sync of the log in " + directory + " failed", cause);
+    }
+
+    /** What ended this log, once, for {@code replication}; null when nothing did or it was told already. */
+    Throwable untoldFailure() {
+        Throwable cause = failure;
+        return cause != null && told.compareAndSet(false, true) ? cause : null;
+    }
+
+    /** Whether {@code replication} must still be told of a failure. */
+    boolean isUntold() {
+        return failure != null && !told.get();
+    }
+
+    /** Waits for a call of {@link #writeState} that runs now. */
+    void awaitState() {
+        syncing.lock();
+        syncing.unlock();
+    }
+
+    boolean isClosed() {
+        return closed;
     }
 
     /** Needs all four locks. A second call does nothing. */

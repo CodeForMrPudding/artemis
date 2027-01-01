@@ -92,6 +92,7 @@ public final class ShardStore implements AutoCloseable {
     private final Disk disk;
     private final Background background;
     private final StoreSettings settings;
+    private final Trash trash;
     private final Path replica;
     private final Path segments;
     private final ShardLog log;
@@ -153,6 +154,7 @@ public final class ShardStore implements AutoCloseable {
         this.disk = shared.disk();
         this.background = shared.background();
         this.settings = shared.settings();
+        this.trash = shared.trash();
         this.replica = place.directory();
         this.segments = place.segments();
         this.log = log;
@@ -191,6 +193,7 @@ public final class ShardStore implements AutoCloseable {
      *     flush would use its number, so nothing goes on before it is gone. The same call may be made again
      */
     public void start() throws IOException {
+        log.syncFirst(); // The caller did it already (DES-005, Opening a shard).
         log.deleteLeftovers();
         changing.lock();
         try {
@@ -198,15 +201,15 @@ public final class ShardStore implements AutoCloseable {
         } finally {
             changing.unlock();
         }
-        shared.add(this);
+        shared.started(this);
         started = true;
         index.opened(view(background.nanoTime() + PATIENT));
         compactor.start();
     }
 
     private void deleteLeftovers() throws IOException {
-        Leftover.delete(disk, replica.resolve(MANIFEST_FILE + LogFormat.UNFINISHED));
-        Leftover.deleteTree(disk, replica.resolve(INCOMING_DIRECTORY));
+        trash.delete(replica.resolve(MANIFEST_FILE + LogFormat.UNFINISHED));
+        trash.deleteTree(replica.resolve(INCOMING_DIRECTORY));
         Map<String, Manifest.Segment> named = new HashMap<>();
         for (Manifest.Segment segment : manifest.segments()) {
             named.put(Long.toString(segment.number()), segment);
@@ -222,31 +225,24 @@ public final class ShardStore implements AutoCloseable {
                         continue;
                     }
                 }
-                deleteDirectory(directory);
+                trash.deleteTree(directory);
                 deleted = true;
                 continue;
             }
-            for (String file : disk.list(directory)) {
-                if (segment.files().stream().noneMatch(f -> f.type().fileName().equals(file))) {
-                    Leftover.delete(disk, directory.resolve(file));
-                }
-            }
+            deleteTemporaryFiles(directory);
         }
         if (deleted) {
             disk.syncDirectory(segments);
         }
     }
 
-    private void deleteDirectory(Path directory) {
-        try {
-            for (String file : disk.list(directory)) {
-                Leftover.delete(disk, directory.resolve(file));
+    /** Deletes what a segment does not consist of. */
+    private void deleteTemporaryFiles(Path directory) throws IOException {
+        for (String file : disk.list(directory)) {
+            if (Segment.TYPES.stream().noneMatch(type -> type.fileName().equals(file))) {
+                trash.delete(directory.resolve(file));
             }
-        } catch (IOException e) {
-            LOG.warn("The directory {} could not be read to delete it. It stays until the next start.", directory, e);
-            return;
         }
-        Leftover.delete(disk, directory);
     }
 
     // ---- Checking ----
@@ -272,15 +268,16 @@ public final class ShardStore implements AutoCloseable {
 
     /**
      * Applies committed entries in their order. Entries that were applied before change nothing. While there is
-     * no memory for memtables it waits, without a limit, and a warning goes to the log every 10 s.
+     * no memory for memtables it waits, at most 10 s for each entry, or as long as the flush takes that it runs
+     * itself.
      *
      * @param first the position of the first entry, at most one after the applied position
      * @return the applied position
      * @throws Damaged when a segment that had to be read is damaged
      * @throws LogFailed when the log failed, nobody knows which manifest is on disk, or memory ran out in the
      *     middle of an entry. It stays that way
-     * @throws IOException when a file could not be opened, no block of the cache came free in time, or the
-     *     memtables could not be flushed three times in a row. The entry had no effect, those before it had
+     * @throws IOException when a file could not be opened, no block of the cache or no memory for a memtable came
+     *     free in time, or the memtables could not be flushed three times in a row. The entry had no effect, those before it had
      *     theirs, and the same call may be made again
      */
     public long apply(long first, List<AppliedEntry> entries) throws IOException {
@@ -519,6 +516,7 @@ public final class ShardStore implements AutoCloseable {
                     return;
                 }
                 case FULL -> {
+                    shortSince = NONE; // There is memory, and the wait for a flush has no limit.
                     lastFull = background.nanoTime();
                     if (pending == null) {
                         roll();
@@ -530,14 +528,17 @@ public final class ShardStore implements AutoCloseable {
                 case NO_MEMORY -> {
                     throwAfterFailures();
                     long now = background.nanoTime();
-                    if (shortSince == NONE || now - shortSince >= settings.retryNanos()) {
-                        if (shortSince != NONE) {
-                            LOG.warn("{} waits for memory for its records. No flush has made any free for {} ms.",
-                                    replica, settings.retryNanos() / 1_000_000);
-                        }
+                    if (shortSince == NONE) {
                         shortSince = now;
                     }
-                    withoutLock(shared::waitForMemory);
+                    long left = shortSince + settings.memoryNanos() - now;
+                    if (left <= 0) {
+                        LOG.warn("{} got no memory for its records in {} ms. The entry after position {} was not "
+                                + "applied.", replica, settings.memoryNanos() / 1_000_000, shown.position());
+                        throw new IOException("no memory for the records of " + replica + " came free in "
+                                + settings.memoryNanos() / 1_000_000 + " ms");
+                    }
+                    withoutLock(() -> shared.waitForMemory(left));
                 }
             }
         }
@@ -636,27 +637,48 @@ public final class ShardStore implements AutoCloseable {
         return flushedPosition;
     }
 
+    /** What came of a flush for memory. */
+    enum Freed {
+        YES,
+        /** There was nothing, the last try failed a short time ago, or the log has ended. */
+        NOTHING,
+        /** Another thread flushes or uses the store now. */
+        BUSY
+    }
+
     /**
      * Flushes so that memory comes free, for any shard of the node.
      *
-     * @return false when nothing was flushed: there was nothing, the last try failed a short time ago, or the
-     *     log has ended
+     * @param isPatient whether to wait until other threads are done with the store
      */
-    boolean flushForMemory() throws IOException {
+    Freed flushForMemory(boolean isPatient) throws IOException {
         if (closed || isOver()) {
-            return false;
+            return Freed.NOTHING;
         }
-        boolean flushed = flushPending(false);
-        applying.lock();
+        if (isPatient) {
+            changing.lock();
+        } else if (!changing.tryLock()) {
+            return Freed.BUSY;
+        }
         try {
-            if (closed || pending != null || shown.position() == flushedPosition) {
-                return flushed;
+            boolean flushed = flushPending(false);
+            if (isPatient) {
+                applying.lock();
+            } else if (!applying.tryLock()) {
+                return flushed ? Freed.YES : Freed.BUSY;
             }
-            roll();
+            try {
+                if (closed || pending != null || shown.position() == flushedPosition) {
+                    return flushed ? Freed.YES : Freed.NOTHING;
+                }
+                roll();
+            } finally {
+                applying.unlock();
+            }
+            return flushPending(false) || flushed ? Freed.YES : Freed.NOTHING;
         } finally {
-            applying.unlock();
+            changing.unlock();
         }
-        return flushPending(false) || flushed;
     }
 
     /** The flushed position. */
@@ -872,6 +894,11 @@ public final class ShardStore implements AutoCloseable {
                 rows.writeTo(writer);
                 writer.finish();
             }
+            try {
+                deleteTemporaryFiles(directory); // The writer may have left one that it could not delete.
+            } catch (IOException e) {
+                LOG.warn("The directory {} could not be read. The next start looks for temporary files.", directory, e);
+            }
             through.syncDirectory(segments);
             // Opened before the manifest names it, so nothing can fail after that.
             segment = Segment.open(disk, background, shared.cache(), directory, dimension, deadline());
@@ -885,14 +912,14 @@ public final class ShardStore implements AutoCloseable {
             if (segment != null) {
                 segment.release();
             }
-            deleteDirectory(directory);
+            trash.deleteTree(directory);
             throw e;
         }
     }
 
     private void discard(NewSegment segment) {
         segment.segment().release();
-        deleteDirectory(segment.directory());
+        trash.deleteTree(segment.directory());
     }
 
     /** The segments with new bits, for every row that is gone at this position. */
@@ -1044,7 +1071,7 @@ public final class ShardStore implements AutoCloseable {
                 next = describeReplaced(old, made, gone, numbers);
                 moving = collectMarks(old, made, gone, numbers);
                 if (settings.has(Mistake.OLD_FILES_BEFORE_MANIFEST)) {
-                    old.forEach(part -> deleteDirectory(directoryOf(part)));
+                    old.forEach(part -> trash.deleteTree(directoryOf(part)));
                 }
                 VersionedFile.replace(disk, replica.resolve(MANIFEST_FILE), Manifest.KIND, next.encode(),
                         settings.mistakes());
@@ -1252,7 +1279,7 @@ public final class ShardStore implements AutoCloseable {
     private void deleteAfterUse(StoreParts.Part part) {
         leaving.add(part.number());
         part.segment().afterUse(() -> background.execute(() -> {
-            deleteDirectory(directoryOf(part));
+            trash.deleteTree(directoryOf(part));
             leaving.remove(part.number());
         }));
     }
@@ -1309,6 +1336,10 @@ public final class ShardStore implements AutoCloseable {
      *     made again
      */
     public Replica split(long position, AppliedEntry entry, long from, SecondReplica second) throws IOException {
+        return place.logs().open().during(() -> splitNow(position, entry, from, second));
+    }
+
+    private Replica splitNow(long position, AppliedEntry entry, long from, SecondReplica second) throws IOException {
         flush(); // Hardly anything is left, and nothing more is applied meanwhile.
         ReplicaPlace there = place.other(new ReplicaId(second.shard(), second.number()), second.index());
         Replica opened = null;
@@ -1497,7 +1528,7 @@ public final class ShardStore implements AutoCloseable {
         for (Manifest.Segment segment : theirs.segments()) {
             size += segment.files().stream().mapToLong(Manifest.File::size).sum();
         }
-        if (shared.isLow() || disk.freeBytes(replica) < size) {
+        if (shared.space().level() != DiskState.Level.OK || disk.freeBytes(replica) < size) {
             throw new DiskFull("the disk of " + replica + " has no room for a snapshot of " + size + " bytes");
         }
         if (!receiving.compareAndSet(false, true)) {
@@ -1505,8 +1536,8 @@ public final class ShardStore implements AutoCloseable {
         }
         try {
             Path incoming = replica.resolve(INCOMING_DIRECTORY);
-            Leftover.deleteTree(disk, incoming);
-            return new SnapshotTarget(this, disk, incoming, theirs);
+            trash.deleteTree(incoming);
+            return new SnapshotTarget(this, disk, trash, incoming, theirs);
         } catch (IOException | RuntimeException | Error e) {
             receiving.set(false);
             throw e;
@@ -1585,6 +1616,10 @@ public final class ShardStore implements AutoCloseable {
 
     /** Puts a snapshot that arrived in the place of this store and its log, see {@link SnapshotTarget#finish}. */
     Replica replaceBy(SnapshotTarget target) throws IOException {
+        return place.logs().open().during(() -> replaceNow(target));
+    }
+
+    private Replica replaceNow(SnapshotTarget target) throws IOException {
         checkOpen();
         target.check();
         Manifest theirs = target.manifest();
@@ -1611,7 +1646,7 @@ public final class ShardStore implements AutoCloseable {
         } catch (LogFailed e) {
             throw e; // Either manifest may count, so the files of both stay.
         } catch (IOException | RuntimeException | Error e) {
-            moved.forEach(directory -> Leftover.deleteTree(disk, directory));
+            moved.forEach(trash::deleteTree);
             throw e;
         } finally {
             changing.unlock();
@@ -1793,6 +1828,15 @@ public final class ShardStore implements AutoCloseable {
         if (closed) {
             throw new IllegalStateException("the store is closed");
         }
+    }
+
+    ReplicaId id() {
+        return place.id();
+    }
+
+    /** Looks for a compaction soon. */
+    void requestCompaction() {
+        compactor.request();
     }
 
     /** Ends the use of the store. Entries that are not flushed are in the log. Views that are open stay valid. */

@@ -8,7 +8,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
 /**
@@ -21,6 +26,12 @@ import java.util.stream.Stream;
  * fails. Threads that use a log or a store are therefore not interrupted.
  */
 final class SystemDisk implements Disk {
+
+    private static final Set<PosixFilePermission> PRIVATE = Set.of(PosixFilePermission.OWNER_READ,
+            PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE);
+
+    /** The locks that this process holds. */
+    private static final Set<Path> LOCKED = ConcurrentHashMap.newKeySet();
 
     private static final boolean WINDOWS = System.getProperty("os.name").startsWith("Windows");
 
@@ -49,9 +60,62 @@ final class SystemDisk implements Disk {
         }
     }
 
+    /** Only the user of this process may look into it, because it holds the data of clients (DES-005, Security). */
     @Override
     public void createDirectory(Path directory) throws IOException {
-        Files.createDirectory(directory);
+        Path above = directory.toAbsolutePath().getParent();
+        if (above != null && Files.getFileStore(above).supportsFileAttributeView(PosixFileAttributeView.class)) {
+            Files.createDirectory(directory, PosixFilePermissions.asFileAttribute(PRIVATE));
+        } else {
+            Files.createDirectory(directory);
+        }
+    }
+
+    @Override
+    public void makePrivate(Path directory) throws IOException {
+        PosixFileAttributeView view = Files.getFileAttributeView(directory, PosixFileAttributeView.class);
+        if (view != null && !PRIVATE.containsAll(view.readAttributes().permissions())) {
+            view.setPermissions(PRIVATE);
+        }
+    }
+
+    /**
+     * On Linux, closing any channel of the file gives back the lock of the whole process. So nothing else opens it,
+     * and {@link #LOCKED} keeps a second caller in this process away from it.
+     */
+    @Override
+    public Lock lock(Path file) throws IOException {
+        Path real = file.toAbsolutePath().getParent().toRealPath().resolve(file.getFileName());
+        if (!LOCKED.add(real)) {
+            return null;
+        }
+        FileChannel channel = null;
+        boolean isLocked = false;
+        try {
+            channel = FileChannel.open(real, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+            isLocked = channel.tryLock() != null;
+        } finally {
+            if (!isLocked) {
+                try {
+                    if (channel != null) {
+                        channel.close();
+                    }
+                } finally {
+                    LOCKED.remove(real);
+                }
+            }
+        }
+        if (!isLocked) {
+            return null;
+        }
+        FileChannel held = channel;
+        return () -> {
+            try {
+                held.close();
+            } finally {
+                LOCKED.remove(real);
+            }
+        };
     }
 
     @Override
@@ -93,6 +157,11 @@ final class SystemDisk implements Disk {
     @Override
     public long freeBytes(Path path) throws IOException {
         return Files.getFileStore(path).getUsableSpace();
+    }
+
+    @Override
+    public long totalBytes(Path path) throws IOException {
+        return Files.getFileStore(path).getTotalSpace();
     }
 
     private record SystemFile(FileChannel channel) implements File {

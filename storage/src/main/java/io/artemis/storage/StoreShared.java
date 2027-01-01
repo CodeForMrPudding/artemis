@@ -10,7 +10,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.BooleanSupplier;
 
 /**
  * What the stores of one node share: the disk, the block cache, and the supply of memory for memtables. When
@@ -30,14 +29,17 @@ final class StoreShared {
     private final MemtableMemory memory;
     private final StoreSettings settings;
     private final CompactionQueue compactions;
-    private final BooleanSupplier isLow;
+    private final Space space;
+    private final Trash trash;
     private final List<ShardStore> stores = new CopyOnWriteArrayList<>();
+    /** These and the ones that were opened and not started yet. They keep files open too. */
+    private final List<ShardStore> openStores = new CopyOnWriteArrayList<>();
     private final AtomicBoolean reliefPlanned = new AtomicBoolean();
 
-    /** @param isLow whether the disk is {@code LOW}, so no snapshot is accepted (DES-005, Disk space) */
     StoreShared(Disk disk, Background background, BlockCache cache, MemtableMemory memory, StoreSettings settings,
-                BooleanSupplier isLow) {
-        this.isLow = isLow;
+                Space space, Trash trash) {
+        this.space = space;
+        this.trash = trash;
         this.disk = disk;
         this.background = background;
         this.cache = cache;
@@ -66,20 +68,39 @@ final class StoreShared {
         return settings;
     }
 
-    boolean isLow() {
-        return isLow.getAsBoolean();
+    Space space() {
+        return space;
+    }
+
+    Trash trash() {
+        return trash;
+    }
+
+    /** The stores that were opened and not closed, started or not. */
+    List<ShardStore> openStores() {
+        return List.copyOf(openStores);
+    }
+
+    /** The level of the disk changed, so other compactions may start now. */
+    void spaceChanged() {
+        stores.forEach(ShardStore::requestCompaction);
     }
 
     CompactionQueue compactions() {
         return compactions;
     }
 
-    void add(ShardStore store) {
+    void opened(ShardStore store) {
+        openStores.add(store);
+    }
+
+    void started(ShardStore store) {
         stores.add(store);
     }
 
     void remove(ShardStore store) {
         stores.remove(store);
+        openStores.remove(store);
     }
 
     private boolean isShort() {
@@ -92,7 +113,7 @@ final class StoreShared {
             background.execute(() -> {
                 try {
                     int flushes = 0;
-                    while (isShort() && flushes++ <= stores.size() && flushLargest()) {
+                    while (isShort() && flushes++ <= stores.size() && flushLargest(true)) {
                         // One after the other, until enough is free.
                     }
                 } finally {
@@ -102,20 +123,29 @@ final class StoreShared {
         }
     }
 
-    /** Makes a writer wait until some memory may be free. It holds no lock of a store. */
-    void waitForMemory() {
+    /**
+     * Makes a writer wait until some memory may be free. It holds no lock of a store. It may run a flush, but never
+     * waits for that of another thread, which may take longer than the writer waits.
+     *
+     * @param mostNanos how long the writer still waits
+     */
+    void waitForMemory(long mostNanos) {
         long before = memory.usedBytes();
-        flushLargest();
+        memoryTaken();
+        flushLargest(false);
         if (memory.usedBytes() >= before) {
-            background.pause(LOOK_AGAIN_NANOS); // Readers may still hold the memtables.
+            background.pause(Math.min(LOOK_AGAIN_NANOS, mostNanos)); // Readers may still hold the memtables.
         }
     }
 
     /**
      * Flushes the store with the largest memtables. When that fails or flushes nothing, the next one, so one
      * shard stops no other.
+     *
+     * @param isPatient whether to wait for a store that another thread uses. Otherwise this ends there, because that
+     *     thread frees memory already, or the store can be flushed a moment later
      */
-    private boolean flushLargest() {
+    private boolean flushLargest(boolean isPatient) {
         // Read once, because they change while the list is sorted. Of equal ones the oldest store comes first.
         Map<ShardStore, Long> sizes = new LinkedHashMap<>();
         stores.forEach(store -> sizes.put(store, store.memtableBytes()));
@@ -123,8 +153,15 @@ final class StoreShared {
                 .sorted(Comparator.comparing(sizes::get).reversed()).toList();
         for (ShardStore store : largestFirst) {
             try {
-                if (store.flushForMemory()) {
-                    return true;
+                switch (store.flushForMemory(isPatient)) {
+                    case YES -> {
+                        return true;
+                    }
+                    case BUSY -> {
+                        return false;
+                    }
+                    case NOTHING -> {
+                    }
                 }
             } catch (IOException | RuntimeException e) {
                 LOG.warn("The memtable of {} could not be flushed to free memory.", store, e);

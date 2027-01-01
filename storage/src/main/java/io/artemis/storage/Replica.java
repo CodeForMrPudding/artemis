@@ -74,7 +74,6 @@ public final class Replica {
      * (DES-007), starts the log and the store, and applies the log from the flushed position on.
      *
      * @param mayFillDisk whether its log may use the last part of the disk, as the cluster records do
-     * @throws LogFailed when a sync of the log failed after something else did; nobody may open it again
      * @throws UnknownFormat when an intact file has a format version that is not known
      * @throws IOException when a file could not be opened, which says nothing about damage
      */
@@ -83,7 +82,16 @@ public final class Replica {
         return open(new ReplicaPlace(logShared, shared, directory, id, mayFillDisk, index));
     }
 
+    /** The same. Its log is the newest one of the replica from then on. */
     static Replica open(ReplicaPlace place) throws IOException {
+        Replica opened = openFound(place);
+        if (opened.log != null) {
+            place.logs().open().put(opened.log);
+        }
+        return opened;
+    }
+
+    private static Replica openFound(ReplicaPlace place) throws IOException {
         if (!place.disk().exists(place.directory())) {
             return new Replica(place, ReplicaReport.missing(), null, null, null);
         }
@@ -127,18 +135,13 @@ public final class Replica {
                 return new Replica(place, ReplicaReport.of(log.report()), log, null, null);
             }
             ShardStore store = new ShardStore(place, manifest, segments, log, number, inUse);
-            return new Replica(place, ReplicaReport.of(log.report()), log, store, manifest.state());
-        } catch (IOException | RuntimeException e) {
+            Replica opened = new Replica(place, ReplicaReport.of(log.report()), log, store, manifest.state());
+            place.stores().opened(store); // Last, because nothing may fail after it.
+            return opened;
+        } catch (IOException | RuntimeException | Error e) {
             segments.forEach(Segment::release);
             if (log != null) {
-                try {
-                    log.close(); // It syncs what an earlier run of the node wrote.
-                } catch (LogFailed failed) {
-                    failed.addSuppressed(e);
-                    throw failed; // It counts more than any other error, and it must not be tried again (ADR-016).
-                } catch (IOException second) {
-                    e.addSuppressed(second);
-                }
+                log.abandon(); // Without a sync, because it wrote nothing. The next start syncs it.
             }
             if (e instanceof Damaged damage) {
                 return damaged(place, ReplicaReport.Part.SEGMENTS, damage);
@@ -191,11 +194,16 @@ public final class Replica {
      * @throws LogFailed when nobody knows whether the replica is empty after the next start
      * @throws IOException when it failed for another reason. The replica is as it was, and the same call may be
      *     made again
+     * @throws IllegalStateException when the storage is closed
      */
     public Replica clear(long collection, int dimension, long low, long high) throws IOException {
         if (log == null) {
             throw new IllegalStateException("there is no replica " + place.id());
         }
+        return place.logs().open().during(() -> clearNow(collection, dimension, low, high));
+    }
+
+    private Replica clearNow(long collection, int dimension, long low, long high) throws IOException {
         if (store != null) {
             return store.clear(emptyOne(collection, dimension, low, high, 1));
         }
@@ -250,6 +258,7 @@ public final class Replica {
                 }
                 VersionedFile.replace(place.disk(), place.manifest(), Manifest.KIND, bytes,
                         place.stores().settings().mistakes());
+                place.logs().open().put(next[0].log); // No other log of it is told of or writes its state now.
             });
         } catch (IOException | RuntimeException | Error e) {
             if (next[0] != null) {
@@ -266,6 +275,7 @@ public final class Replica {
             store.close();
         }
         if (log != null) {
+            place.logs().open().remove(log);
             log.abandon();
         }
     }
