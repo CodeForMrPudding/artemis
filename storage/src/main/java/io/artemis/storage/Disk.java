@@ -21,6 +21,11 @@ interface Disk {
     /** Opens a file that exists, for reading and writing. */
     File open(Path file) throws IOException;
 
+    /** The same for a file that is then written or synced. It stays open until its user closes it. */
+    default File openToWrite(Path file) throws IOException {
+        return open(file);
+    }
+
     /** Whether a file or directory has this name. */
     boolean exists(Path path) throws IOException;
 

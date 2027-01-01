@@ -18,8 +18,8 @@ links:
   plans: []
   pipelines: []
   changes: [CR-002, CR-007, CR-013]
-  code: [storage/src/main/java/io/artemis/storage/StorageEngine.java, storage/src/main/java/io/artemis/storage/CloseableIterator.java, storage/src/main/java/io/artemis/storage/RecordView.java]
-  tests: [storage/src/test/java/io/artemis/storage/RecordCodecTest.java, storage/src/test/java/io/artemis/storage/RecordViewTest.java]
+  code: [storage/src/main/java/io/artemis/storage/StorageEngine.java, storage/src/main/java/io/artemis/storage/CloseableIterator.java, storage/src/main/java/io/artemis/storage/RecordView.java, storage/src/main/java/io/artemis/storage/Memtable.java, storage/src/main/java/io/artemis/storage/MemtableMemory.java, storage/src/main/java/io/artemis/storage/Segment.java, storage/src/main/java/io/artemis/storage/SegmentWriter.java, storage/src/main/java/io/artemis/storage/SegmentReader.java, storage/src/main/java/io/artemis/storage/SegmentLayout.java, storage/src/main/java/io/artemis/storage/SpooledNumbers.java, storage/src/main/java/io/artemis/storage/Keys.java, storage/src/main/java/io/artemis/storage/Counted.java]
+  tests: [storage/src/test/java/io/artemis/storage/RecordCodecTest.java, storage/src/test/java/io/artemis/storage/RecordViewTest.java, storage/src/test/java/io/artemis/storage/MemtableTest.java, storage/src/test/java/io/artemis/storage/SegmentTest.java]
 acceptance:
   - AC1: A read by key returns the record's key, vector and metadata exactly as the last acknowledged put stored them
   - AC2: A read of a key that was never put, or was deleted, returns a not-found result, distinct from an error

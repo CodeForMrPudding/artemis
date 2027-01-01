@@ -176,7 +176,7 @@ final class LogFileReader implements AutoCloseable {
     }
 
     /** Bytes of the file, from the window in memory or read into it. The caller keeps inside the file. */
-    private MemorySegment bytes(long offset, long length) throws Damaged {
+    private MemorySegment bytes(long offset, long length) throws IOException {
         if (offset < windowStart || offset + length > windowStart + windowLength) {
             long wanted = Math.min(Math.max(length, readAhead), size - offset);
             if (window.byteSize() < wanted) {

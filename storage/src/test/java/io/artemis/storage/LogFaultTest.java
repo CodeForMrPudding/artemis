@@ -224,6 +224,7 @@ class LogFaultTest {
                 // The background tries again after a minute, and a later call may meet the rest of the failures.
                 yield failed[0].isDirectory() && failed[0].inBackground() ? times == 1 ? List.of() : null : java.util.Collections.nCopies(times, Seen.TRY_AGAIN);
             }
+            case CREATE -> failed[0].isState() ? java.util.Collections.nCopies(times, Seen.TRY_AGAIN) : null;
             default -> failed[0].beingMade() && !failed[0].isState() || failed[0].op() == ModelDisk.Op.DELETE
                     ? null : List.of(Seen.LOG_FAILED);
         };

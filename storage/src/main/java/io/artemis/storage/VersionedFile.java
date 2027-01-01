@@ -38,6 +38,7 @@ final class VersionedFile {
      * Replaces the file by one with this content. It returns once the content and the name survive a power
      * loss. When it throws, the file has the old or the new content, and nothing says which.
      *
+     * @throws NotOpened when its temporary file could not be made; then the old content is still there
      * @throws IllegalArgumentException when the content is larger than its kind allows
      */
     static void replace(Disk disk, Path path, Kind kind, byte[] content, LogSettings settings) throws IOException {
@@ -46,10 +47,7 @@ final class VersionedFile {
                     + kind.largest());
         }
         Path unfinished = path.resolveSibling(path.getFileName() + LogFormat.UNFINISHED);
-        if (disk.exists(unfinished)) {
-            disk.delete(unfinished);
-        }
-        try (Arena arena = Arena.ofConfined(); Disk.File file = disk.create(unfinished)) {
+        try (Arena arena = Arena.ofConfined(); Disk.File file = createNew(disk, unfinished)) {
             MemorySegment bytes = arena.allocate(HEADER + (long) content.length, Long.BYTES);
             bytes.set(RecordCodec.I64, 0, kind.name());
             bytes.set(RecordCodec.U32, VERSION_AT, kind.version());
@@ -63,7 +61,25 @@ final class VersionedFile {
         }
         disk.rename(unfinished, path);
         if (!settings.has(Mistake.NO_DIRECTORY_SYNC)) {
-            disk.syncDirectory(path.getParent());
+            try {
+                disk.syncDirectory(path.getParent());
+            } catch (NotOpened e) {
+                throw new IOException(path.getFileName() + " was renamed, and the directory was not synced", e);
+            }
+        }
+    }
+
+    /** Nothing depends on this file yet, so a failure here is no failed write. */
+    private static Disk.File createNew(Disk disk, Path unfinished) throws NotOpened {
+        try {
+            if (disk.exists(unfinished)) {
+                disk.delete(unfinished);
+            }
+            return disk.create(unfinished);
+        } catch (NotOpened e) {
+            throw e;
+        } catch (IOException e) {
+            throw new NotOpened("the file " + unfinished.getFileName() + " could not be made", e);
         }
     }
 
