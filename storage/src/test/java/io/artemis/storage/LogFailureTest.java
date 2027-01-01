@@ -122,6 +122,18 @@ class LogFailureTest {
         for (Path directory : List.of(replica.resolve("log"), replica, replica.getParent())) {
             assertTrue(steps.contains(new ModelDisk.Step(ModelDisk.Op.SYNC_DIRECTORY, directory)), steps::toString);
         }
+        // The same for one that only appends: the leftover file goes after the names are safe.
+        node = NodeFixture.inMemory().open().create(FIRST);
+        Path leftover = replica.resolve("log").resolve("9.tmp");
+        node.model().put(leftover, new byte[10]);
+        before = node.model().steps().size();
+        Replica opened = node.openReplica(FIRST);
+        opened.log().startFileAt(1);
+        opened.log().append(1, List.of(NodeFixture.record(1)), 0, true);
+        steps = node.model().steps().subList(before, node.model().steps().size());
+        int deleted = steps.indexOf(new ModelDisk.Step(ModelDisk.Op.DELETE, leftover));
+        int synced = steps.indexOf(new ModelDisk.Step(ModelDisk.Op.SYNC_DIRECTORY, replica));
+        assertTrue(synced >= 0 && synced < deleted, steps::toString);
     }
 
     @Test
