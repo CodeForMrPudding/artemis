@@ -177,10 +177,11 @@ Those of part 4a:
 
 - A shard looks for a job after its start, after each flush and each job, and every 10 minutes. Segments without any row left go first. Then comes the one with the most waste above 30%, then four similar ones, the smallest first, and then the waste of the whole shard.
 - Waste is what the manifest marks as gone or leaves out of the range. What only memory knows does not count yet.
-- Marks that no manifest has yet are kept beside the new segment until the next flush. They are collected while entries go on, and only those made meanwhile are added while none is applied.
+- Marks that no manifest has yet are kept beside the new segment until the next flush. They are collected before the manifest is written and while entries go on. Only those made meanwhile are added while none is applied.
 - The manifest names segments in the order of their numbers, whichever of a flush and a compaction ends first.
 - After damage is found, the shard is not compacted again until it is opened again. For now the log of the node says so. Part 4c tells `replication`, together with the check in the background.
-- Other failures are tried again after 10 s, and not earlier. If memory runs out after the manifest is on disk, the next manifest again names the segments that readers see.
+- Other failures are tried again after 10 s, and not earlier.
+- What needs much memory happens before a manifest is written, in a flush and in a compaction. If the small rest still fails, readers would stay behind the manifest. The use of the log then ends, as when nobody knows which manifest is on disk. Reading goes on, no other manifest is written, and a start goes on from the one on disk.
 - A job holds its segments, but no memtable, so the memory of a flush comes back while the job runs.
 - Old files are deleted in the background, not on the thread of the last reader.
 - The rate of 200 MiB per second counts the bytes of records.
@@ -312,6 +313,11 @@ Those of part 4a:
 | 1 | development, part 4a | reliability | P1-2: when memory ran out just after the manifest of a compaction, the next try listed every row twice, and a deleted record could come back | REQ-009 AC2; DES-005 Manifest | blocking | Fixed: each manifest names the segments that readers see; a fault test with four ways to go on |
 | 1 | development, part 4a | requirement-fit | P1-3: the flush of 64 MiB in 2 s of P-3 was not measured | TST-005 P-3 | blocking | Fixed: measured |
 | 1 | development, part 4a | reliability, requirement-fit, architecture-standards | P1-4 to P1-8: two steps whose time grows with the number of marks, while no entry is applied; who reports damage; a retry before 10 s; P-3 did not check that a compaction ran; the range rose before the job and not during it | DES-005; TST-005 | advisory | Fixed; for damage, the choices name part 4c |
+| 2 | development, part 4a | reliability, architecture-standards | P2-1, caused by the fix of P1-2: memory ran out just after the manifest of a flush, and a compaction then wrote one without the new segment. A power loss would have lost the flushed records | REQ-009 AC2; DES-005 Manifest | blocking | Fixed: after such a failure no manifest is written any more, and the log ends. Two fault tests, each with the end of the process and a power loss |
+| 2 | development, part 4a | reliability | P2-2, from part 3: after the same failure, a second try of the flush would have shown deleted rows again. P2-3: each failed compaction left a whole segment until the next start | REQ-009 AC2; DES-005 Failure handling | advisory | Fixed with P2-1: there is no second try |
+| 2 | development, part 4a | requirement-fit | P2-4 to P2-6: no test for the wait of 10 s, for a range that rises after the marks were collected, and for views in other threads during compactions | TST-005 U-16, U-21, U-24 | advisory | Fixed: tests added |
+
+Round 2 of part 4a also ended with a blocking finding, and the same instruction of smari covers round 3.
 
 Rounds 2 and 3 of the change of the design ended with blocking findings, which would hand the stage to smari. smari's standing instruction of 2026-12-31 covers it: "If something fails fix it and run a review round on the proposed fix."
 
@@ -426,12 +432,12 @@ To run a failed crash case again, use the command that the failure prints. It se
 
 **Checks of part 4a, 2026-12-31,** on the same machine:
 
-- `gradlew.bat build --rerun-tasks`: 392 tests passed, none failed or skipped; 277 of them are in `storage`, 24 more than after part 3.
+- `gradlew.bat build --rerun-tasks`: 394 tests passed, none failed or skipped; 279 of them are in `storage`, 26 more than after part 3. This was after the fixes of review round 2, like F-4 and P-3 below.
 - Crash simulator: a program with two compactions and an entry before each of their steps, and one with a flush that ends inside a compaction. It found M-6 and M-10.
-- I-4: `storage_model.py` ended with exit code 0. Its four cases have no failure, and it found one in each of the nine broken ones.
+- I-4, before the first review: `storage_model.py` ended with exit code 0. Its four cases have no failure, and it found one in each of the nine broken ones.
 - F-4 on a shard of 1 GiB: 55% less disk space when the deleted half was spread evenly, 50% when it came from some segments. This took 5 to 6 s. The check every 10 minutes can add 600 s.
-- P-3: at 5,000 puts per second, with flushes and a compaction, the slowest of 100,000 `apply` calls took 1.1 ms. The budget for a pause is 5 ms. A full memtable of 64 MiB was flushed in 58 ms at the median and 98 ms at most. The budget is 2 s.
-- 19 defects were put back one at a time. Tests found 14 at first. The others were found after three tests were added and three made stronger.
+- P-3: at 5,000 puts per second, with flushes and a compaction, the slowest of 100,000 `apply` calls took 1.6 ms. The budget for a pause is 5 ms. A full memtable of 64 MiB was flushed in 50 ms at the median and 61 ms at most. The budget is 2 s.
+- Defects were put back one at a time: 12 before the first review, 7 after round 1 and 7 after round 2, two of them for the second time. Tests found 8, 6 and 7 of them at first. The others were found after tests were added or made stronger.
 
 **Defects that these tests found,** before the first review, both fixed:
 

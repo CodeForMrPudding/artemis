@@ -21,9 +21,8 @@ enum Mistake {
     OLD_FILES_BEFORE_MANIFEST,
     /** M-10: the manifest of a compaction takes the applied position, not the flushed one. */
     COMPACTION_TAKES_APPLIED_POSITION,
-    /**
-     * No mistake but a fault: memory runs out after the manifest of a compaction is on disk, and before readers
-     * see it. It does so for new segments with an odd number, so that the next try succeeds.
-     */
-    NO_MEMORY_AFTER_MANIFEST
+    /** A fault: memory runs out after the manifest of a flush is on disk, and before readers see it. */
+    NO_MEMORY_AFTER_MANIFEST_OF_FLUSH,
+    /** The same fault after the manifest of a compaction. */
+    NO_MEMORY_AFTER_MANIFEST_OF_COMPACTION
 }

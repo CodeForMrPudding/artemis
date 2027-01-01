@@ -5,11 +5,17 @@ import org.junit.jupiter.api.Timeout;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -328,26 +334,30 @@ class CompactionTest {
     @Test
     void theRangeMayRiseWhileACompactionRuns() throws Exception {
         // TST-005 U-16, U-24
-        StoreFixture fixture = StoreFixture.inMemory(0).compacting().start();
-        for (int i = 0; i < 80; i++) {
-            fixture.write(StoreFixture.record(SegmentFixture.event(100 + i / 2, "event-" + i, 20)));
-            if (i % 20 == 19) {
-                fixture.store.flush();
+        int all = 1;
+        for (int step = 1; step <= all; step++) { // Also while the manifest is written, after the marks were collected.
+            StoreFixture fixture = StoreFixture.inMemory(0).compacting().start();
+            for (int i = 0; i < 80; i++) {
+                fixture.write(StoreFixture.record(SegmentFixture.event(100 + i / 2, "event-" + i, 20)));
+                if (i % 20 == 19) {
+                    fixture.store.flush();
+                }
             }
+            int[] steps = {0};
+            int at = step;
+            Runnable end = StoreFixture.atEachStepOfAFlush(fixture.model(), () -> {
+                if (++steps[0] == at) {
+                    fixture.write(StoreFixture.raiseLow(125));
+                }
+            });
+            fixture.clock().run();
+            end.run();
+            all = steps[0];
+            assertEquals(80, mostRows(fixture), "the manifest does not know the new range");
+            assertNull(fixture.difference(), "step " + step);
+            fixture.close();
         }
-        StoreFixture now = fixture;
-        int[] steps = {0};
-        Runnable end = StoreFixture.atEachStepOfAFlush(fixture.model(), () -> {
-            if (++steps[0] == 5) {
-                now.write(StoreFixture.raiseLow(125));
-            }
-        });
-        fixture.clock().run();
-        end.run();
-        assertTrue(steps[0] > 5);
-        assertEquals(80, mostRows(fixture), "the manifest does not know the new range");
-        assertNull(fixture.difference());
-        fixture.close();
+        assertTrue(all > 10, all + " steps");
     }
 
     @Test
@@ -374,46 +384,109 @@ class CompactionTest {
         fixture.close();
     }
 
+    /** The disks that a stop can leave: the process ended, or the power failed and nothing unsynced came through. */
+    private static List<ModelDisk> afterStops(StoreFixture fixture) {
+        return List.of(fixture.model().afterKill(), fixture.model().afterPowerLoss(new BitSet()));
+    }
+
     @Test
-    void memoryThatRunsOutAfterTheManifestDoublesNoRow() throws Exception {
+    void memoryThatRunsOutAfterTheManifestOfACompactionEndsTheLog() throws Exception {
         // TST-005 U-13, I-1, C-11, REQ-009 AC2
-        for (int then = 0; then < 4; then++) {
-            StoreFixture fixture = StoreFixture.inMemory(7).compacting().with(Mistake.NO_MEMORY_AFTER_MANIFEST).start();
-            for (int i = 0; i < 4; i++) {
-                fixture.write(true, puts(i * 50, i * 50 + 60, i));
-                fixture.store.flush();
-            }
-            fixture.write(true, List.of(delete(2)));
-            fixture.clock().run();
-            assertEquals(1, manifest(fixture).segments().size(), "the manifest is there, and readers do not know");
-            assertEquals(5, segments(fixture).size());
-            assertFalse(fixture.store.isMovingMarks());
-            assertNull(fixture.difference());
-            if (then == 1) {
-                fixture.write(true, List.of(delete(1), put(3, 9)));
-                fixture.store.flush();
-                assertEquals(5, manifest(fixture).segments().size());
-                assertNull(fixture.difference());
-            } else if (then == 2) {
-                fixture.clock().advance(9 * SECOND);
-                assertEquals(5, segments(fixture).size(), "it is tried again after 10 s");
-            }
-            if (then > 1) {
-                fixture.clock().advance(11 * SECOND);
-                assertEquals(210, manifest(fixture).segments().stream().mapToLong(Manifest.Segment::rows).sum());
-                assertNull(fixture.difference());
-            }
-            fixture.close();
-            assertEquals(0, fixture.model().openFiles());
-            fixture = fixture.on(fixture.model().afterKill()).start();
-            fixture.write(true, List.of(delete(4)));
-            assertNull(fixture.difference(), "case " + then);
+        StoreFixture fixture = StoreFixture.inMemory(7).compacting()
+                .with(Mistake.NO_MEMORY_AFTER_MANIFEST_OF_COMPACTION).start();
+        for (int i = 0; i < 4; i++) {
+            fixture.write(true, puts(i * 50, i * 50 + 60, i));
             fixture.store.flush();
-            fixture.close();
-            fixture = fixture.on(fixture.model().afterKill()).start();
-            assertNull(fixture.difference(), "case " + then);
-            fixture.close();
         }
+        fixture.write(true, List.of(delete(2)));
+        fixture.clock().run();
+        long number = manifest(fixture).number();
+        assertEquals(1, manifest(fixture).segments().size(), "the manifest is on disk, and readers do not know");
+        assertFalse(fixture.store.isMovingMarks());
+        assertNull(fixture.difference(), "reading goes on");
+        StoreFixture now = fixture;
+        assertThrows(LogFailed.class, () -> now.log.append(242, List.of(delete(3)), 241, true));
+        assertThrows(LogFailed.class, fixture.store::flush);
+        fixture.clock().advance(700 * SECOND);
+        assertEquals(number, manifest(fixture).number(), "no other manifest follows");
+        for (ModelDisk disk : afterStops(fixture)) {
+            StoreFixture next = fixture.on(disk);
+            next.settings = StoreSettings.DEFAULT;
+            next.start();
+            assertNull(next.difference());
+            next.write(true, List.of(delete(4)));
+            next.store.flush();
+            assertNull(next.difference());
+            next.close();
+        }
+        fixture.store.close();
+        assertThrows(LogFailed.class, fixture.log::close);
+        assertEquals(0, fixture.model().openFiles());
+    }
+
+    @Test
+    void memoryThatRunsOutAfterTheManifestOfAFlushLosesNothing() throws Exception {
+        // TST-005 U-13, I-1, I-3, C-9, REQ-009 AC2
+        for (int step = 0; step < 12; step++) {
+            StoreFixture before = StoreFixture.inMemory(7).compacting().start();
+            for (int i = 0; i < 4; i++) {
+                before.write(true, puts(i * 50, i * 50 + 60, i));
+                before.store.flush();
+            }
+            StoreFixture fixture = before.on(before.model().afterKill())
+                    .with(Mistake.NO_MEMORY_AFTER_MANIFEST_OF_FLUSH).start();
+            int[] left = {step};
+            boolean[] flushed = {false};
+            fixture.model().failNext(1, (op, path) -> {
+                if (!flushed[0] && path.startsWith(StoreFixture.SEGMENTS.resolve("5")) && left[0]-- == 0) {
+                    flushed[0] = true;
+                    try {
+                        fixture.write(true, List.of(put(1, 50), delete(60), put(500, 1)));
+                        assertThrows(LogFailed.class, fixture.store::flush);
+                    } catch (IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                }
+                return false;
+            });
+            fixture.clock().run(); // The compaction goes on after that flush, and must not write its manifest.
+            assertTrue(flushed[0]);
+            fixture.clock().advance(700 * SECOND);
+            assertEquals(243, manifest(fixture).flushed());
+            assertEquals(5, manifest(fixture).segments().size());
+            assertNull(fixture.difference(), "reading goes on");
+            for (ModelDisk disk : afterStops(fixture)) {
+                StoreFixture next = fixture.on(disk);
+                next.settings = StoreSettings.DEFAULT;
+                next.start();
+                assertNull(next.difference(), "step " + step);
+                next.close();
+            }
+            fixture.store.close();
+            assertThrows(LogFailed.class, fixture.log::close);
+            assertEquals(0, fixture.model().openFiles());
+        }
+    }
+
+    @Test
+    void aFailedCompactionIsNotTriedAgainBefore10Seconds() throws Exception {
+        // TST-005 U-21, I-1, DES-005 Failure handling
+        StoreFixture fixture = StoreFixture.inMemory(7).compacting().start();
+        for (int i = 0; i < 4; i++) {
+            fixture.write(true, puts(i * 50, i * 50 + 60, i));
+            fixture.store.flush();
+        }
+        fixture.model().failNext(1, (op, path) -> path.startsWith(StoreFixture.SEGMENTS.resolve("5")));
+        fixture.clock().run();
+        fixture.clock().advance(5 * SECOND);
+        fixture.write(true, List.of(delete(2)));
+        fixture.store.flush(); // It asks for a compaction too.
+        fixture.clock().advance(4 * SECOND);
+        assertEquals(4, manifest(fixture).segments().size());
+        fixture.clock().advance(2 * SECOND);
+        assertEquals(1, manifest(fixture).segments().size());
+        assertNull(fixture.difference());
+        fixture.close();
     }
 
     @Test
@@ -427,6 +500,27 @@ class CompactionTest {
             fixture.start();
             int keys = 5_000;
             fixture.write(true, puts(0, keys, 0));
+            AtomicBoolean done = new AtomicBoolean();
+            AtomicInteger views = new AtomicInteger();
+            List<Future<?>> readers = new ArrayList<>();
+            ExecutorService others = Executors.newFixedThreadPool(2);
+            for (int i = 0; i < 2; i++) { // Every view shows each key once, whatever a compaction does meanwhile.
+                readers.add(others.submit(() -> {
+                    while (!done.get()) {
+                        try (ShardView view = fixture.store.view(Long.MAX_VALUE)) {
+                            ShardView.Scan scan = view.scan();
+                            Set<StoreFixture.Name> names = new HashSet<>();
+                            for (RecordView record = scan.next(); record != null; record = scan.next()) {
+                                assertTrue(names.add(StoreFixture.nameOf(record)), "a key came twice");
+                            }
+                            assertEquals(keys, names.size(), "at position " + view.position());
+                            views.incrementAndGet();
+                        }
+                    }
+                    return null;
+                }));
+            }
+            others.shutdown();
             for (int i = 1; i <= 60_000; i++) { // Each put replaces a row of a segment that is being moved or was.
                 fixture.write(put(i % keys, i));
                 if (i % 1_000 == 0) {
@@ -436,6 +530,11 @@ class CompactionTest {
                     assertNull(fixture.difference(), "after " + i);
                 }
             }
+            done.set(true);
+            for (Future<?> reader : readers) {
+                reader.get();
+            }
+            assertTrue(views.get() > 20, views + " views");
             assertTrue(manifest(fixture).number() > 80, "there were only " + manifest(fixture).number() + " changes");
             fixture.close();
         }
