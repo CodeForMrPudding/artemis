@@ -686,6 +686,43 @@ class SnapshotTest {
         }
     }
 
+    @Test
+    void viewsKeepTheirFilesThroughEveryChange() throws Exception {
+        // TST-005 U-32, U-24: one view holds segments that a compaction replaced, one those of the store before the last
+        StoreFixture fixture = StoreFixture.inMemory(3).compacting();
+        fixture.start();
+        for (int i = 0; i < 4; i++) {
+            fixture.write(true, List.of(put(i, i), put(10 + i, i)));
+            fixture.store.flush();
+        }
+        List<String> first = segmentsOf(fixture);
+        ShardView beforeCompaction = fixture.store.view(Long.MAX_VALUE);
+        fixture.clock().run();
+        List<String> second = segmentsOf(fixture);
+        assertFalse(second.contains(first.getFirst()), "no compaction ran");
+        ShardView beforeClear = fixture.store.view(Long.MAX_VALUE);
+        StoreFixture.Model shown = fixture.modelAt(fixture.store.position());
+        for (int times = 0; times < 3; times++) {
+            fixture.entries.clear();
+            fixture.goOnWith(fixture.replica.clear(77, 3, 0, -1L));
+            fixture.clock().run();
+            List<String> there = fixture.disk.list(StoreFixture.SEGMENTS);
+            assertTrue(there.containsAll(first) && there.containsAll(second), times + ": " + there);
+            for (String number : there) {
+                assertEquals(3, fixture.disk.list(StoreFixture.SEGMENTS.resolve(number)).size());
+            }
+        }
+        assertNull(StoreFixture.difference(shown, beforeCompaction));
+        beforeCompaction.close();
+        fixture.clock().run();
+        assertEquals(second, fixture.disk.list(StoreFixture.SEGMENTS).stream().sorted().toList());
+        assertNull(StoreFixture.difference(shown, beforeClear));
+        beforeClear.close();
+        fixture.clock().run();
+        assertEquals(List.of(), fixture.disk.list(StoreFixture.SEGMENTS));
+        fixture.close();
+    }
+
     private static Manifest manifest(ModelDisk disk) throws IOException {
         return Manifest.decode(VersionedFile.read(disk, new ManualBackground(), StoreFixture.MANIFEST, Manifest.KIND),
                 StoreFixture.MANIFEST);

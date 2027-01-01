@@ -18,8 +18,8 @@ links:
   plans: []
   pipelines: []
   changes: [CR-002, CR-004, CR-006, CR-013]
-  code: []
-  tests: []
+  code: [storage/src/main/java/io/artemis/storage/ShardStore.java, storage/src/main/java/io/artemis/storage/Snapshot.java, storage/src/main/java/io/artemis/storage/SnapshotFile.java, storage/src/main/java/io/artemis/storage/SnapshotTarget.java, storage/src/main/java/io/artemis/storage/SegmentCheck.java]
+  tests: [storage/src/test/java/io/artemis/storage/SnapshotTest.java]
 acceptance:
   - AC1: The operator configures how many replicas each shard keeps, 3 by default (proposed); replicas of a shard are always on distinct nodes
   - AC2: A write is acknowledged only after it is durable (REQ-009 AC9) on a majority of the shard's current replicas; a replica on a down node still counts towards the number needed, and a replica that is new, was rebuilt or has lost writes is never counted as holding a write it does not hold

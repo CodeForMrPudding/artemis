@@ -18,8 +18,8 @@ links:
   plans: []
   pipelines: []
   changes: [CR-002, CR-004, CR-006, CR-013]
-  code: []
-  tests: []
+  code: [storage/src/main/java/io/artemis/storage/ShardStore.java, storage/src/main/java/io/artemis/storage/Snapshot.java, storage/src/main/java/io/artemis/storage/SnapshotFile.java, storage/src/main/java/io/artemis/storage/SnapshotTarget.java, storage/src/main/java/io/artemis/storage/SegmentCheck.java]
+  tests: [storage/src/test/java/io/artemis/storage/SnapshotTest.java]
 acceptance:
   - AC1: When a node joins, shard replicas move to it until every node's data size is within 10% (proposed) of the cluster mean, with no operator action, finishing within the time needed to move that data at the throttle rate (AC4) plus 10 minutes (proposed); this applies from 10 shard replicas per node (proposed), below which one replica can outweigh the tolerance, and when failure domains have different numbers of nodes it applies among the nodes of each domain (REQ-011 AC10)
   - AC2: When a node has been unreachable for 30 s (proposed) it is marked down, and within 1 minute after that (proposed) each shard that lost a replica starts getting a new one on another node, when one is available, until it is back at the configured number of replicas

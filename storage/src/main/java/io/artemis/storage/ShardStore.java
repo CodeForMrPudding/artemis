@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
@@ -23,7 +24,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 
 /**
  * The records of one shard replica: memtables for the newest entries, and segments for the rest (DES-005).
@@ -98,8 +98,11 @@ public final class ShardStore implements AutoCloseable {
     private final int dimension;
     private final Compactor compactor;
     private final AtomicLong nextSegment;
-    /** Older segments that views of the store before this one still read. That store deletes them. */
-    private final Set<Long> inUse;
+    /**
+     * Segments that belong to the shard no more, and whose files stay until their last view is closed. Some
+     * are of the stores before this one, which delete them.
+     */
+    private final Set<Long> leaving = ConcurrentHashMap.newKeySet();
 
     private final ReentrantLock changing = new ReentrantLock();
     private final ReentrantLock applying = new ReentrantLock();
@@ -153,7 +156,7 @@ public final class ShardStore implements AutoCloseable {
         this.log = log;
         this.manifestNumber = manifestNumber;
         this.index = place.index();
-        this.inUse = Set.copyOf(inUse);
+        this.leaving.addAll(inUse);
         this.dimension = manifest.dimension();
         this.flushedPosition = manifest.flushed();
         this.manifest = manifest;
@@ -213,7 +216,7 @@ public final class ShardStore implements AutoCloseable {
             if (segment == null) {
                 if (LogFormat.isNumber(name)) {
                     nextSegment.accumulateAndGet(Long.parseLong(name) + 1, Math::max); // No number is used twice.
-                    if (inUse.contains(Long.parseLong(name))) {
+                    if (leaving.contains(Long.parseLong(name))) {
                         continue;
                     }
                 }
@@ -1214,12 +1217,10 @@ public final class ShardStore implements AutoCloseable {
         Shown now = shown;
         StoreParts parts = now.parts();
         List<StoreParts.Part> next = new ArrayList<>();
-        List<Segment> replaced = new ArrayList<>();
-        List<Runnable> deletions = new ArrayList<>();
+        List<StoreParts.Part> replaced = new ArrayList<>();
         for (StoreParts.Part part : parts.segments) {
             if (places.containsKey(part.number())) {
-                replaced.add(part.segment());
-                deletions.add(() -> background.execute(() -> deleteDirectory(directoryOf(part))));
+                replaced.add(part);
             } else {
                 next.add(part);
             }
@@ -1241,10 +1242,17 @@ public final class ShardStore implements AutoCloseable {
             next.sort(Comparator.comparingLong(StoreParts.Part::number));
         }
         shown = now.with(new StoreParts(parts.memtables, next, parts.low, parts.high));
-        for (int i = 0; i < replaced.size(); i++) {
-            replaced.get(i).afterUse(deletions.get(i));
-        }
+        replaced.forEach(this::deleteAfterUse);
         parts.release();
+    }
+
+    /** Views may still read its files. */
+    private void deleteAfterUse(StoreParts.Part part) {
+        leaving.add(part.number());
+        part.segment().afterUse(() -> background.execute(() -> {
+            deleteDirectory(directoryOf(part));
+            leaving.remove(part.number());
+        }));
     }
 
     /** The marks up to this position that are not among the bits of the new segment, under its row numbers. */
@@ -1630,8 +1638,9 @@ public final class ShardStore implements AutoCloseable {
         }
         try {
             List<StoreParts.Part> old = parts == null ? List.of() : parts.segments;
-            Replica next = Replica.replace(place, log, manifest.number(), content,
-                    old.stream().map(StoreParts.Part::number).collect(Collectors.toSet()));
+            Set<Long> inUse = new HashSet<>(leaving);
+            old.forEach(part -> inUse.add(part.number()));
+            Replica next = Replica.replace(place, log, manifest.number(), content, inUse);
             applying.lock();
             try {
                 closed = true;
@@ -1639,9 +1648,7 @@ public final class ShardStore implements AutoCloseable {
                 applying.unlock();
             }
             compactor.stopSoon();
-            for (StoreParts.Part part : old) { // Views may still read them.
-                part.segment().afterUse(() -> background.execute(() -> deleteDirectory(directoryOf(part))));
-            }
+            old.forEach(this::deleteAfterUse);
             return next;
         } finally {
             if (parts != null) {
