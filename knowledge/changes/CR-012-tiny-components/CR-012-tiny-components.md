@@ -102,6 +102,7 @@ Two smaller facts from the same runs, recorded only here:
 
 - **From memory,** 100,000 rows, the median of five scans. Normal: 146 → 153 ns on a fast core, and 311 → 313 on a slow one. With 10⁻²⁰: 2,673 → 133 and 41,083 → 313.
 - **At 799 dimensions,** with a rest: normal 68 → 72 ns, and 2,675 → 133 with 10⁻²⁰, at 256 bits on a fast core.
+- **At 128 bits** the row of 10⁻³⁰ was slower than before, 162 instead of 102 ns. At 799 dimensions it was not, 115 instead of 121. It was measured once.
 - **One case is worse now:** components about 10⁻⁴⁰ in both vectors on fast cores. The product of two such numbers was 0, which is fast. Now the number itself is an input of the instruction. `dot` has had this cost all along.
 - **Bits and error.** 60,000 random pairs of 1 to 1,200 dimensions, and of 4,096, half of them with exponents from −140 to 59. The versions for 256 and 128 bits had the bits of the plain one for every pair. The worst relative error of a score that stayed in float32 was 9.28 × 10⁻⁸.
 - **The tests of `math`** passed on the copy, all 34, with new known answers for `l2`. Among them are U-1, U-2, U-19 and U-20.
@@ -127,7 +128,7 @@ So the aim is reached except in the one accepted case on fast cores, which takes
 
 **Entry stage:** pre-development, at architecture since 2026-12-31, under PIPE-001. ADR-014 ruled out fused multiply-add. Before that it was at design, since the rules for the fallback and the budgets are in DES-003.
 
-**What does not apply:** no requirement, UX or guide changes, since no request, answer or message changes. `math` is not a protected area.
+**What does not apply:** no requirement, UX or guide changes, since no request, answer or error message changes. The log gets one new warning at start. `math` is not a protected area.
 
 ## Dependencies
 
@@ -140,7 +141,7 @@ For development, on a new branch from `main` after this stage merges.
 | Step | What changes | Files | Test cases | How to verify locally |
 |---|---|---|---|---|
 | 1 | The unit cases, before the code | `KernelsTest.java`, and `ScaledQueryTest.java` (new), in `math/src/test/java/io/artemis/math/` | U-3, U-21, U-22 | U-3 and U-22 fail today, since tiny components fall back and lanes start at 0 |
-| 2 | The scaled copy and its exponent in the prepared query; `dot` and `cosine` on it; `l2` in float64 at once. The comment in `KnownAnswers` that names the old limit. In the load of U-20, huge components for every metric, and tiny ones fall back only under `l2`. Also the faster `l2`: the start in `Kernel`, the terms in the generator and in the plain version, the subtraction and the warning in `Kernels`, and new known answers, written by `gradlew.bat :math:writeKnownAnswers` | `PreparedQuery.java`, `Kernels.java`, `KnownAnswers.java`, `Kernel.java`, `PlainKernel.java`, `Kernel128.java`, `Kernel256.java`, `Kernel512.java` in `math/src/main/java/io/artemis/math/`; `known-answers.txt`; `tools/math-kernels/generate.py`; `MixedLoad.java`, `KernelCompilationTest.java` in the tests | U-1 to U-5, U-15 to U-22, S-1, S-3 | `gradlew.bat :math:check` |
+| 2 | The scaled copy and its exponent in the prepared query; `dot` and `cosine` on it; `l2` in float64 at once. The comment in `KnownAnswers` that names the old limit. In the load of U-20, huge components for every metric, and tiny ones fall back only under `l2`. Also the faster `l2`: the start in `Kernel`, the terms in the generator and in the plain version, the subtraction and the warning in `Kernels`, and new known answers, written by `gradlew.bat :math:writeKnownAnswers` | `PreparedQuery.java`, `Kernels.java`, `KnownAnswers.java`, `Kernel.java`, `PlainKernel.java`, `Kernel128.java`, `Kernel256.java`, `Kernel512.java` in `math/src/main/java/io/artemis/math/`; `known-answers.txt`; `tools/math-kernels/generate.py`; `MixedLoad.java`, `KernelCompilationTest.java`, and `KnownAnswersTest.java`, whose flushing kernel gets the new shape of `l2`, in the tests | U-1 to U-5, U-15 to U-22, S-1, S-3 | `gradlew.bat :math:check` |
 | 3 | The text of the metric | `MetricCatalogue.java` in `observability`, and tests that compare it | I-2, and the cases of TST-011 that read the catalogue | `gradlew.bat build` |
 | 4 | One way to measure for P-1, P-2 and P-5 | `Bench.java`, `KernelsBenchmark.java`, `CodesBenchmark.java`, `TinyComponentsBenchmark.java` (new) | P-1, P-2, P-5; P-3 and P-4 again | `gradlew.bat :math:performanceTest`, alone, three times |
 
@@ -177,6 +178,10 @@ S-2 needs exact searches and a deadline, so it runs with `index`, step 5 of PLAN
 | 3 | pre-development | all | Passed, no blocking finding. D2-1 to D2-6 verified, and the calculation of the scaled query checked again | | | DES-003, TST-003 and DES-011 are `proposed` |
 | 3 | pre-development | requirement-fit, reliability | D3-1: the cases where bits change lacked ‖a‖ · ‖b‖ below 2⁻¹⁰⁰, where float64 is used today | REQ-004 AC6; REQ-005 AC5 | advisory | Fixed after the round, in DES-003 and here |
 | 3 | pre-development | reliability, architecture-standards | D3-2 to D3-4: "below" did not say absolute value; above 2⁶² a sum may overflow, not always can; the new section was missing in the criteria table | STD-001; STD-002; DES-003 | advisory | Fixed after the round |
+| 4 | pre-development | all | The faster `l2`. Passed, no blocking finding. The arithmetic was worked out again: roundings, bound, equal vectors, the limit, overflow | | | ADR-014, DES-003 and TST-003 are `proposed`, DES-011 still is |
+| 4 | pre-development | requirement-fit, reliability | D4-1, D4-2: no case showed that `l2` is fused, and none had many small terms near the limit | ADR-014; DES-003 | advisory | Fixed after the round: U-22 has a pair worked out by hand, and 4,096 equal differences |
+| 4 | pre-development | architecture-standards, reliability | D4-3, D4-4: the float64 fallback could be read as fused too; `KnownAnswersTest` was missing in the plan | ADR-014; DES-003 | advisory | Fixed after the round |
+| 4 | pre-development | requirement-fit, reliability, architecture-standards | D4-5 to D4-10: when the subtraction is exact; what the warning rests on; the figures at 10⁻³⁰, in two places; three texts that did not know the warning or the new section; the date of older errors | lens checklist; DES-003 | advisory | Fixed after the round |
 
 ## Approvals
 
@@ -189,7 +194,9 @@ Handed to smari on 2026-12-27, because round 2 of the design review raised a blo
 
 smari approved the faster `l2` as a change of the design on 2026-12-31, which starts a further review round.
 
-**Waits on smari:** approval of ADR-014, DES-003, TST-003 and DES-011, by name, after that round. Development starts after it (PIPE-001).
+Round 4 passed on 2026-12-31.
+
+**Waits on smari:** approval of ADR-014, DES-003, TST-003 and DES-011, by name. Development starts after it (PIPE-001).
 
 ## Outcome
 

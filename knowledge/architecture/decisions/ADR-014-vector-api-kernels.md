@@ -2,7 +2,7 @@
 id: ADR-014
 type: decision
 title: Compute distances with the Java Vector API in a fixed shape
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-16
 decided: 2026-12-22
@@ -28,7 +28,7 @@ Support was checked on 2026-12-16. The release notes of GraalVM for JDK 24 and 2
 Distance functions use the Java Vector API (`jdk.incubator.vector`), and every implementation adds in the same fixed shape.
 
 - **Fixed shape:** components are summed in 32 separate lanes, then the lanes are added in a fixed order. Processors with 128, 256 and 512-bit registers therefore produce identical bits.
-- **Fused multiply-add** multiplies and adds with one rounding. Only `l2` uses it, in every version, so the bits stay the same. The other metrics multiply, round, then add.
+- **Fused multiply-add** multiplies and adds with one rounding. Only `l2` uses it, in every float32 version, so the bits stay the same. The computation in double precision does not. The other metrics multiply, round, then add.
 - **Scalar version:** a plain Java version with the same 32 lanes is always present. It is the test reference and the fallback where the Vector API is missing.
 - **Codes:** DES-004 also needs the dot product and the sum of differences of vectors with one byte for each component. Whole numbers give the same result in every order, so they need no fixed shape.
 - **Extreme values:** when a float result overflows or falls too low to be precise, the score is computed again in double precision.
@@ -45,7 +45,7 @@ Distance functions use the Java Vector API (`jdk.incubator.vector`), and every i
 
 ## Consequences
 
-- The processor needs a fused multiply-add instruction. ARM processors of 64 bits have it; x86 processors must have FMA3. Without it Java computes the same bits in software, hundreds of times slower.
+- The processor needs a fused multiply-add instruction. ARM processors of 64 bits have it; x86 processors must have FMA3. Without it Java computes the same bits in software. CR-012 measured the plain version hundreds of times slower.
 - The module is still incubating, so its interface may change with a Java release. Only the math module may use it.
 - With 32 lanes and 4,096 components, each lane adds 128 numbers. DES-003 must show that the rounding error stays under the 1e-5 of REQ-005 AC5, and tests check it.
 - CR-003 measured a native image at 57 to 68% of the virtual machine for distances in cache, so production runs on the virtual machine (ADR-001).

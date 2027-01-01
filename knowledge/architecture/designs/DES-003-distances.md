@@ -2,7 +2,7 @@
 id: DES-003
 type: design
 title: Distances and exact top-k
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-17
 links:
@@ -26,8 +26,8 @@ The `math` module computes how close a stored vector is to a query vector, under
 |---|---|
 | REQ-005 AC1, AC2 | Metrics and scores |
 | REQ-005 AC4 | Metrics and scores: cosine and vectors of zeros |
-| REQ-005 AC5 | The fixed shape, The scaled query of `dot` and `cosine`, Fallback to double precision, Error bound |
-| REQ-004 AC6, AC10 | The fixed shape: the same bits on every node; The scaled query of `dot` and `cosine`; Exact top-k |
+| REQ-005 AC5 | The fixed shape, The scaled query of `dot` and `cosine`, Small squares under `l2`, Fallback to double precision, Error bound |
+| REQ-004 AC6, AC10 | The fixed shape: the same bits on every node; The scaled query of `dot` and `cosine`; Small squares under `l2`; Exact top-k |
 | REQ-021 AC2, AC3 | Performance |
 | ADR-014, its consequences | Error bound; Choosing the implementation at start; Performance |
 
@@ -162,15 +162,15 @@ A processor is slow when it stores a number below the smallest normal float32, 2
 - **Fused multiply-add.** The square is added to its lane inside one instruction and is never stored by itself.
 - **A start of 2⁻¹²⁰.** Every term is at least 0, so no lane ever falls below its start, and each stays a normal number.
 
-The kernel returns the sum of the lanes with their 32 starts, together 2⁻¹¹⁵. `Kernels` subtracts 2⁻¹¹⁵ in float64, where it is exact, before the fallback is decided. Equal vectors give exactly 2⁻¹¹⁵, hence 0.
+The kernel returns the sum of the lanes with their 32 starts, together 2⁻¹¹⁵. `Kernels` subtracts 2⁻¹¹⁵ in float64 before the fallback is decided. That is exact for the small sums near the limit. For larger ones it rounds, by at most 2⁻⁵³ of the sum. Equal vectors give exactly 2⁻¹¹⁵, hence 0.
 
 A difference that is itself below 2⁻¹²⁶ is still slow to use. It needs components below about 2⁻¹⁰². This is accepted: see Security, Cost.
 
-**The instruction must exist.** `Kernels.start` reads the option `UseFMA` of the virtual machine. When it is off, `math` logs a warning: "This processor has no fused multiply-add: l2 searches are hundreds of times slower" (proposed). CR-012 measured 214 µs instead of 0.37 µs for the plain version without the instruction. Scores stay correct. When the option cannot be read, nothing is logged.
+**The instruction must exist.** `Kernels.start` reads the option `UseFMA` of the virtual machine. When it is off, `math` logs a warning: "This processor has no fused multiply-add: l2 searches are hundreds of times slower" (proposed). CR-012 measured this for the plain version: 214 µs instead of 0.37 µs. The other versions are not measured on such a processor, and may allocate there. Scores stay correct. When the option cannot be read, nothing is logged.
 
 ### Fallback to double precision
 
-A float32 sum can overflow, and the small squares of `l2` can lose precision. Then the score is computed in float64, in the same shape. Products and sums of float32 numbers can neither overflow nor underflow in float64: the largest sum is 4,096 × (3.4 × 10³⁸)², about 4.7 × 10⁸⁰.
+A float32 sum can overflow, and the small squares of `l2` can lose precision. Then the score is computed in float64, with the same lanes and tree. The fallback keeps multiply, then add for every metric, and its lanes start at 0, also under `l2`. Nothing is subtracted from it. Products and sums of float32 numbers can neither overflow nor underflow in float64: the largest sum is 4,096 × (3.4 × 10³⁸)², about 4.7 × 10⁸⁰.
 
 | Metric | Float64 at once, without float32 | Float64 after float32, when the result is |
 |---|---|---|
@@ -199,7 +199,7 @@ With n components, each lane adds m = ⌈n ÷ 32⌉ terms. Each term passes thro
 
 The reference adds in float64, in order, with an error below 4,096 × 2⁻⁵³ ≈ 4.5 × 10⁻¹³. The magnitudes add less than 10⁻¹². The fallback has the same shape in float64, so its bound is about 1.5 × 10⁻¹⁴. The components that the scaled query drops have a magnitude of at most √4,096 · 2⁻⁴⁰ · ‖q‖. They add at most 2⁻³⁴, about 5.8 × 10⁻¹¹, to `dot` and `cosine`, which changes no figure in the table. Every bound is therefore below 1e-5 for every dimension up to 4,096 (REQ-001 AC4).
 
-`MathTrial.java error` measured the worst errors on 2026-12-17, with 10,000 pairs at 768 dimensions and 3,000 at 4,096 for each kind of data:
+`MathTrial.java error` measured the worst errors on 2026-12-17, with 10,000 pairs at 768 dimensions and 3,000 at 4,096 for each kind of data. The errors of `l2` are those of multiply, then add. With fused multiply-add the worst was 9.28e-8, in a trial of 60,000 other pairs (CR-012):
 
 | Data, 4,096 dimensions | `dot` | `l2` | `manhattan` | `cosine` | Fallbacks |
 |---|---|---|---|---|---|
@@ -266,7 +266,7 @@ The code of a query follows the same rules. Under `manhattan` it uses the scale 
 
 ## Security
 
-- **Data:** vectors pass through memory only. `math` logs no vector, component, code or score; it logs only its choice at start.
+- **Data:** vectors pass through memory only. `math` logs no vector, component, code or score; it logs only its choice at start, a missing fused multiply-add and failed checks.
 - **Input:** dimensions and finite components are checked before `math` sees them (DES-002, DES-013). Every load of the Vector API and the copy of the rest check their bounds, so a wrong offset fails instead of reading other memory.
 - **Cost:** one comparison reads at most 4,096 components. Callers bound the number of comparisons and check the deadline (DES-004). A client can still make comparisons slow on purpose, in the two ways below. The deadline, the limits of DES-004 and the limits for each credential (DES-001) hold for all of them.
 
@@ -316,7 +316,7 @@ Budgets for one comparison at 768 dimensions, or at 799 where a row says so (pro
 | Plain version | 700 ns |
 | Fallback | 2 µs, also when the float32 pass is left out |
 | `dot` and `cosine`, in cache, tiny components in the query and the row | 80 ns, as for any full vector in cache. CR-012 measured 40 to 44 ns in a trial, and 2,400 to 3,800 ns before |
-| `l2`, in cache, a normal magnitude and many tiny components, down to 10⁻³⁰ | 80 ns, as for any full vector in cache. CR-012 measured 48 to 62 ns in a trial, and 2,400 to 3,100 ns before |
+| `l2`, in cache, a normal magnitude and many components of about 10⁻²⁰ | 80 ns, as for any full vector in cache. CR-012 measured 62 ns in a trial, and 2,400 to 3,100 ns before |
 | `Kernels.start` in a cold JVM: reading the width, loading the 64 pairs, the choice and the check | 100 ms (proposed). The first use of the Vector API loads its classes and runs interpreted: CR-008 measured 32 ms for the choice and check, and 7.5 ms to load the pairs. It fits in start-up's 5 s (TST-001 P-2) |
 | Comparison while serving, every 10 minutes | 1 ms. CR-008 measured 39 µs |
 
@@ -329,7 +329,7 @@ Budgets for one comparison at 768 dimensions, or at 799 where a row says so (pro
 | The same bits | REQ-004 AC6, AC10; ADR-014 | Each implementation against the plain one: dimensions from 1 to 4,096 with every remainder after 32, six kinds of data. On x86 with 256 and 512 bits and on ARM, on the virtual machine |
 | Error bound | REQ-005 AC5 | Against the float64 reference at 1, 768 and 4,096 dimensions, with the six kinds of data of the trial. Each error is below its bound in the table |
 | Fallback | REQ-005 AC5 | Both sides of each limit: overflow in a product and in a sum; for `l2` the sum of squares and (‖a‖ + ‖b‖)² just above and below 2⁻¹⁰⁰, and equal vectors |
-| Small squares under `l2` | REQ-005 AC5; REQ-004 AC6 | The kernels return the sum with 2⁻¹¹⁵; the same bits in every version with tiny, mixed and nearly equal vectors; the error bound just above 2⁻¹⁰⁰; the warning without the instruction |
+| Small squares under `l2` | REQ-005 AC5; REQ-004 AC6 | The kernels return the sum with 2⁻¹¹⁵; the same bits in every version with tiny, mixed and nearly equal vectors; a pair worked out by hand that only fused multiply-add gets right; the error bound just above 2⁻¹⁰⁰, with one difference and with many; the warning without the instruction |
 | Scaled query | REQ-005 AC5; REQ-004 AC6 | The magnitude, the dropped components and the smallest product at their limits; the same bits as without it for ordinary vectors; stored magnitudes on both sides of 2⁶²; the error bound with extreme ones |
 | Scores and order | REQ-005 AC1, AC2 | Each metric on small vectors with scores worked out by hand; better is higher or lower as the table says; −0.0 equals 0.0 |
 | Vectors of zeros | REQ-005 AC4 | A magnitude of 0 under cosine is refused |
