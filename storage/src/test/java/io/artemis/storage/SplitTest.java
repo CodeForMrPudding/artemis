@@ -239,6 +239,7 @@ class SplitTest {
 
     @Test
     void wrongSplitsAreRefused() throws Exception {
+        // TST-005 U-19, DES-005 Split: each half has a range, and the position is the next one
         StoreFixture fixture = StoreFixture.inMemory(3, 10, 90).start();
         fixture.write(true, List.of(put(20, 1), put(80, 2)));
         SecondReplica second = new SecondReplica(8, 1, new byte[0], new byte[0], ShardIndex.NONE);
@@ -755,6 +756,7 @@ class SplitTest {
 
     @Test
     void theIndexOfEachHalfHearsOfItsOwnStore() throws Exception {
+        // TST-005 U-19, DES-005 Operations: the second replica is opened and not started
         List<String> told = new ArrayList<>();
         StoreFixture lower = StoreFixture.inMemory(3);
         lower.index = index("lower", told);

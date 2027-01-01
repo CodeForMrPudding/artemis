@@ -110,6 +110,9 @@ public final class SnapshotTarget implements AutoCloseable {
      * caller goes on with what this returns, as after an opening: it syncs the log, calls
      * {@link ShardLog#startFileAt} and then {@link ShardStore#start}. Views of the old store stay valid.
      *
+     * <p>{@code replication} applies and appends nothing while this runs, as for {@link ShardStore#split}. An
+     * entry applied after the last look at the position would be lost with the old store.
+     *
      * @return the replica with the snapshot. The store and the log before it are closed
      * @throws CorruptRecordException when something is missing or wrong
      * @throws LogFailed when nobody knows whether the snapshot counts after the next start

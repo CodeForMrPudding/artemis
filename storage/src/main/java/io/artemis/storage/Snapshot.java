@@ -8,7 +8,8 @@ import java.util.List;
 
 /**
  * A manifest and the files it names, for a replica on another node (DES-005, Snapshots). The files stay until it
- * is closed, whatever happens to the shard meanwhile. The caller decides how fast it reads. For one thread.
+ * is closed, whatever a flush, a compaction or a split does meanwhile. The caller closes it before it closes the
+ * store, or before it opens the replica again. The caller decides how fast it reads. For one thread.
  */
 public final class Snapshot implements AutoCloseable {
 

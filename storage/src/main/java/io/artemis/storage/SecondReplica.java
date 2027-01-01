@@ -14,8 +14,18 @@ import java.util.Objects;
 public record SecondReplica(long shard, long number, byte[] stateFile, byte[] state, ShardIndex index) {
 
     public SecondReplica {
-        Objects.requireNonNull(stateFile, "stateFile");
-        Objects.requireNonNull(state, "state");
+        stateFile = stateFile.clone();
+        state = state.clone();
         Objects.requireNonNull(index, "index");
+    }
+
+    @Override
+    public byte[] stateFile() {
+        return stateFile.clone();
+    }
+
+    @Override
+    public byte[] state() {
+        return state.clone();
     }
 }

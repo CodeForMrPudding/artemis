@@ -182,7 +182,8 @@ public final class Replica {
     /**
      * Empties the replica, whatever is wrong with it, and keeps only its file {@code state} (DES-005, Snapshots).
      * Its log then begins with entry 1. The caller goes on with what this returns, as after an opening. Views of
-     * the old store stay valid while nobody opened the replica again in between.
+     * the old store stay valid when the store was open until now. {@code replication} applies and appends nothing
+     * while this runs.
      *
      * <p>The manifest may be damaged, so the caller says what the shard is, as for a new replica.
      *

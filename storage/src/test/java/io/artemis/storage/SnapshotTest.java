@@ -993,6 +993,51 @@ class SnapshotTest {
         }
     }
 
+    @Test
+    void eachOperationOfSendingFails() throws Exception {
+        // TST-005 I-1: the flush of `openSnapshot` and every read, once and three times in a row
+        for (int times : new int[]{1, 3}) {
+            int ended = 0;
+            for (int n = 1; ; n++) {
+                StoreFixture leader = leader();
+                boolean[] on = {true};
+                ModelDisk.Step[] failed = leader.failAt(n, times, on);
+                SentSnapshot sent = null;
+                boolean over = false;
+                for (int attempt = 0; sent == null && !over; attempt++) {
+                    try {
+                        sent = SentSnapshot.of(leader, 3_000);
+                    } catch (LogFailed e) {
+                        over = true;
+                    } catch (IOException e) {
+                        assertTrue(attempt < times, e::toString);
+                    }
+                }
+                on[0] = false;
+                String what = "operation " + n + ", " + failed[0];
+                assertNull(leader.difference(), what);
+                if (over) {
+                    ended++;
+                    leader.store.close();
+                    assertThrows(LogFailed.class, leader.log::close, what);
+                } else {
+                    StoreFixture follower = follower().start();
+                    follower.goOnWith(filledBy(follower, sent));
+                    assertNull(follower.difference(), what);
+                    follower.close();
+                    leader.close();
+                }
+                assertEquals(0, leader.model().openFiles(), what);
+                if (failed[0] == null) {
+                    System.out.println("I-1: each of " + (n - 1) + " operations of sending failed " + times + " times, "
+                            + ended + " ended the log");
+                    assertTrue(n > 20 && ended > 0);
+                    break;
+                }
+            }
+        }
+    }
+
     private static void eachFails(int times, String name, List<LogEntry> entries, Change change) throws IOException {
         int ended = 0;
         for (int n = 1; ; n++) {
