@@ -40,6 +40,7 @@ final class Compactor {
     private final Disk disk;
     private final Background background;
     private final CompactionQueue queue;
+    private final Space space;
     private final long retryNanos;
     private volatile boolean stopped;
     private volatile boolean checkShard;
@@ -55,6 +56,7 @@ final class Compactor {
         this.disk = shared.disk();
         this.background = shared.background();
         this.queue = shared.compactions();
+        this.space = shared.space();
         this.retryNanos = shared.settings().retryNanos();
         this.notBefore = background.nanoTime();
     }
@@ -124,6 +126,9 @@ final class Compactor {
     }
 
     private boolean work() throws IOException {
+        if (space.level() == DiskState.Level.FULL) {
+            return false; // A change of the level asks again.
+        }
         try (ShardStore.Base base = store.compactionBase(); Arena arena = disk.memory()) {
             List<CompactionRules.Facts> facts = new ArrayList<>();
             Map<Long, Known> counted = new HashMap<>();
@@ -135,17 +140,26 @@ final class Compactor {
                 checkShard = false;
                 reducing |= CompactionRules.isWasteful(facts);
             }
-            CompactionRules.Job job = CompactionRules.next(facts, reducing);
+            CompactionRules.Job job = CompactionRules.next(facts, reducing, space.level() == DiskState.Level.LOW,
+                    bytes -> bytes <= space.room());
             if (job == null) {
                 reducing = false;
                 return false;
             }
+            if (!space.reserve(job.neededBytes())) {
+                background.schedule(this::request, retryNanos); // Another shard took the room just now.
+                return false;
+            }
             List<StoreParts.Part> inputs = base.segments().stream()
                     .filter(part -> job.segments().contains(part.number())).toList();
-            if (job.reason() == CompactionRules.Reason.EMPTY) {
-                store.replaceSegments(inputs, null, null);
-            } else {
-                rewrite(inputs, arena);
+            try {
+                if (job.reason() == CompactionRules.Reason.EMPTY) {
+                    store.replaceSegments(inputs, null, null);
+                } else {
+                    rewrite(inputs, arena);
+                }
+            } finally {
+                space.giveBack(job.neededBytes());
             }
             return true;
         }

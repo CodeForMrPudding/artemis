@@ -31,7 +31,8 @@ final class SecondDirectory {
             disk.createDirectory(shard);
         }
         Path unfinished = shard.resolve(second.id().replica() + LogFormat.UNFINISHED);
-        Leftover.deleteTree(disk, unfinished); // From a crash during an earlier try.
+        Trash trash = first.stores().trash();
+        trash.deleteTree(unfinished); // From a crash during an earlier try.
         boolean early = first.stores().settings().has(Mistake.SPLIT_RENAMED_BEFORE_SYNC);
         try {
             disk.createDirectory(unfinished);
@@ -51,7 +52,7 @@ final class SecondDirectory {
                 disk.rename(unfinished, second.directory());
             }
         } catch (IOException | RuntimeException | Error e) {
-            Leftover.deleteTree(disk, unfinished);
+            trash.deleteTree(unfinished);
             throw e;
         }
     }

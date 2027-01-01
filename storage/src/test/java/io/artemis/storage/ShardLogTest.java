@@ -89,7 +89,7 @@ class ShardLogTest {
         assertThrows(IllegalStateException.class, () -> log.read(1, 1));
         assertThrows(IllegalStateException.class, () -> log.startFileAt(2));
         assertThrows(IllegalStateException.class, log::readState);
-        assertThrows(IllegalStateException.class, () -> log.writeState(new byte[0]));
+        log.writeState(new byte[]{7}); // DES-005, Operations: this one still works.
     }
 
     @Test

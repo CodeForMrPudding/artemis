@@ -84,7 +84,8 @@ class VersionedFileTest {
         VersionedFile.Kind later = new VersionedFile.Kind(ShardLog.STATE.name(), 2, 1 << 20);
         VersionedFile.replace(fixture.disk, STATE, later, content(10, 1), java.util.Set.of());
         UnknownFormat error = assertThrows(UnknownFormat.class, () -> fixture.open().readState());
-        assertTrue(error.getMessage().endsWith("has format version 2, this version of Artemis knows up to 1"));
+        assertTrue(error.getMessage().endsWith("has format version 2, but this node knows only 1. "
+                + "Start the version of Artemis that wrote it. No data was changed."));
     }
 
     @Test

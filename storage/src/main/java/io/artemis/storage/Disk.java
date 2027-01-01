@@ -58,6 +58,27 @@ interface Disk {
     /** The bytes that may still be written to the disk of this path. */
     long freeBytes(Path path) throws IOException;
 
+    /** The size of the disk of this path. */
+    long totalBytes(Path path) throws IOException;
+
+    /**
+     * Takes a lock that only one holder on the machine can have, and makes the file when it is not there. The end
+     * of the process gives it back too.
+     *
+     * @return what gives it back, or null when somebody has it
+     */
+    Lock lock(Path file) throws IOException;
+
+    /** Lets nobody but the user of this process look into a directory, where the system knows such a thing. */
+    void makePrivate(Path directory) throws IOException;
+
+    /** A lock that this process holds. */
+    interface Lock extends AutoCloseable {
+
+        @Override
+        void close() throws IOException;
+    }
+
     /** An open file. Reads and writes name their place, so several threads may use one file. */
     interface File extends AutoCloseable {
 

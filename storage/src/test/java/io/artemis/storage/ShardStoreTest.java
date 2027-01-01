@@ -13,6 +13,7 @@ import java.util.Optional;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -485,36 +486,73 @@ class ShardStoreTest {
 
     @Test
     @Timeout(60)
-    void aWriterWaitsForMemoryAndTheLogSaysSo() throws Exception {
-        // TST-005 U-28, DES-005 Failure handling: others hold all of it, and no flush can free any
+    void aWriterWaitsTenSecondsForMemoryAndNoLonger() throws Exception {
+        // TST-005 U-28, REQ-002 AC1, DES-005 Records in memory: others hold all of it, and no flush can free any.
+        // Each entry has its own 10 s, and those before the one that gets none stay applied.
         StoreFixture fixture = StoreFixture.inMemory(5);
         fixture.memory = new MemtableMemory(Arena.ofAuto(), 2L << 20);
         fixture.start();
         Memtable other = new Memtable(fixture.memory);
         assertEquals(Memtable.Room.YES, other.room(100));
-        LogEntry put = StoreFixture.record(SegmentFixture.put(1, "a", 5, 1));
+        fixture.entries.addAll(List.of(StoreFixture.raiseLow(0),
+                StoreFixture.record(SegmentFixture.put(1, "a", 5, 1)),
+                StoreFixture.record(SegmentFixture.put(2, "b", 5, 1))));
+        fixture.log.append(1, fixture.entries, 0, true);
+        fixture.clock().mostPaused = 60 * SECOND;
         RecordingLogs.clear();
-        AtomicReference<Throwable> error = new AtomicReference<>();
-        Thread writer = Thread.ofPlatform().daemon().start(() -> {
-            try {
-                fixture.write(put);
-            } catch (Throwable e) {
-                error.set(e);
-            }
-        });
-        for (int i = 0; i < 1_000 && writer.isAlive() && RecordingLogs.lines().stream()
-                .noneMatch(line -> line.message().contains("waits for memory")); i++) {
-            Thread.sleep(10);
+        for (int again = 1; again <= 2; again++) {
+            IOException error = assertThrows(IOException.class, () -> fixture.applyAll(1, fixture.entries));
+            assertTrue(error.getMessage().contains("no memory"), error::toString);
+            assertEquals(again * 10 * SECOND, fixture.clock().paused(), "10 s, and neither less nor more");
+            assertEquals(1, fixture.store.position(), "the entry before it stays applied");
+            assertEquals(new ShardStore.Usage(0, 0), fixture.store.usage());
         }
-        assertTrue(RecordingLogs.lines().stream().anyMatch(line -> line.message().contains("waits for memory")));
-        assertTrue(writer.isAlive(), () -> "it gave up: " + error.get());
-        assertTrue(fixture.clock().paused() >= 10 * SECOND);
-        assertEquals(0, fixture.store.position());
+        assertEquals(2, RecordingLogs.lines().stream().filter(line -> line.message().contains("got no memory")).count());
         other.release();
-        writer.join();
-        assertNull(error.get());
+        fixture.applyAll(1, fixture.entries);
         assertNull(fixture.difference());
         fixture.close();
+    }
+
+    @Test
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void theFlushOfAnotherThreadDoesNotKeepAWriterLongerThanTenSeconds() throws Exception {
+        // TST-005 U-28: the background flushes the only memtable, and the disk hangs meanwhile
+        StoreFixture fixture = StoreFixture.inMemory(0);
+        fixture.memory = new MemtableMemory(Arena.ofAuto(), 4L << 20);
+        fixture.start();
+        AppliedEntry large = AppliedEntry.record(1, SegmentFixture.event(1, "event", 1 << 20).entry());
+        fixture.store.apply(1, List.of(large, large));
+        CountDownLatch hangs = new CountDownLatch(1);
+        CountDownLatch goOn = new CountDownLatch(1);
+        Thread flusher = Thread.ofPlatform().daemon().unstarted(() -> {
+            try {
+                fixture.store.flush();
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        });
+        // The disk of the simulator has one lock, so the thread hangs in the state that the manifest asks for.
+        fixture.store.apply(3, List.of(AppliedEntry.nothing(1, 10).withState(() -> {
+            hangs.countDown();
+            try {
+                goOn.await();
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+            return new byte[0];
+        })));
+        flusher.start();
+        hangs.await();
+        fixture.clock().mostPaused = 11 * SECOND;
+        IOException error = assertThrows(IOException.class, () -> fixture.store.apply(4, List.of(large)));
+        assertTrue(error.getMessage().contains("no memory"), error::toString);
+        assertEquals(10 * SECOND, fixture.clock().paused());
+        assertEquals(3, fixture.store.position());
+        goOn.countDown();
+        flusher.join();
+        assertEquals(4, fixture.store.apply(4, List.of(large)));
+        fixture.store.close();
     }
 
     @Test
@@ -576,14 +614,18 @@ class ShardStoreTest {
         });
         fixture.clock().mostPaused = 60 * SECOND;
         long before = fixture.clock().nanoTime();
-        assertThrows(IOException.class, () -> fixture.store.apply(3, List.of(large)));
-        assertEquals(3, tries.size());
+        for (int again = 1; again <= 3; again++) { // Each gives up after 10 s, and the last at once.
+            IOException error = assertThrows(IOException.class, () -> fixture.store.apply(3, List.of(large)));
+            assertTrue(error.getMessage().contains(again < 3 ? "no memory" : "could not be flushed"), error::toString);
+            assertEquals(Math.min(again, 2) * 10, fixture.clock().paused() / SECOND);
+            assertEquals(again, tries.size());
+        }
         assertEquals(before, tries.getFirst());
         assertTrue(tries.get(1) - tries.get(0) >= 10 * SECOND, tries::toString);
         assertTrue(tries.get(2) - tries.get(1) >= 10 * SECOND, tries::toString);
         assertTrue(tries.get(2) - before < 21 * SECOND, tries::toString);
         fixture.clock().run(); // The tries that the background planned come too early now.
-        fixture.shared.waitForMemory();
+        fixture.shared.waitForMemory(SECOND);
         assertEquals(3, tries.size());
         broken[0] = false;
         fixture.clock().advance(10 * SECOND);
@@ -642,7 +684,7 @@ class ShardStoreTest {
         int steps = fixture.model().steps().size();
         fixture.clock().mostPaused = SECOND;
         assertThrows(LogFailed.class, () -> fixture.store.apply(3, List.of(large)));
-        fixture.shared.waitForMemory();
+        fixture.shared.waitForMemory(SECOND);
         fixture.clock().run();
         assertEquals(steps, fixture.model().steps().size());
         fixture.store.close();
@@ -663,7 +705,7 @@ class ShardStoreTest {
                 List.of(StoreFixture.applied(StoreFixture.record(SegmentFixture.put(1, "a", 5, 2))))));
         assertEquals(1, empty.store.position());
         assertTrue(empty.store.memtableBytes() > 0);
-        assertFalse(empty.store.flushForMemory());
+        assertEquals(ShardStore.Freed.NOTHING, empty.store.flushForMemory(true));
         StoreFixture other = new StoreFixture(disk, empty.background, 0);
         other.directory = java.nio.file.Path.of("shards", "8", "3");
         other.create();
@@ -671,7 +713,7 @@ class ShardStoreTest {
                 ShardIndex.NONE).store();
         store.start();
         store.apply(1, List.of(AppliedEntry.record(1, SegmentFixture.event(1, "e", 100).entry())));
-        empty.shared.waitForMemory();
+        empty.shared.waitForMemory(SECOND);
         assertEquals(1, store.flushedPosition());
         store.close();
         empty.close();

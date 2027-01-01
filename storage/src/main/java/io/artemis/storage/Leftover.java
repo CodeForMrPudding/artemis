@@ -4,10 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.nio.file.NoSuchFileException;
-import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
-import java.util.List;
 
 /** Files that nothing needs any more. */
 final class Leftover {
@@ -18,8 +15,8 @@ final class Leftover {
     }
 
     /**
-     * Deletes a file if it is there. One that cannot be deleted stays until the next start, which deletes all
-     * files that no manifest names. The caller need not know (DES-005, Failure handling).
+     * Deletes a file if it is there, for a writer that knows no {@link Trash}. One that cannot be deleted stays,
+     * and the store moves it there afterwards.
      */
     static void delete(Disk disk, Path file) {
         try {
@@ -27,7 +24,7 @@ final class Leftover {
                 disk.delete(file);
             }
         } catch (IOException e) {
-            LOG.warn("The file {} could not be deleted. It stays until the next start.", file, e);
+            LOG.warn("The file {} could not be deleted. It stays for now.", file, e);
         }
     }
 
@@ -42,23 +39,5 @@ final class Leftover {
         } catch (RuntimeException | Error e) {
             // There is no memory for a line either.
         }
-    }
-
-    /** Deletes a directory with everything in it, as {@link #delete} does. */
-    static void deleteTree(Disk disk, Path directory) {
-        List<String> names;
-        try {
-            if (!disk.exists(directory)) {
-                return;
-            }
-            names = disk.list(directory);
-        } catch (NotDirectoryException | NoSuchFileException e) {
-            names = List.of(); // It is a file.
-        } catch (IOException e) {
-            LOG.warn("The directory {} could not be read to delete it. It stays until the next start.", directory, e);
-            return;
-        }
-        names.forEach(name -> deleteTree(disk, directory.resolve(name)));
-        delete(disk, directory);
     }
 }

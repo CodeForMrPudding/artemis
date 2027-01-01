@@ -1,0 +1,551 @@
+package io.artemis.storage;
+
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Path;
+import java.util.BitSet;
+import java.util.List;
+import java.util.Random;
+import java.util.Set;
+
+import static io.artemis.storage.NodeFixture.DATA;
+import static io.artemis.storage.NodeFixture.FIRST;
+import static io.artemis.storage.NodeFixture.SECOND;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** TST-005: the data directory of a node, on the disk of the simulator. */
+class StorageTest {
+
+    private static final long SECOND_NANOS = 1_000_000_000L;
+    private static final Path TRASH = DATA.resolve("trash");
+
+    private static boolean below(Path path, Path directory) {
+        return path.startsWith(directory);
+    }
+
+    // ---- Replicas ----
+
+    @Test
+    void aReplicaIsMadeCompleteUsedAndDeleted() throws Exception {
+        // TST-005 U-31, REQ-009 AC2
+        NodeFixture node = NodeFixture.inMemory().open().create(FIRST, SECOND);
+        assertEquals(Set.of(FIRST, SECOND), Set.copyOf(node.storage.replicas()));
+        Path directory = NodeFixture.directory(FIRST);
+        assertEquals(Set.of("state", "manifest", "log", "segments"), Set.copyOf(node.model().list(directory)));
+        assertEquals(List.of("1"), node.model().list(directory.resolve("log")));
+        // Nothing more is synced, and it is there after a power loss.
+        NodeFixture after = NodeFixture.on(node.model().afterPowerLoss(new BitSet())).open();
+        assertEquals(Set.of(FIRST, SECOND), Set.copyOf(after.storage.replicas()));
+        Replica replica = after.start(FIRST);
+        assertArrayEquals(NodeFixture.stateOf(FIRST), replica.log().readState());
+        for (int i = 1; i <= 20; i++) {
+            NodeFixture.write(replica, i);
+        }
+        replica.store().flush();
+        NodeFixture.check(replica, 20);
+
+        assertThrows(FileAlreadyExistsException.class, () -> after.create(FIRST));
+        assertThrows(IllegalStateException.class, () -> after.openReplica(FIRST), "it is open");
+        assertThrows(IllegalStateException.class, () -> after.storage.deleteReplica(FIRST), "it is open");
+        replica.log().close();
+        assertThrows(IllegalStateException.class, () -> after.storage.deleteReplica(FIRST), "its store is open");
+        replica.store().close();
+        Replica again = after.start(FIRST);
+        NodeFixture.check(again, 20);
+        NodeFixture.close(again);
+
+        after.storage.deleteReplica(FIRST);
+        assertEquals(List.of(SECOND), after.storage.replicas());
+        assertEquals(List.of(SECOND), NodeFixture.on(after.model().afterPowerLoss(new BitSet())).open().storage
+                .replicas(), "gone for good");
+        assertFalse(after.model().list(TRASH).isEmpty(), "deleted in the background");
+        after.clock().run();
+        assertEquals(List.of(), after.model().list(TRASH));
+        assertEquals(ReplicaReport.State.MISSING, after.openReplica(FIRST).report().state());
+        after.storage.deleteReplica(FIRST); // Once more changes nothing.
+        after.storage.close();
+        assertEquals(0, after.model().openFiles());
+        assertThrows(IllegalStateException.class, after.storage::replicas);
+    }
+
+    @Test
+    void everyIdIsFoundAgain() throws Exception {
+        // TST-005 U-31, DES-009 Terms: the cluster records are shard 0
+        ReplicaId records = new ReplicaId(0, 0);
+        ReplicaId last = new ReplicaId(Long.MAX_VALUE, Long.MAX_VALUE);
+        NodeFixture node = NodeFixture.inMemory().open().create(records, last);
+        NodeFixture.write(node.start(records), 1);
+        node.storage.close();
+        ModelDisk disk = node.model();
+        Path shards = DATA.resolve("shards");
+        disk.with(shards.resolve("0").resolve("3.tmp")).with(shards.resolve("00").resolve("1"))
+                .with(shards.resolve("9223372036854775808").resolve("1")).with(shards.resolve("-1").resolve("1"));
+        NodeFixture after = NodeFixture.on(disk).open();
+        assertEquals(Set.of(records, last), Set.copyOf(after.storage.replicas()));
+        assertEquals(List.of("0"), disk.list(shards.resolve("0")), "the temporary directory is gone");
+        NodeFixture.check(after.start(records), 1);
+        after.storage.close();
+        VersionedFile.replace(disk, NodeFixture.directory(records).resolve("manifest"),
+                new VersionedFile.Kind(Manifest.KIND.name(), 9, 1 << 20), new byte[]{1}, Set.of());
+        assertThrows(UnknownFormat.class, () -> NodeFixture.on(disk).open());
+    }
+
+    @Test
+    void aReplicaThatIsReadIsNotDeleted() throws Exception {
+        // TST-005 C-19, DES-005 Views: a view keeps its files, also after the store was closed
+        NodeFixture node = NodeFixture.inMemory().open().create(FIRST);
+        Replica replica = node.start(FIRST);
+        for (int i = 1; i <= 20; i++) {
+            NodeFixture.write(replica, i);
+        }
+        replica.store().flush();
+        ShardView view = replica.store().view(Long.MAX_VALUE);
+        NodeFixture.close(replica);
+        assertThrows(IOException.class, () -> node.storage.deleteReplica(FIRST));
+        assertEquals(List.of(FIRST), node.storage.replicas());
+        StoreFixture.Model model = new StoreFixture.Model(0, -1);
+        for (long i = 1; i <= 20; i++) {
+            model.apply(NodeFixture.record(i));
+        }
+        assertEquals(null, StoreFixture.difference(model, view));
+        view.close();
+        node.storage.deleteReplica(FIRST);
+        assertEquals(List.of(), node.storage.replicas());
+        node.storage.close();
+    }
+
+    @Test
+    void wrongCallsAreRefused() throws Exception {
+        NodeFixture node = NodeFixture.inMemory().open();
+        assertThrows(IllegalArgumentException.class, () -> new ReplicaId(-1, 1));
+        assertThrows(IllegalArgumentException.class, () -> new ReplicaId(1, -1));
+        assertThrows(IllegalArgumentException.class,
+                () -> node.storage.createReplica(FIRST, 1, 5, -1, 1, new byte[0]), "as unsigned numbers");
+        assertEquals(List.of(), node.storage.replicas());
+        node.storage.close();
+        node.storage.close();
+        assertThrows(IllegalStateException.class, () -> node.create(FIRST));
+        assertThrows(IllegalStateException.class, () -> node.openReplica(FIRST));
+        assertThrows(IllegalStateException.class, () -> node.storage.deleteReplica(FIRST));
+    }
+
+    @Test
+    void closingTheStorageClosesWhatIsOpen() throws Exception {
+        // REQ-009 AC1: under an interval the last entries are synced then
+        NodeFixture node = NodeFixture.inMemory();
+        node.policy = SyncPolicy.every(java.time.Duration.ofSeconds(1));
+        node.open().create(FIRST, SECOND);
+        Replica one = node.start(FIRST);
+        Replica other = node.start(SECOND);
+        one.log().append(1, List.of(NodeFixture.record(1)), 0, false);
+        other.log().append(1, List.of(NodeFixture.record(1)), 0, false);
+        node.model().failNext(1, (op, path) -> op == ModelDisk.Op.SYNC && below(path, NodeFixture.directory(FIRST)));
+        assertThrows(LogFailed.class, node.storage::close);
+        assertEquals(0, node.model().openFiles());
+        assertThrows(IllegalStateException.class, () -> other.store().view(0));
+        assertThrows(IllegalStateException.class, () -> other.log().writeState(new byte[1]), "nobody has the lock");
+        NodeFixture after = NodeFixture.on(node.model().afterPowerLoss(new BitSet())).open();
+        NodeFixture.check(after.start(SECOND), 1);
+        NodeFixture again = new NodeFixture(node.disk, new ManualBackground()).open(); // The lock is free again.
+        again.storage.close();
+    }
+
+    // ---- The start ----
+
+    @Test
+    void onlyOneStorageUsesADirectory() throws Exception {
+        // TST-005 U-36
+        NodeFixture node = NodeFixture.inMemory().open();
+        int steps = node.model().steps().size();
+        DataDirectoryInUse error = assertThrows(DataDirectoryInUse.class,
+                () -> new NodeFixture(node.disk, new ManualBackground()).open());
+        assertEquals("Data directory " + DATA + " is used by another process. Stop that process, or set "
+                + "artemis.storage.data-dir to another directory, then restart.", error.getMessage());
+        assertEquals(steps, node.model().steps().size());
+        node.storage.close();
+        new NodeFixture(node.disk, new ManualBackground()).open().storage.close();
+    }
+
+    @Test
+    void aFileSystemWithoutHardLinksIsRefused() throws Exception {
+        // TST-005 U-36
+        ModelDisk disk = NodeFixture.emptyDisk();
+        disk.failNext(1, (op, path) -> op == ModelDisk.Op.LINK);
+        HardLinksMissing error = assertThrows(HardLinksMissing.class, () -> NodeFixture.on(disk).open());
+        assertEquals("The file system of " + DATA + " does not support hard links, which Artemis needs. Use one that does, "
+                + "such as ext4, XFS or NTFS, then restart.", error.getMessage());
+        assertFalse(disk.exists(DATA.resolve("shards")));
+        NodeFixture.on(disk).open().storage.close(); // The lock was given back.
+        assertEquals(Set.of("LOCK", "shards", "trash"), Set.copyOf(disk.list(DATA)));
+        disk.link(DATA.resolve("LOCK"), DATA.resolve("LOCK.link")); // As a crash in the middle leaves it.
+        NodeFixture.on(disk).open().storage.close();
+        assertEquals(Set.of("LOCK", "shards", "trash"), Set.copyOf(disk.list(DATA)));
+    }
+
+    @Test
+    void anUnknownVersionStopsTheStartAndNothingIsDeleted() throws Exception {
+        // TST-005 U-35: in the manifest and in `state`, beside files that a start would delete
+        for (String name : new String[]{"manifest", "state"}) {
+            NodeFixture node = NodeFixture.inMemory().open().create(FIRST);
+            node.storage.close();
+            ModelDisk disk = node.model();
+            Path file = NodeFixture.directory(FIRST).resolve(name);
+            long format = name.equals("state") ? ShardLog.STATE.name() : Manifest.KIND.name();
+            VersionedFile.replace(disk, file, new VersionedFile.Kind(format, 9, 1 << 20), new byte[]{1}, Set.of());
+            disk.with(TRASH.resolve("4")).with(DATA.resolve("shards").resolve("9").resolve("1.tmp"));
+            List<Path> files = disk.files();
+            UnknownFormat error = assertThrows(UnknownFormat.class, () -> NodeFixture.on(disk).open());
+            assertEquals(file + " has format version 9, but this node knows only 1. Start the version of Artemis that "
+                    + "wrote it. No data was changed.", error.getMessage());
+            assertEquals(files, disk.files());
+            assertTrue(disk.exists(TRASH.resolve("4")));
+            assertTrue(disk.exists(DATA.resolve("shards").resolve("9").resolve("1.tmp")));
+        }
+    }
+
+    @Test
+    void aDamagedReplicaDoesNotStopTheStart() throws Exception {
+        // REQ-009 AC3: only the opening of that replica reports it, and nothing of it is deleted
+        NodeFixture node = NodeFixture.inMemory().open().create(FIRST, SECOND);
+        node.storage.close();
+        ModelDisk disk = node.model();
+        disk.put(NodeFixture.directory(FIRST).resolve("manifest"), new byte[]{1, 2, 3});
+        List<Path> files = disk.files();
+        NodeFixture after = NodeFixture.on(disk).open();
+        ReplicaReport report = after.openReplica(FIRST).report();
+        assertEquals(ReplicaReport.State.DAMAGED, report.state());
+        assertEquals(ReplicaReport.Part.MANIFEST, report.part());
+        assertEquals(NodeFixture.directory(FIRST).resolve("manifest"), report.damage().file());
+        assertEquals(files, disk.files());
+        NodeFixture.check(after.start(SECOND), 0);
+    }
+
+    @Test
+    void whatACrashLeftIsDeletedAtTheStart() throws Exception {
+        // TST-005 U-34: temporary directories, directories of shards without a replica, and the trash
+        NodeFixture node = NodeFixture.inMemory().open().create(FIRST);
+        node.storage.close();
+        ModelDisk disk = node.model();
+        Path shards = DATA.resolve("shards");
+        disk.with(shards.resolve("7").resolve("4.tmp").resolve("log")).with(shards.resolve("9").resolve("1.tmp"))
+                .with(shards.resolve("10")).with(shards.resolve("lost+found")).with(TRASH.resolve("12").resolve("log"));
+        disk.put(shards.resolve("7").resolve("4.tmp").resolve("state"), new byte[10]);
+        disk.put(TRASH.resolve("12").resolve("log").resolve("1"), new byte[10]);
+        disk.put(TRASH.resolve("3"), new byte[10]);
+        NodeFixture after = NodeFixture.on(disk).open();
+        assertEquals(List.of("3"), disk.list(shards.resolve("7")));
+        assertEquals(Set.of("7", "lost+found"), Set.copyOf(disk.list(shards)));
+        assertEquals(List.of(FIRST), after.storage.replicas());
+        after.storage.deleteReplica(FIRST); // Gets a name that is free.
+        assertEquals(Set.of("3", "12", "13"), Set.copyOf(disk.list(TRASH)));
+        after.clock().run();
+        assertEquals(List.of(), disk.list(TRASH));
+        after.storage.close();
+    }
+
+    // ---- Crashes ----
+
+    /** Each disk that a stop may leave, opened again. */
+    private interface After {
+        void check(NodeFixture node, String what) throws IOException;
+    }
+
+    private interface Change {
+        void run(NodeFixture node) throws IOException;
+    }
+
+    /** Stops before each step of a change. @return how many steps it has */
+    private static int stopAtEachStep(ModelDisk before, Change change, After after) throws IOException {
+        int disks = 0;
+        for (int stop = 1; ; stop++) {
+            NodeFixture node = NodeFixture.on(before.afterKill()).open();
+            node.model().stopBefore(node.model().steps().size() + stop);
+            boolean done = false;
+            try {
+                change.run(node);
+                done = true;
+            } catch (ModelDisk.Stopped e) {
+                // The program ends here.
+            }
+            String what = "stop " + stop;
+            after.check(NodeFixture.on(node.model().afterKill()).open(), what + ", killed");
+            for (BitSet kept : ModelDisk.combinations(node.model().openChoices(), 256, new Random(stop))) {
+                after.check(NodeFixture.on(node.model().afterPowerLoss(kept)).open(), what + ", kept " + kept);
+                disks++;
+            }
+            if (done) {
+                System.out.println("node simulator: " + (stop - 1) + " stops, " + disks + " disks");
+                return stop - 1;
+            }
+        }
+    }
+
+    @Test
+    void aStopWhileAReplicaIsMadeLeavesItCompleteOrAbsent() throws Exception {
+        // TST-005 C-16, REQ-009 AC2
+        NodeFixture node = NodeFixture.inMemory().open().create(SECOND);
+        node.storage.close();
+        int[] found = new int[2];
+        int steps = stopAtEachStep(node.model(), n -> n.create(FIRST), (after, what) -> {
+            boolean isThere = after.storage.replicas().contains(FIRST);
+            found[isThere ? 1 : 0]++;
+            if (isThere) {
+                Replica replica = after.openReplica(FIRST);
+                assertEquals(ReplicaReport.State.INTACT, replica.report().state(), what);
+                assertArrayEquals(NodeFixture.stateOf(FIRST), replica.log().readState(), what);
+                NodeFixture.begin(replica);
+                NodeFixture.write(replica, 1);
+                NodeFixture.check(replica, 1);
+            } else {
+                assertEquals(ReplicaReport.State.MISSING, after.openReplica(FIRST).report().state(), what);
+                after.create(FIRST); // The same call again.
+            }
+            assertTrue(after.storage.replicas().containsAll(List.of(FIRST, SECOND)), what);
+        });
+        assertTrue(steps > 15 && found[0] > 0 && found[1] > 0);
+    }
+
+    @Test
+    void aStopWhileAReplicaIsDeletedLeavesItCompleteOrGone() throws Exception {
+        // TST-005 C-19, REQ-009 AC2
+        NodeFixture node = NodeFixture.inMemory().open().create(FIRST, SECOND);
+        Replica replica = node.start(FIRST);
+        for (int i = 1; i <= 30; i++) {
+            NodeFixture.write(replica, i);
+        }
+        replica.store().flush();
+        node.storage.close();
+        int[] found = new int[2];
+        boolean[] returned = {false};
+        int steps = stopAtEachStep(node.model(), n -> {
+            returned[0] = false;
+            n.storage.deleteReplica(FIRST);
+            returned[0] = true;
+            n.clock().run();
+        }, (after, what) -> {
+            boolean isThere = after.storage.replicas().contains(FIRST);
+            found[isThere ? 1 : 0]++;
+            assertFalse(isThere && returned[0], what + ": it came back");
+            if (isThere) {
+                NodeFixture.check(after.start(FIRST), 30);
+            }
+            assertTrue(after.storage.replicas().contains(SECOND), what);
+            after.clock().run();
+            assertEquals(List.of(), after.model().list(TRASH), what);
+        });
+        assertTrue(steps > 10 && found[0] > 0 && found[1] > 0);
+    }
+
+    // ---- A disk that fails or is full ----
+
+    @Test
+    void whatCannotBeDeletedIsTriedEachMinute() throws Exception {
+        // TST-005 C-19, DES-005 Failure handling
+        NodeFixture node = NodeFixture.inMemory().open().create(FIRST, SECOND);
+        boolean[] stuck = {true};
+        node.model().failNext(1_000, (op, path) -> stuck[0] && op == ModelDisk.Op.DELETE
+                && path.getFileName().toString().equals("manifest"));
+        node.storage.deleteReplica(FIRST);
+        node.clock().run();
+        assertEquals(List.of("1"), node.model().list(TRASH));
+        assertEquals(List.of("manifest"), node.model().list(TRASH.resolve("1")), "the rest gave its space back");
+        node.clock().advance(59 * SECOND_NANOS);
+        NodeFixture after = NodeFixture.on(node.model().afterKill()).open(); // The next start.
+        after.clock().run();
+        assertEquals(List.of(), after.model().list(TRASH));
+        assertEquals(List.of(SECOND), after.storage.replicas());
+        stuck[0] = false;
+        assertEquals(List.of("1"), node.model().list(TRASH));
+        node.clock().advance(2 * SECOND_NANOS);
+        assertEquals(List.of(), node.model().list(TRASH));
+
+        // A file inside a replica that goes on: an old segment.
+        Replica replica = node.start(SECOND);
+        NodeFixture.write(replica, 1);
+        boolean[] of = {true};
+        node.model().failNext(1, (op, path) -> of[0] && op == ModelDisk.Op.RENAME && path.getFileName().toString()
+                .equals("manifest.tmp"));
+        node.model().failNext(1, (op, path) -> op == ModelDisk.Op.CREATE && path.getFileName().toString()
+                .equals("manifest.tmp"));
+        node.model().failNext(1, (op, path) -> op == ModelDisk.Op.DELETE && path.getFileName().toString()
+                .equals("keys"));
+        assertThrows(IOException.class, () -> replica.store().flush());
+        assertEquals(1, node.model().list(TRASH).size());
+        assertEquals(List.of(), node.model().list(NodeFixture.directory(SECOND).resolve("segments")));
+        node.clock().advance(61 * SECOND_NANOS);
+        assertEquals(List.of(), node.model().list(TRASH));
+        NodeFixture.check(replica, 1);
+        node.storage.close();
+    }
+
+    /**
+     * Lets the n-th operation fail, and the next ones of its kind on the same name. Returns whether one did.
+     *
+     * @param on nothing fails while this is false
+     */
+    private static boolean[] failAt(ModelDisk disk, int n, int times, boolean[] on) {
+        boolean[] did = {false};
+        ModelDisk.Step[] first = {null};
+        int[] left = {n};
+        disk.failNext(times, (op, path) -> {
+            if (!on[0]) {
+                return false;
+            }
+            if (first[0] != null) {
+                return op == first[0].op() && path.getFileName().equals(first[0].path().getFileName());
+            }
+            if (--left[0] == 0) {
+                first[0] = new ModelDisk.Step(op, path);
+                did[0] = true;
+            }
+            return did[0];
+        });
+        return did;
+    }
+
+    @Test
+    void eachOperationOfMakingAndDeletingFails() throws Exception {
+        // TST-005 I-1: once, and three times in a row
+        for (int times : new int[]{1, 3}) {
+            int failed = 0;
+            for (int n = 1; ; n++) {
+                NodeFixture node = NodeFixture.inMemory().open().create(SECOND);
+                boolean[] on = {true};
+                boolean[] did = failAt(node.model(), n, times, on);
+                String what = "operation " + n + " failed " + times + " times";
+                untilDone(() -> node.create(FIRST), FileAlreadyExistsException.class, what);
+                assertEquals(Set.of(FIRST, SECOND), Set.copyOf(node.storage.replicas()), what);
+                Replica replica = openPatiently(node, what);
+                on[0] = false; // Other tests let the operations of its use fail.
+                NodeFixture.begin(replica);
+                NodeFixture.write(replica, 1);
+                NodeFixture.check(replica, 1);
+                NodeFixture.close(replica);
+                on[0] = true;
+                untilDone(() -> node.storage.deleteReplica(FIRST), null, what);
+                assertEquals(List.of(SECOND), node.storage.replicas(), what);
+                assertEquals(List.of(SECOND), NodeFixture.on(node.model().afterPowerLoss(new BitSet())).open().storage
+                        .replicas(), what);
+                node.clock().advance(200 * SECOND_NANOS);
+                assertEquals(List.of(), node.model().list(TRASH), what);
+                node.storage.close();
+                assertEquals(0, node.model().openFiles(), what);
+                failed += did[0] ? 1 : 0;
+                if (!did[0]) {
+                    break;
+                }
+            }
+            System.out.println("I-1: each of " + failed + " operations of making, opening and deleting a replica failed "
+                    + times + " times");
+            assertTrue(failed > 40, failed + " operations");
+        }
+    }
+
+    private static void untilDone(StoreFixture.Work work, Class<? extends IOException> alsoDone, String what)
+            throws IOException {
+        for (int i = 0; i < 5; i++) {
+            try {
+                work.run();
+                return;
+            } catch (IOException e) {
+                if (alsoDone != null && alsoDone.isInstance(e)) {
+                    return;
+                }
+            }
+        }
+        throw new AssertionError(what + ": it never worked again");
+    }
+
+    private static Replica openPatiently(NodeFixture node, String what) throws IOException {
+        Replica[] opened = {null};
+        untilDone(() -> {
+            opened[0] = node.openReplica(FIRST);
+            if (opened[0].store() == null) {
+                opened[0].log().close();
+                throw opened[0].report().damage(); // Three failed reads are damage. DES-007 would fill it again.
+            }
+        }, null, what);
+        return opened[0];
+    }
+
+    @Test
+    void theDiskFillsUpWhileAReplicaIsMade() throws Exception {
+        // TST-005 I-6
+        int full = 0;
+        for (long room = 0; ; room += 512) {
+            NodeFixture node = NodeFixture.inMemory().open().create(SECOND);
+            ModelDisk disk = node.model();
+            disk.capacity(disk.used() + room);
+            String what = room + " bytes were free";
+            try {
+                node.create(FIRST);
+                System.out.println("I-6: " + full + " sizes of free space were too small for a new replica");
+                assertTrue(full > 30);
+                return;
+            } catch (IOException e) {
+                full++;
+                assertEquals(List.of(SECOND), node.storage.replicas(), what);
+            }
+            disk.capacity(Long.MAX_VALUE);
+            node.create(FIRST);
+            NodeFixture.check(node.start(FIRST), 0);
+        }
+    }
+
+    // ---- Disk space ----
+
+    @Test
+    void theStateOfTheDiskStopsAppendsSnapshotsAndCompaction() throws Exception {
+        // TST-005 U-37, DES-005 Disk space: read each second
+        NodeFixture node = NodeFixture.inMemory();
+        node.settings = new Storage.Settings(LogFixture.SMALL,
+                StoreSettings.DEFAULT.withCompaction(new CompactionQueue.Limits(1, 1L << 50, 600 * SECOND_NANOS)));
+        long gib = 1L << 30;
+        ModelDisk disk = node.model();
+        disk.capacity(200 * gib);
+        node.open().create(FIRST, SECOND);
+        Replica replica = node.start(FIRST);
+        NodeFixture.write(replica, 1);
+        Replica records = node.storage.openReplica(SECOND, true, ShardIndex.NONE); // May use the last part.
+        NodeFixture.begin(records);
+        node.clock().advance(3 * SECOND_NANOS); // The log prepares its next file and writes a closing group.
+        assertEquals(new DiskState(DiskState.Level.OK, disk.capacity() - disk.used()), node.storage.diskState());
+
+        setFree(node, gib);
+        assertEquals(new DiskState(DiskState.Level.FULL, gib), node.storage.diskState());
+        assertThrows(DiskFull.class, () -> NodeFixture.write(replica, 2));
+        replica.log().writeState(new byte[]{1}); // DES-007 must still be able to write its mark.
+        replica.store().flush(); // Flushes go on, because they let log files be deleted.
+        assertEquals(1, replica.store().flushedPosition());
+        for (int i = 1; i <= 4; i++) { // Four segments of one size, which would be merged.
+            NodeFixture.write(records, i);
+            records.store().flush();
+        }
+        Path segments = NodeFixture.directory(SECOND).resolve("segments");
+        node.clock().advance(1_300 * SECOND_NANOS);
+        assertEquals(4, disk.list(segments).size(), "no compaction starts");
+
+        setFree(node, 11 * gib);
+        assertEquals(DiskState.Level.LOW, node.storage.diskState().level());
+        NodeFixture.write(replica, 2); // Followers and deletes go on. Leaders refuse puts themselves (DES-007).
+        try (Snapshot snapshot = replica.store().openSnapshot()) { // One that only the disk speaks against.
+            assertThrows(DiskFull.class, () -> replica.store().receiveSnapshot(snapshot.manifest()));
+        }
+        assertEquals(1, disk.list(segments).size(), "the change of the level started what fits");
+        NodeFixture.check(replica, 2);
+        NodeFixture.check(records, 4);
+        node.storage.close();
+    }
+
+    private static void setFree(NodeFixture node, long bytes) {
+        ModelDisk disk = node.model();
+        disk.free(bytes);
+        node.clock().advance(SECOND_NANOS);
+    }
+}

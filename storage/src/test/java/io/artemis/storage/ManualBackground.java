@@ -30,6 +30,11 @@ final class ManualBackground implements Background {
     }
 
     @Override
+    public void promptly(Runnable task) {
+        execute(task);
+    }
+
+    @Override
     public synchronized void schedule(Runnable task, long delayNanos) {
         planned.add(new Planned(now + delayNanos, order++, task));
     }

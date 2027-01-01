@@ -120,8 +120,10 @@ public final class ShardLog implements AutoCloseable {
     private final AtomicLong flushed;
     private final AtomicLong notNeededBefore = new AtomicLong();
     private volatile Throwable failure;
+    /** Whether {@code replication} was told of the failure. */
+    private final AtomicBoolean told = new AtomicBoolean();
     private volatile boolean closed;
-    /** Whether another log took its place, see {@link #replaceBy}. Guarded by `writing`. */
+    /** Whether another log took its place, see {@link #replaceBy}. Set under all four locks. */
     private boolean replaced;
     private final AtomicBoolean syncPlanned = new AtomicBoolean();
     private final AtomicBoolean closingPlanned = new AtomicBoolean();
@@ -199,6 +201,10 @@ public final class ShardLog implements AutoCloseable {
     /** What the logs of the node share. */
     LogShared shared() {
         return shared;
+    }
+
+    ReplicaId id() {
+        return id;
     }
 
     /** What {@link #open} found. */
@@ -1133,10 +1139,14 @@ public final class ShardLog implements AutoCloseable {
     }
 
     /**
-     * Replaces the content of the file {@code state}. When it returns, the new content survives a power loss.
+     * Replaces the content of the file {@code state}. When it returns, the new content survives a power loss. This
+     * says nothing about the log: it also works after the log failed or was closed, because {@code replication}
+     * marks the replica then (DES-007). Each call writes a whole new file.
      *
      * @throws IllegalArgumentException when the content has more than 64 MiB
-     * @throws LogFailed when a write or a sync failed, now or earlier
+     * @throws IllegalStateException when a newer log of this replica is open, or the storage of the node is closed
+     * @throws LogFailed when this write failed. It ends the use of the log. The old or the new content is there, and
+     *     the same call may be tried again
      * @throws IOException when its temporary file could not be made, for whatever reason; nothing was written,
      *     and the same call may be tried again
      */
@@ -1147,7 +1157,12 @@ public final class ShardLog implements AutoCloseable {
         }
         syncing.lock(); // Two writers would use the same unfinished file.
         try {
-            checkNotFailed();
+            if (replaced || shared.open().isReplaced(this)) {
+                throw new IllegalStateException("another log took the place of the one in " + directory);
+            }
+            if (shared.open().isOver()) {
+                throw new IllegalStateException("the storage of the node is closed");
+            }
             try {
                 VersionedFile.replace(disk, replica.resolve(STATE_FILE), STATE, content, settings.mistakes());
             } catch (NotOpened e) {
@@ -1164,12 +1179,12 @@ public final class ShardLog implements AutoCloseable {
 
     /** @throws LogFailed when a write or a sync failed, now or earlier */
     void checkNotFailed() throws LogFailed {
+        Throwable cause = failure;
+        if (cause != null) { // Also after `close`, which may be what failed.
+            throw new LogFailed("the log in " + directory + " failed and is not used again", cause);
+        }
         if (closed) {
             throw new IllegalStateException("the log is closed");
-        }
-        Throwable cause = failure;
-        if (cause != null) {
-            throw new LogFailed("the log in " + directory + " failed and is not used again", cause);
         }
     }
 
@@ -1187,9 +1202,20 @@ public final class ShardLog implements AutoCloseable {
     synchronized LogFailed fail(Throwable cause) {
         if (failure == null) {
             failure = cause;
+            shared.open().failed();
         }
         return cause instanceof LogFailed failed ? failed
                 : new LogFailed("a write or sync of the log in " + directory + " failed", cause);
+    }
+
+    /** What ended this log, once, for {@code replication}; null when nothing did or it was told already. */
+    Throwable untoldFailure() {
+        Throwable cause = failure;
+        return cause != null && told.compareAndSet(false, true) ? cause : null;
+    }
+
+    boolean isClosed() {
+        return closed;
     }
 
     /** Needs all four locks. A second call does nothing. */

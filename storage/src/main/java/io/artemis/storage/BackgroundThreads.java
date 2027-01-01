@@ -12,6 +12,9 @@ final class BackgroundThreads implements Background, AutoCloseable {
 
     private final ScheduledThreadPoolExecutor timer;
     private final ExecutorService workers;
+    /** Makes a thread when none is idle. */
+    private final ExecutorService prompt = Executors.newCachedThreadPool(
+            Thread.ofPlatform().daemon().name("storage-prompt-", 0).factory());
 
     BackgroundThreads(int threads) {
         workers = Executors.newFixedThreadPool(threads, Thread.ofPlatform().daemon().name("storage-", 0).factory());
@@ -26,10 +29,19 @@ final class BackgroundThreads implements Background, AutoCloseable {
 
     @Override
     public void execute(Runnable task) {
+        run(task, workers);
+    }
+
+    @Override
+    public void promptly(Runnable task) {
+        run(task, prompt);
+    }
+
+    private static void run(Runnable task, ExecutorService threads) {
         try {
-            workers.execute(task);
+            threads.execute(task);
         } catch (RejectedExecutionException e) {
-            if (!workers.isShutdown()) {
+            if (!threads.isShutdown()) {
                 throw e;
             }
         }
@@ -58,8 +70,10 @@ final class BackgroundThreads implements Background, AutoCloseable {
     public void close() {
         timer.shutdown();
         workers.shutdown();
+        prompt.shutdown();
         try {
             workers.awaitTermination(1, TimeUnit.MINUTES);
+            prompt.awaitTermination(1, TimeUnit.MINUTES);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }

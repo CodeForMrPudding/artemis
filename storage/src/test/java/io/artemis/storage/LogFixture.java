@@ -27,6 +27,10 @@ final class LogFixture {
 
     final Disk disk;
     final Background background;
+    /** Who was told of a failed log, with the cause. */
+    final List<ReplicaId> told = java.util.Collections.synchronizedList(new ArrayList<>());
+    final List<Throwable> causes = java.util.Collections.synchronizedList(new ArrayList<>());
+    final OpenLogs open;
     final AtomicBoolean full = new AtomicBoolean();
     final AtomicLong syncs = new AtomicLong();
     final LongAdder hits = new LongAdder();
@@ -41,6 +45,10 @@ final class LogFixture {
     LogFixture(Disk disk, Background background) {
         this.disk = disk;
         this.background = background;
+        this.open = new OpenLogs(background, (id, cause) -> {
+            told.add(id);
+            causes.add(cause);
+        });
     }
 
     /** An empty disk with an empty log on it. */
@@ -88,7 +96,7 @@ final class LogFixture {
     }
 
     LogShared shared() {
-        return new LogShared(disk, background, memory, settings, policy, full::get, nanos -> syncs.incrementAndGet(),
+        return new LogShared(disk, background, open, memory, settings, policy, full::get, nanos -> syncs.incrementAndGet(),
                 hits, misses);
     }
 

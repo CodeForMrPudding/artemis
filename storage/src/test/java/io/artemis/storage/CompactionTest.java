@@ -68,7 +68,12 @@ class CompactionTest {
     }
 
     private static CompactionRules.Job next(boolean reducing, CompactionRules.Facts... segments) {
-        return CompactionRules.next(List.of(segments), reducing);
+        return CompactionRules.next(List.of(segments), reducing, false, bytes -> true);
+    }
+
+    private static void assertJob(CompactionRules.Reason reason, List<Long> segments, CompactionRules.Job job) {
+        assertEquals(reason, job.reason());
+        assertEquals(segments, job.segments());
     }
 
     @Test
@@ -76,23 +81,23 @@ class CompactionTest {
         // TST-005 U-21, REQ-002 AC11
         assertNull(next(false));
         assertNull(next(false, facts(1, 1, 30_000), facts(2, 100, 0)));
-        assertEquals(new CompactionRules.Job(CompactionRules.Reason.WASTE, List.of(1L)),
+        assertJob(CompactionRules.Reason.WASTE, List.of(1L),
                 next(false, facts(1, 1, 30_001), facts(2, 100, 0)));
-        assertEquals(new CompactionRules.Job(CompactionRules.Reason.WASTE, List.of(2L)),
+        assertJob(CompactionRules.Reason.WASTE, List.of(2L),
                 next(false, facts(1, 1, 30_001), facts(2, 100, 40_000)));
-        assertEquals(new CompactionRules.Job(CompactionRules.Reason.EMPTY, List.of(2L, 3L)),
+        assertJob(CompactionRules.Reason.EMPTY, List.of(2L, 3L),
                 next(false, facts(1, 1, 40_000), facts(2, 100, 100_000), facts(3, 1_000, 100_000)));
     }
 
     @Test
     void fourSegmentsWithinAFactorOfFourAreMerged() {
         // TST-005 U-21
-        assertEquals(new CompactionRules.Job(CompactionRules.Reason.MERGE, List.of(4L, 2L, 3L, 1L)),
+        assertJob(CompactionRules.Reason.MERGE, List.of(4L, 2L, 3L, 1L),
                 next(false, facts(1, 400, 0), facts(2, 200, 0), facts(3, 300, 0), facts(4, 100, 0)));
         assertNull(next(false, facts(1, 401, 0), facts(2, 200, 0), facts(3, 300, 0), facts(4, 100, 0)));
         assertNull(next(false, facts(1, 100, 0), facts(2, 100, 0), facts(3, 100, 0)));
         // The small one stays alone, and the other four fit each other.
-        assertEquals(new CompactionRules.Job(CompactionRules.Reason.MERGE, List.of(2L, 3L, 4L, 5L)),
+        assertJob(CompactionRules.Reason.MERGE, List.of(2L, 3L, 4L, 5L),
                 next(false, facts(1, 10, 0), facts(2, 100, 0), facts(3, 200, 0), facts(4, 300, 0), facts(5, 400, 0)));
     }
 
@@ -101,7 +106,7 @@ class CompactionTest {
         // TST-005 U-21, REQ-002 AC11
         assertFalse(CompactionRules.isWasteful(List.of(facts(1, 1, 30_000), facts(2, 100, 0))));
         assertTrue(CompactionRules.isWasteful(List.of(facts(1, 1, 30_000), facts(2, 100, 1))));
-        assertEquals(new CompactionRules.Job(CompactionRules.Reason.SHARD, List.of(2L)),
+        assertJob(CompactionRules.Reason.SHARD, List.of(2L),
                 next(true, facts(1, 1, 10_000), facts(2, 100, 10_001)));
         assertNull(next(true, facts(1, 1, 10_000), facts(2, 100, 10_000)));
         assertNull(next(false, facts(1, 1, 10_000), facts(2, 100, 20_000)));
@@ -745,6 +750,11 @@ class CompactionTest {
 
         @Override
         public void execute(Runnable task) {
+            ready.add(task);
+        }
+
+        @Override
+        public void promptly(Runnable task) {
             ready.add(task);
         }
 

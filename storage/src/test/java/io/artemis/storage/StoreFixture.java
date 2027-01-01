@@ -43,8 +43,41 @@ final class StoreFixture {
     /** The other half, once the shard was split and its directory was made by this run. */
     Replica second;
     ShardIndex secondIndex = ShardIndex.NONE;
-    /** Whether the disk is {@code LOW}. */
-    final java.util.concurrent.atomic.AtomicBoolean diskLow = new java.util.concurrent.atomic.AtomicBoolean();
+    static final Path TRASH = Path.of("trash");
+
+    /** The disk as a test wants it. */
+    static final class SetSpace implements Space {
+
+        volatile DiskState.Level level = DiskState.Level.OK;
+        volatile long room = Long.MAX_VALUE;
+        private long reserved;
+
+        @Override
+        public DiskState.Level level() {
+            return level;
+        }
+
+        @Override
+        public synchronized long room() {
+            return room - reserved;
+        }
+
+        @Override
+        public synchronized boolean reserve(long bytes) {
+            if (bytes > room()) {
+                return false;
+            }
+            reserved += bytes;
+            return true;
+        }
+
+        @Override
+        public synchronized void giveBack(long bytes) {
+            reserved -= bytes;
+        }
+    }
+
+    final SetSpace space = new SetSpace();
     long low = 0;
     long high = -1L;
     /** Without compaction, so that other tests see the segments as they were flushed. */
@@ -125,7 +158,7 @@ final class StoreFixture {
 
     private StoreSettings settings(UnaryOperator<Disk> through, Set<Mistake> mistakes) {
         return new StoreSettings(settings.flushAfterNanos(), settings.quietNanos(), settings.flushAfterLogBytes(),
-                settings.retryNanos(), settings.failuresTold(), settings.oldViewNanos(), settings.lookupNanos(), through,
+                settings.retryNanos(), settings.memoryNanos(), settings.failuresTold(), settings.oldViewNanos(), settings.lookupNanos(), through,
                 settings.compaction(),
                 mistakes);
     }
@@ -133,7 +166,7 @@ final class StoreFixture {
     // ---- Opening ----
 
     Replica open() throws IOException {
-        shared = new StoreShared(disk, background, cache, memory, settings, diskLow::get);
+        shared = new StoreShared(disk, background, cache, memory, settings, space, new Trash(disk, background, TRASH));
         replica = Replica.open(logs.shared(), shared, directory, id, false, index);
         store = replica.store();
         log = replica.log();

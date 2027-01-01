@@ -5,8 +5,10 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -18,7 +20,7 @@ import java.util.concurrent.locks.ReentrantLock;
  *
  * <p>Safe for any number of threads. No lock is held while a file is opened, read or closed.
  */
-final class OpenFiles implements Disk {
+class OpenFiles implements Disk {
 
     /** The limit of DES-005. */
     static final int DEFAULT_LIMIT = 4_000;
@@ -30,6 +32,8 @@ final class OpenFiles implements Disk {
 
     /** Open files that nobody uses now, the one not used for the longest time first. */
     private final LinkedHashSet<Shared> idle = new LinkedHashSet<>();
+    /** All files that their users have not closed. */
+    private final Set<Shared> users = new HashSet<>();
     private int open;
 
     OpenFiles(Disk disk, int limit) {
@@ -113,6 +117,31 @@ final class OpenFiles implements Disk {
         return disk.freeBytes(path);
     }
 
+    @Override
+    public long totalBytes(Path path) throws IOException {
+        return disk.totalBytes(path);
+    }
+
+    @Override
+    public Lock lock(Path file) throws IOException {
+        return disk.lock(file);
+    }
+
+    @Override
+    public void makePrivate(Path directory) throws IOException {
+        disk.makePrivate(directory);
+    }
+
+    /** Whether a user has not closed a file below this directory yet, whether it is open at the moment or not. */
+    boolean isInUse(Path directory) {
+        lock.lock();
+        try {
+            return users.stream().anyMatch(file -> file.path.startsWith(directory));
+        } finally {
+            lock.unlock();
+        }
+    }
+
     private interface Opening {
         File open() throws IOException;
     }
@@ -134,6 +163,12 @@ final class OpenFiles implements Disk {
 
         void openFirst(Opening how) throws IOException {
             acquire(how, false);
+            lock.lock();
+            try {
+                users.add(this);
+            } finally {
+                lock.unlock();
+            }
             release();
         }
 
@@ -266,6 +301,7 @@ final class OpenFiles implements Disk {
                     throw new IllegalStateException("the file " + path.getFileName() + " is in use");
                 }
                 closed = true;
+                users.remove(this);
                 idle.remove(this);
                 toClose = real;
                 real = null;
