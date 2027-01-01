@@ -1024,7 +1024,8 @@ public final class ShardLog implements AutoCloseable {
 
     // ---- Failing and closing ----
 
-    private void checkNotFailed() throws LogFailed {
+    /** @throws LogFailed when a write or a sync failed, now or earlier */
+    void checkNotFailed() throws LogFailed {
         if (closed) {
             throw new IllegalStateException("the log is closed");
         }

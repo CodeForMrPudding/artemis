@@ -130,6 +130,7 @@ record Manifest(long number, ReplicaId id, long collection, int dimension, long 
         for (int i = 0; i < count; i++) {
             reader.need(SEGMENT);
             long segment = reader.atLeast(before + 1, "number of a segment");
+            reader.require(segment < nextSegment, "next segment " + nextSegment); // So `before + 1` cannot overflow.
             long rows = reader.atLeast(1, "rows of a segment");
             int files = from.getInt();
             reader.require(from.getInt() == 0, "filler of a segment");
@@ -140,7 +141,6 @@ record Manifest(long number, ReplicaId id, long collection, int dimension, long 
             segments.add(new Segment(segment, rows, reader.files(files), reader.bits(rows)));
             before = segment;
         }
-        reader.require(before < nextSegment, "next segment " + nextSegment);
         reader.require(records <= rowsInAll, "number of records " + records);
         reader.require(from.remaining() == stateSize, "size of the state " + stateSize);
         byte[] state = new byte[stateSize];

@@ -86,6 +86,7 @@ class ManifestTest {
                 new Change("next segment", 88, 8, 2), new Change("log file", 96, 8, 0),
                 new Change("state", 104, 4, 2), new Change("state below 0", 104, 4, -1),
                 new Change("largest state", 104, 4, Integer.MAX_VALUE), new Change("segment 0", first, 8, 0),
+                new Change("largest segment", first, 8, Long.MAX_VALUE),
                 new Change("segment twice", first + 72, 8, 1), new Change("no rows", first + 8, 8, 0),
                 new Change("rows", first + 8, 8, 1L << 40), new Change("rows of all", first + 8, 8, 1L << 28),
                 new Change("files", first + 16, 4, 65), new Change("no files", first + 16, 4, 0),

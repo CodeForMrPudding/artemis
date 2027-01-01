@@ -96,7 +96,10 @@ final class StoreShared {
         }
     }
 
-    /** Flushes the store with the largest memtables. When that fails, the next one, so one shard stops no other. */
+    /**
+     * Flushes the store with the largest memtables. When that fails or flushes nothing, the next one, so one
+     * shard stops no other.
+     */
     private boolean flushLargest() {
         Map<ShardStore, Long> sizes = new HashMap<>(); // Read once, because they change while the list is sorted.
         stores.forEach(store -> sizes.put(store, store.memtableBytes()));
@@ -104,8 +107,9 @@ final class StoreShared {
                 .sorted(Comparator.comparing(sizes::get).reversed()).toList();
         for (ShardStore store : largestFirst) {
             try {
-                store.flush();
-                return true;
+                if (store.flushForMemory()) {
+                    return true;
+                }
             } catch (IOException | RuntimeException e) {
                 LOG.warn("The memtable of {} could not be flushed to free memory.", store, e);
             }

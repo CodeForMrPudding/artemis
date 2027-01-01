@@ -106,7 +106,8 @@ public final class ShardStore implements AutoCloseable {
     private volatile Pending pending;
     private volatile Shown shown;
     private volatile long flushedPosition;
-    private volatile Exception lastFailure;
+    /** The failure of the last try to flush, with its time. A flush that succeeds takes it away. Set under `changing`. */
+    private volatile Failure lastFailure;
     private volatile boolean closed;
     private final AtomicInteger failures = new AtomicInteger();
     private final AtomicBoolean retryPlanned = new AtomicBoolean();
@@ -491,6 +492,9 @@ public final class ShardStore implements AutoCloseable {
         }
     }
 
+    private record Failure(Exception cause, long at) {
+    }
+
     private interface Work {
         void run() throws IOException;
     }
@@ -506,23 +510,40 @@ public final class ShardStore implements AutoCloseable {
 
     /** Flushes on the thread that needs the room, or waits for the one that does it already. */
     private void flushPatiently() throws IOException {
+        throwAfterFailures();
+        long rest = untilNextTry();
+        if (rest > 0) {
+            background.pause(rest);
+            return; // The background may have flushed meanwhile.
+        }
         try {
-            flushPending();
+            flushPending(false);
         } catch (LogFailed e) {
             throw e;
         } catch (IOException e) {
-            throwAfterFailures();
-            background.pause(settings.retryNanos());
+            LOG.warn("A flush of {} failed. It is tried again.", replica, e);
         }
     }
 
+    /** How long a flush that failed is left alone, whoever wants to start it (DES-005, Failure handling). */
+    private long untilNextTry() {
+        Failure last = lastFailure;
+        return last == null ? 0 : last.at() + settings.retryNanos() - background.nanoTime();
+    }
+
+    /** Whether the log has ended, so that no later flush can succeed. */
+    private boolean isOver() {
+        Failure last = lastFailure;
+        return last != null && last.cause() instanceof LogFailed;
+    }
+
     private void throwAfterFailures() throws IOException {
-        Exception last = lastFailure;
-        if (last instanceof LogFailed failed) {
+        Failure last = lastFailure;
+        if (last != null && last.cause() instanceof LogFailed failed) {
             throw failed; // No later flush can succeed, so waiting for one would never end.
         }
         if (failures.get() >= settings.failuresTold() && last != null) {
-            throw new IOException("the memtable of " + replica + " could not be flushed", last);
+            throw new IOException("the memtable of " + replica + " could not be flushed", last.cause());
         }
     }
 
@@ -544,13 +565,13 @@ public final class ShardStore implements AutoCloseable {
     }
 
     /**
-     * Writes everything applied so far into the segments.
+     * Writes everything applied so far into the segments, at once, also when a flush failed a short time ago.
      *
      * @return the flushed position
      * @throws IOException when it failed; the entries stay in the log and in memory, and the flush is tried again
      */
     public long flush() throws IOException {
-        flushPending();
+        flushPending(true);
         applying.lock();
         try {
             checkOpen();
@@ -560,8 +581,31 @@ public final class ShardStore implements AutoCloseable {
         } finally {
             applying.unlock();
         }
-        flushPending();
+        flushPending(true);
         return flushedPosition;
+    }
+
+    /**
+     * Flushes so that memory comes free, for any shard of the node.
+     *
+     * @return false when nothing was flushed: there was nothing, the last try failed a short time ago, or the
+     *     log has ended
+     */
+    boolean flushForMemory() throws IOException {
+        if (closed || isOver()) {
+            return false;
+        }
+        boolean flushed = flushPending(false);
+        applying.lock();
+        try {
+            if (closed || pending != null || shown.position() == flushedPosition) {
+                return flushed;
+            }
+            roll();
+        } finally {
+            applying.unlock();
+        }
+        return flushPending(false) || flushed;
     }
 
     /** The flushed position. */
@@ -575,7 +619,9 @@ public final class ShardStore implements AutoCloseable {
 
     private void flushInBackground() {
         try {
-            flushPending();
+            if (!flushPending(false) && pending != null && !closed && !isOver()) {
+                planRetry(Math.max(1, untilNextTry())); // Another thread tried a short time ago, and failed.
+            }
         } catch (LogFailed e) {
             LOG.error("The log of {} failed during a flush.", replica, e);
         } catch (IOException | RuntimeException e) {
@@ -584,12 +630,12 @@ public final class ShardStore implements AutoCloseable {
     }
 
     /** Whoever started the flush that failed, the background tries it again (DES-005, Failure handling). */
-    private void planRetry() {
+    private void planRetry(long nanos) {
         if (retryPlanned.compareAndSet(false, true)) {
             background.schedule(() -> {
                 retryPlanned.set(false);
                 flushInBackground();
-            }, settings.retryNanos());
+            }, nanos);
         }
     }
 
@@ -611,26 +657,32 @@ public final class ShardStore implements AutoCloseable {
         flushInBackground();
     }
 
-    /** Runs the flush of the closed memtable, if there is one. */
-    private void flushPending() throws IOException {
+    /**
+     * Runs the flush of the closed memtable, if there is one.
+     *
+     * @param atOnce also when the last try failed a short time ago
+     * @return whether it was flushed
+     */
+    private boolean flushPending(boolean atOnce) throws IOException {
         changing.lock();
         try {
             Pending now = pending;
-            if (now == null || closed) {
-                return;
+            if (now == null || closed || !atOnce && untilNextTry() > 0) {
+                return false;
             }
             if (dead != null) {
                 throw new LogFailed("an earlier manifest of " + replica + " may or may not be on disk", dead);
             }
             try {
+                log.checkNotFailed(); // Otherwise a whole segment would be written for nothing.
                 write(now);
                 failures.set(0);
                 lastFailure = null;
             } catch (IOException | RuntimeException e) {
-                lastFailure = e;
+                lastFailure = new Failure(e, background.nanoTime());
                 failures.incrementAndGet();
                 if (!(e instanceof LogFailed)) {
-                    planRetry();
+                    planRetry(settings.retryNanos());
                 }
                 throw e;
             }
@@ -644,6 +696,7 @@ public final class ShardStore implements AutoCloseable {
                 LOG.warn("The log of {} could not start a small file.", replica, e);
             }
         }
+        return true;
     }
 
     /** One segment on its way: its rows by the place of their records, for the marks made meanwhile. */

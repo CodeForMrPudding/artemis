@@ -557,6 +557,88 @@ class ShardStoreTest {
     }
 
     @Test
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void aFailedFlushIsLeftAloneForTenSecondsAlsoWithoutMemory() throws Exception {
+        // DES-005, Failure handling; TST-005 I-1, U-28: the supply is used up, and no segment can be written
+        StoreFixture fixture = StoreFixture.inMemory(0);
+        fixture.memory = new MemtableMemory(Arena.ofAuto(), 4L << 20);
+        fixture.start();
+        AppliedEntry large = AppliedEntry.record(1, SegmentFixture.event(1, "event", 1 << 20).entry());
+        fixture.store.apply(1, List.of(large, large));
+        List<Long> tries = new ArrayList<>();
+        boolean[] broken = {true};
+        fixture.model().failNext(1_000, (op, path) -> {
+            if (!broken[0] || op != ModelDisk.Op.CREATE_DIRECTORY || !path.startsWith(StoreFixture.SEGMENTS)) {
+                return false;
+            }
+            tries.add(fixture.clock().nanoTime());
+            return true;
+        });
+        fixture.clock().mostPaused = 60 * SECOND;
+        long before = fixture.clock().nanoTime();
+        assertThrows(IOException.class, () -> fixture.store.apply(3, List.of(large)));
+        assertEquals(3, tries.size());
+        assertEquals(before, tries.getFirst());
+        assertTrue(tries.get(1) - tries.get(0) >= 10 * SECOND, tries::toString);
+        assertTrue(tries.get(2) - tries.get(1) >= 10 * SECOND, tries::toString);
+        assertTrue(tries.get(2) - before < 21 * SECOND, tries::toString);
+        fixture.clock().run(); // The tries that the background planned come too early now.
+        fixture.shared.waitForMemory();
+        assertEquals(3, tries.size());
+        broken[0] = false;
+        fixture.clock().advance(10 * SECOND);
+        assertEquals(2, fixture.store.flushedPosition());
+        assertEquals(3, fixture.store.apply(3, List.of(large)));
+        fixture.store.close();
+    }
+
+    @Test
+    void nothingIsWrittenForALogThatEnded() throws Exception {
+        // DES-005, Failure handling: the log failed in a sync of its own, and a flush could only fail later
+        StoreFixture fixture = StoreFixture.inMemory(0);
+        fixture.memory = new MemtableMemory(Arena.ofAuto(), 4L << 20);
+        fixture.start();
+        AppliedEntry large = AppliedEntry.record(1, SegmentFixture.event(1, "event", 1 << 20).entry());
+        fixture.store.apply(1, List.of(large, large));
+        fixture.log.fail(new IOException("a sync"));
+        int steps = fixture.model().steps().size();
+        fixture.clock().mostPaused = SECOND;
+        assertThrows(LogFailed.class, () -> fixture.store.apply(3, List.of(large)));
+        fixture.shared.waitForMemory();
+        fixture.clock().run();
+        assertEquals(steps, fixture.model().steps().size());
+        fixture.store.close();
+    }
+
+    @Test
+    void aShardWithNothingToFlushDoesNotEndTheRelief() throws Exception {
+        // DES-005, Records in memory: it holds a piece, because an entry failed after room was made for it
+        ModelDisk disk = new ModelDisk().with(StoreFixture.REPLICA).with(java.nio.file.Path.of("shards", "8", "3"));
+        StoreFixture empty = new StoreFixture(disk, new ManualBackground(), 5);
+        empty.create();
+        empty.start();
+        empty.write(true, List.of(StoreFixture.record(SegmentFixture.put(1, "a", 5, 1))));
+        empty.store.flush();
+        disk.failNext(100, (op, path) -> op == ModelDisk.Op.READ && path.startsWith(StoreFixture.SEGMENTS));
+        assertThrows(IOException.class, () -> empty.store.apply(2,
+                List.of(StoreFixture.applied(StoreFixture.record(SegmentFixture.put(1, "a", 5, 2))))));
+        assertEquals(1, empty.store.position());
+        assertTrue(empty.store.memtableBytes() > 0);
+        assertFalse(empty.store.flushForMemory());
+        StoreFixture other = new StoreFixture(disk, empty.background, 0);
+        other.directory = java.nio.file.Path.of("shards", "8", "3");
+        other.create();
+        ShardStore store = Replica.open(other.logs.shared(), empty.shared, other.directory, LogFixture.ID, false,
+                ShardIndex.NONE).store();
+        store.start();
+        store.apply(1, List.of(AppliedEntry.record(1, SegmentFixture.event(1, "e", 100).entry())));
+        empty.shared.waitForMemory();
+        assertEquals(1, store.flushedPosition());
+        store.close();
+        empty.close();
+    }
+
+    @Test
     void aShardThatCannotFlushDoesNotStopTheRelief() throws Exception {
         // DES-005, Records in memory: the next largest one makes room
         ModelDisk disk = new ModelDisk().with(StoreFixture.REPLICA).with(java.nio.file.Path.of("shards", "8", "3"));
