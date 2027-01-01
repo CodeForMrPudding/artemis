@@ -3,12 +3,16 @@ package io.artemis.storage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReadWriteLock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
  * The newest log of each replica on this node, which alone may write the replica's file {@code state}. It tells
- * {@code replication} of each one that failed. Safe for any number of threads.
+ * {@code replication} of each one that failed, and ends the calls that open or replace one when the storage closes.
+ * Safe for any number of threads.
  */
 final class OpenLogs {
 
@@ -19,11 +23,59 @@ final class OpenLogs {
     private final ConcurrentHashMap<ReplicaId, ShardLog> newest = new ConcurrentHashMap<>();
     /** Made now, because there may be no memory for it when a log fails. */
     private final Runnable telling = this::tell;
+    /** Held for reading by each call that opens, makes or replaces a log, so that {@link Storage#close} finds it. */
+    private final ReadWriteLock calls = new ReentrantReadWriteLock();
+    private volatile boolean isClosed;
     private volatile boolean isOver;
+
+    interface Call<T> {
+        T run() throws IOException;
+    }
 
     OpenLogs(Background background, ReplicaListener listener) {
         this.background = background;
         this.listener = listener;
+    }
+
+    /**
+     * Runs a call that may open or replace a log.
+     *
+     * @throws IllegalStateException when the storage is closed, because another process may use the directory
+     */
+    <T> T during(Call<T> call) throws IOException {
+        calls.readLock().lock();
+        try {
+            checkOpen();
+            return call.run();
+        } finally {
+            calls.readLock().unlock();
+        }
+    }
+
+    void checkOpen() {
+        if (isClosed) {
+            throw new IllegalStateException("the storage is closed");
+        }
+    }
+
+    /**
+     * Waits for the calls that run now, and refuses later ones.
+     *
+     * @return false when this happened before
+     */
+    boolean close() {
+        calls.writeLock().lock();
+        try {
+            boolean isFirst = !isClosed;
+            isClosed = true;
+            return isFirst;
+        } finally {
+            calls.writeLock().unlock();
+        }
+    }
+
+    boolean isClosed() {
+        return isClosed;
     }
 
     /**

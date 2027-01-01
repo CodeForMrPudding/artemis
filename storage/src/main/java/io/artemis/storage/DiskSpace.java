@@ -76,23 +76,39 @@ final class DiskSpace implements Space {
                         e);
             }
         }
-        DiskState now = state;
+        return state.level() != before;
+    }
+
+    /** Writes the lines of UX-002, Log messages. */
+    private void log(DiskState.Level before, DiskState now, long total) {
         if (now.level() == before) {
-            return false;
+            return;
         }
-        if (now.level().compareTo(before) > 0) {
-            LOG.warn("The disk of {} is {}: {} MiB are free.", directory, now.level(), now.freeBytes() >> 20);
-        } else {
-            LOG.info("The disk of {} is {} again: {} MiB are free.", directory, now.level(), now.freeBytes() >> 20);
+        String free = mib(now.freeBytes());
+        if (now.level().compareTo(before) < 0) {
+            LOG.info("The disk of {} has {} free; this node takes writes again.", directory, free);
         }
-        return true;
+        if (now.level() == DiskState.Level.LOW) {
+            LOG.warn("The disk of {} has {} free; below {}, this node takes no puts for shards it leads. Free space, "
+                    + "or add a node.", directory, free, mib(lowBelow(total)));
+        } else if (now.level() == DiskState.Level.FULL) {
+            LOG.warn("The disk of {} has {} free; below {}, this node takes no writes. Free space, or add a node.",
+                    directory, free, mib(fullBelow(total)));
+        }
+    }
+
+    private static String mib(long bytes) {
+        return (bytes >> 20) + " MiB";
     }
 
     private void readNow() throws IOException {
         long total = disk.totalBytes(directory); // Read each time, because a disk in a cloud can grow.
         long free = disk.freeBytes(directory);
         fullBelow = fullBelow(total);
-        state = new DiskState(next(state.level(), free, total), free);
+        DiskState.Level before = state.level();
+        DiskState now = new DiskState(next(before, free, total), free);
+        state = now;
+        log(before, now, total);
     }
 
     @Override

@@ -42,7 +42,7 @@ class StorageConfigurationTest {
 
     @Test
     void theOtherSettingsHaveTheirDefaults() {
-        // UX-002, Storage
+        // REQ-014 AC7; UX-002, Storage
         StorageConfiguration settings = of(Map.of());
         assertEquals(SyncPolicy.perWrite(), settings.policy());
         long machine = ((com.sun.management.OperatingSystemMXBean) java.lang.management.ManagementFactory
@@ -54,6 +54,7 @@ class StorageConfigurationTest {
 
     @Test
     void theOtherSettingsAreRead() {
+        // REQ-014 AC7; UX-002, Storage
         StorageConfiguration settings = of(Map.of("artemis.storage.sync-policy", "interval",
                 "artemis.storage.sync-interval-ms", "1000", "artemis.storage.memory-mib", "1024"));
         assertEquals(SyncPolicy.every(Duration.ofSeconds(1)), settings.policy());
@@ -72,7 +73,7 @@ class StorageConfigurationTest {
 
     @Test
     void wrongSettingsAreNamedWithTheirRule() {
-        // UX-002, Messages at the start
+        // REQ-014 AC7; UX-002, Messages at the start
         assertRefused("data-dir", " ", "it must name a directory");
         assertRefused("sync-policy", "never", "it must be 'per-write' or 'interval'");
         for (String value : new String[]{"0", "1001", "-5", "ten", "1.5"}) {

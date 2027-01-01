@@ -1336,6 +1336,10 @@ public final class ShardStore implements AutoCloseable {
      *     made again
      */
     public Replica split(long position, AppliedEntry entry, long from, SecondReplica second) throws IOException {
+        return place.logs().open().during(() -> splitNow(position, entry, from, second));
+    }
+
+    private Replica splitNow(long position, AppliedEntry entry, long from, SecondReplica second) throws IOException {
         flush(); // Hardly anything is left, and nothing more is applied meanwhile.
         ReplicaPlace there = place.other(new ReplicaId(second.shard(), second.number()), second.index());
         Replica opened = null;
@@ -1612,6 +1616,10 @@ public final class ShardStore implements AutoCloseable {
 
     /** Puts a snapshot that arrived in the place of this store and its log, see {@link SnapshotTarget#finish}. */
     Replica replaceBy(SnapshotTarget target) throws IOException {
+        return place.logs().open().during(() -> replaceNow(target));
+    }
+
+    private Replica replaceNow(SnapshotTarget target) throws IOException {
         checkOpen();
         target.check();
         Manifest theirs = target.manifest();

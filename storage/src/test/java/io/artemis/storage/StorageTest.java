@@ -124,11 +124,19 @@ class StorageTest {
 
     @Test
     void wrongCallsAreRefused() throws Exception {
+        // DES-005, Operations of `Storage`; STD-003 rule 3
         NodeFixture node = NodeFixture.inMemory().open();
         assertThrows(IllegalArgumentException.class, () -> new ReplicaId(-1, 1));
         assertThrows(IllegalArgumentException.class, () -> new ReplicaId(1, -1));
         assertThrows(IllegalArgumentException.class,
                 () -> node.storage.createReplica(FIRST, 1, 5, -1, 1, new byte[0]), "as unsigned numbers");
+        for (org.junit.jupiter.api.function.Executable call : List.<org.junit.jupiter.api.function.Executable>of(
+                () -> node.storage.createReplica(null, 1, 5, 0, 1, new byte[0]),
+                () -> node.storage.openReplica(null, false, ShardIndex.NONE), () -> node.storage.deleteReplica(null))) {
+            assertEquals("id", assertThrows(NullPointerException.class, call).getMessage());
+        }
+        assertEquals("state", assertThrows(NullPointerException.class,
+                () -> node.storage.createReplica(FIRST, 1, 5, 0, 1, null)).getMessage());
         assertEquals(List.of(), node.storage.replicas());
         node.storage.close();
         node.storage.close();
@@ -156,6 +164,26 @@ class StorageTest {
         NodeFixture.check(after.start(SECOND), 1);
         NodeFixture again = new NodeFixture(node.disk, new ManualBackground()).open(); // The lock is free again.
         again.storage.close();
+    }
+
+    @Test
+    void nothingReplacesAReplicaAfterTheStorageIsClosed() throws Exception {
+        // TST-005 U-36: another process may use the directory then
+        NodeFixture node = NodeFixture.inMemory().open().create(FIRST, SECOND);
+        Replica whole = node.start(FIRST);
+        NodeFixture.write(whole, 1);
+        NodeFixture.close(node.start(SECOND));
+        node.model().remove(NodeFixture.directory(SECOND).resolve("manifest"));
+        Replica damaged = node.openReplica(SECOND);
+        assertEquals(null, damaged.store());
+        node.storage.close();
+        int steps = node.model().steps().size();
+        assertThrows(IllegalStateException.class, () -> damaged.clear(77, NodeFixture.DIMENSION, 0, -1));
+        assertThrows(IllegalStateException.class, () -> whole.clear(77, NodeFixture.DIMENSION, 0, -1));
+        assertThrows(IllegalStateException.class, () -> whole.store().split(2, AppliedEntry.nothing(1, 10), 5,
+                new SecondReplica(9, 1, new byte[]{2}, new byte[0], ShardIndex.NONE)));
+        assertEquals(steps, node.model().steps().size(), "nothing was written");
+        assertEquals(0, node.model().openFiles());
     }
 
     @Test
@@ -206,7 +234,7 @@ class StorageTest {
     void aFileSystemWithoutHardLinksIsRefused() throws Exception {
         // TST-005 U-36
         ModelDisk disk = NodeFixture.emptyDisk();
-        disk.failNext(1, (op, path) -> op == ModelDisk.Op.LINK);
+        disk.failNext(2, (op, path) -> op == ModelDisk.Op.LINK); // An ordinary file can be made.
         HardLinksMissing error = assertThrows(HardLinksMissing.class, () -> NodeFixture.on(disk).open());
         assertEquals("The file system of " + DATA + " does not support hard links, which Artemis needs. Use one that does, "
                 + "such as ext4, XFS or NTFS, then restart.", error.getMessage());
@@ -216,6 +244,39 @@ class StorageTest {
         disk.link(DATA.resolve("LOCK"), DATA.resolve("LOCK.link")); // As a crash in the middle leaves it.
         NodeFixture.on(disk).open().storage.close();
         assertEquals(Set.of("LOCK", "shards", "trash"), Set.copyOf(disk.list(DATA)));
+    }
+
+    @Test
+    void aBrokenDiskIsNotTakenForOneWithoutHardLinks() throws Exception {
+        // UX-002, No hard links: the operator would move the data for nothing
+        ModelDisk disk = NodeFixture.emptyDisk();
+        disk.failNext(2, (op, path) -> path.endsWith("LOCK.link"));
+        IOException error = assertThrows(IOException.class, () -> NodeFixture.on(disk).open());
+        assertFalse(error instanceof HardLinksMissing, error::toString);
+        disk.failNext(1, (op, path) -> op == ModelDisk.Op.LINK); // Once only, so there are hard links.
+        NodeFixture.on(disk).open().storage.close();
+    }
+
+    @Test
+    void aDirectoryAboveThatMayNotBeReadStopsNoLaterStart() throws Exception {
+        // DES-005, Files: the sync of its name is not possible then, and the directory was there before
+        ModelDisk model = NodeFixture.emptyDisk();
+        boolean[] isDenied = {true};
+        Disk disk = new OpenFiles(model, 100) {
+            @Override
+            public void syncDirectory(Path directory) throws IOException {
+                if (directory.equals(DATA.getParent())) {
+                    IOException cause = isDenied[0] ? new java.nio.file.AccessDeniedException(directory.toString())
+                            : new IOException("too many open files");
+                    throw new NotOpened("the directory could not be opened", cause);
+                }
+                super.syncDirectory(directory);
+            }
+        };
+        assertThrows(NotOpened.class, () -> new NodeFixture(disk, new ManualBackground()).open(), "it is new");
+        new NodeFixture(disk, new ManualBackground()).open().storage.close();
+        isDenied[0] = false;
+        assertThrows(NotOpened.class, () -> new NodeFixture(disk, new ManualBackground()).open(), "another reason");
     }
 
     @Test
@@ -516,6 +577,33 @@ class StorageTest {
         node.storage.close();
     }
 
+    @Test
+    void aReplicaDeletedWhileTheTrashIsEmptiedIsWholeOrGone() throws Exception {
+        // TST-005 C-19: its move is not synced yet when the trash is read
+        ModelDisk disk = NodeFixture.emptyDisk();
+        boolean[] moves = {false};
+        NodeFixture node = new NodeFixture(new OpenFiles(disk, 100) {
+            @Override
+            public List<String> list(Path directory) throws IOException {
+                if (moves[0] && directory.equals(TRASH)) {
+                    moves[0] = false;
+                    disk.rename(NodeFixture.directory(FIRST), TRASH.resolve("99")); // Another thread, just before.
+                }
+                return super.list(directory);
+            }
+        }, new ManualBackground()).open().create(FIRST, SECOND);
+        NodeFixture.write(node.start(FIRST), 1);
+        NodeFixture.close(node.open.get(FIRST));
+        node.storage.deleteReplica(SECOND);
+        moves[0] = true;
+        node.clock().run();
+        assertFalse(moves[0]);
+        NodeFixture after = NodeFixture.on(disk.afterPowerLoss(new BitSet())).open();
+        if (after.storage.replicas().contains(FIRST)) {
+            NodeFixture.check(after.start(FIRST), 1);
+        }
+    }
+
     // ---- A disk that fails or is full ----
 
     @Test
@@ -630,6 +718,103 @@ class StorageTest {
                     + times + " times");
             assertTrue(failed > 40, failed + " operations");
         }
+    }
+
+    /** A disk on which a start finds replicas with data, an unfinished one, and something in the trash. */
+    private static ModelDisk diskOfAKilledRun() throws IOException {
+        NodeFixture node = NodeFixture.inMemory().open().create(FIRST, SECOND);
+        Replica replica = node.start(FIRST);
+        NodeFixture.write(replica, 1);
+        replica.store().flush();
+        NodeFixture.write(replica, 2);
+        ModelDisk disk = node.model();
+        for (Path directory : List.of(DATA.resolve("shards").resolve("7").resolve("9.tmp"), TRASH.resolve("4"))) {
+            disk.createDirectory(directory);
+            disk.create(directory.resolve("file")).close();
+            disk.syncDirectory(directory);
+            disk.syncDirectory(directory.getParent());
+        }
+        disk.createDirectory(DATA.resolve("shards").resolve("12")); // A shard whose replica was never made.
+        disk.link(DATA.resolve("LOCK"), DATA.resolve("LOCK.link"));
+        return disk.afterKill();
+    }
+
+    /** That this run, or the next one, has every confirmed write and nothing that is left over. */
+    private static void checkStarted(NodeFixture node, String what) throws IOException {
+        assertEquals(Set.of(FIRST, SECOND), Set.copyOf(node.storage.replicas()), what);
+        NodeFixture.check(node.start(FIRST), 2);
+        NodeFixture.check(node.start(SECOND), 0);
+        node.clock().advance(200 * SECOND_NANOS);
+        assertEquals(List.of(), node.model().list(TRASH), what);
+        node.storage.close();
+        assertEquals(0, node.model().openFiles(), what);
+    }
+
+    @Test
+    void eachOperationOfAStartFails() throws Exception {
+        // TST-005 I-1, U-34 to U-36: once, and three times in a row
+        for (int times : new int[]{1, 3}) {
+            int stopped = 0;
+            int n = 1;
+            for (boolean isDone = false; !isDone; n++) {
+                NodeFixture node = NodeFixture.on(diskOfAKilledRun());
+                boolean[] on = {true};
+                boolean[] did = failAt(node.model(), n, times, on);
+                String what = "operation " + n + " of a start failed " + times + " times";
+                boolean started = false;
+                try {
+                    node.open();
+                    started = true;
+                    node.clock().run(); // The trash is emptied in the background.
+                } catch (IOException e) {
+                    assertFalse(e instanceof UnknownFormat || e instanceof HardLinksMissing && times == 1,
+                            () -> what + ": " + e);
+                    assertEquals(0, node.model().openFiles(), what);
+                    stopped++;
+                }
+                on[0] = false;
+                isDone = !did[0];
+                ModelDisk left = node.model().afterPowerLoss(new BitSet());
+                checkStarted(started ? node : NodeFixture.on(node.model()).open(), what); // The lock is free.
+                checkStarted(NodeFixture.on(left).open(), what + ", and a power loss");
+            }
+            System.out.println("I-1: each of " + (n - 2) + " operations of a start failed " + times + " times, " + stopped
+                    + " stopped it");
+            assertTrue(n > 40 && stopped > 10, n + " operations, " + stopped + " stopped the start");
+        }
+    }
+
+    @Test
+    void theDiskIsFullAtAStart() throws Exception {
+        // TST-005 I-6, U-37: a start needs hardly any room, and a full disk must not keep the operator out
+        int stopped = 0;
+        for (long room = 0; room <= 4_096; room += 512) {
+            for (boolean isNew : new boolean[]{true, false}) {
+                NodeFixture node = NodeFixture.on(isNew ? NodeFixture.emptyDisk() : diskOfAKilledRun());
+                node.model().capacity(node.model().used() + room);
+                String what = (isNew ? "a new node, " : "an old node, ") + room + " bytes free";
+                try {
+                    node.open();
+                } catch (IOException e) {
+                    assertFalse(e instanceof HardLinksMissing, what);
+                    assertEquals(0, node.model().openFiles(), what);
+                    stopped++;
+                    node = NodeFixture.on(node.model());
+                    node.model().capacity(Long.MAX_VALUE);
+                    node.open();
+                }
+                node.model().capacity(Long.MAX_VALUE);
+                if (isNew) {
+                    node.create(FIRST, SECOND);
+                    Replica replica = node.start(FIRST);
+                    NodeFixture.write(replica, 1);
+                    NodeFixture.write(replica, 2);
+                    NodeFixture.close(replica);
+                }
+                checkStarted(node, what);
+            }
+        }
+        System.out.println("I-6: " + stopped + " of 18 starts found too little space");
     }
 
     private static void untilDone(StoreFixture.Work work, Class<? extends IOException> alsoDone, String what)

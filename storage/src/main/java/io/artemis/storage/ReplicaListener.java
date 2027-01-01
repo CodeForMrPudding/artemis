@@ -2,7 +2,7 @@ package io.artemis.storage;
 
 /**
  * What {@code storage} tells {@code replication} about a replica that is open (DES-005, Operations). The calls come
- * from a background thread, and may take their time.
+ * from background threads, for different replicas also at the same time, and may take their time.
  */
 @FunctionalInterface
 public interface ReplicaListener {

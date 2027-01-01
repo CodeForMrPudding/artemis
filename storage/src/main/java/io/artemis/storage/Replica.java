@@ -192,11 +192,16 @@ public final class Replica {
      * @throws LogFailed when nobody knows whether the replica is empty after the next start
      * @throws IOException when it failed for another reason. The replica is as it was, and the same call may be
      *     made again
+     * @throws IllegalStateException when the storage is closed
      */
     public Replica clear(long collection, int dimension, long low, long high) throws IOException {
         if (log == null) {
             throw new IllegalStateException("there is no replica " + place.id());
         }
+        return place.logs().open().during(() -> clearNow(collection, dimension, low, high));
+    }
+
+    private Replica clearNow(long collection, int dimension, long low, long high) throws IOException {
         if (store != null) {
             return store.clear(emptyOne(collection, dimension, low, high, 1));
         }

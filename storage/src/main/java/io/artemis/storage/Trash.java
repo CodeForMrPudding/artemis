@@ -116,8 +116,10 @@ final class Trash {
     private void empty() {
         boolean isEmpty = true;
         try {
-            disk.syncDirectory(directory); // A power loss could otherwise bring half of something back to its place.
-            for (String name : disk.list(directory)) {
+            List<String> names = disk.list(directory);
+            // After the list, so it covers each name: a power loss could otherwise bring half of it back to its place.
+            disk.syncDirectory(directory);
+            for (String name : names) {
                 isEmpty &= deleteForGood(directory.resolve(name));
             }
         } catch (IOException e) {

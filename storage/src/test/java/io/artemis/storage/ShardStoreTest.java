@@ -519,6 +519,23 @@ class ShardStoreTest {
     }
 
     @Test
+    @Timeout(60)
+    void aWriterWaitsTheSameTimeWhenTheMachineHasNoMemory() throws Exception {
+        // TST-005 U-28: the budget has room, but the machine gives nothing for a piece
+        StoreFixture fixture = StoreFixture.inMemory(5);
+        fixture.memory = new MemtableMemory(MemtableTest.withoutMemory(), 64L << 20);
+        fixture.start();
+        fixture.entries.addAll(List.of(StoreFixture.raiseLow(0), StoreFixture.record(SegmentFixture.put(1, "a", 5, 1))));
+        fixture.log.append(1, fixture.entries, 0, true);
+        fixture.clock().mostPaused = 60 * SECOND;
+        IOException error = assertThrows(IOException.class, () -> fixture.applyAll(1, fixture.entries));
+        assertTrue(error.getMessage().contains("no memory"), error::toString);
+        assertEquals(10 * SECOND, fixture.clock().paused());
+        assertEquals(1, fixture.store.position(), "the entry before it stays applied");
+        fixture.close();
+    }
+
+    @Test
     @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void theFlushOfAnotherThreadDoesNotKeepAWriterLongerThanTenSeconds() throws Exception {
         // TST-005 U-28: the background flushes the only memtable, and the disk hangs meanwhile

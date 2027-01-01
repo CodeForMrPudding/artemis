@@ -199,6 +199,13 @@ class ApplicationTest {
                         + "or an http or https URL with a valid host name, which has no '_'. Fix it, then restart.", false);
     }
 
+    // REQ-014 AC7, UX-002 Messages at the start: a node never runs with a sync policy that it does not know.
+    @Test
+    void stopsOnAnInvalidStorageSetting() throws Exception {
+        assertRefused(start(Map.of("ARTEMIS_STORAGE_SYNC_POLICY", "never")), "Setting 'artemis.storage.sync-policy' has "
+                + "invalid value 'never': it must be 'per-write' or 'interval'. Fix it, then restart.", false);
+    }
+
     // TST-011 U-17, REQ-014 AC7: the form of the node id (UX-002).
     @Test
     void stopsOnAnInvalidNodeId() throws Exception {

@@ -5,6 +5,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.lang.foreign.Arena;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -14,8 +15,6 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.LongAdder;
-import java.util.concurrent.locks.ReadWriteLock;
-import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
  * The storage of one node: its data directory with all shard replicas, and the memory, the background work and the
@@ -55,9 +54,6 @@ public final class Storage implements AutoCloseable {
     private final Set<ReplicaId> busy = ConcurrentHashMap.newKeySet();
     /** New replicas that failed when they had their name already, and could not be taken away. Nobody may use them. */
     private final Set<ReplicaId> unsure = ConcurrentHashMap.newKeySet();
-    /** Held for reading by each call about a replica, so that {@link #close} finds what it opened. */
-    private final ReadWriteLock calls = new ReentrantReadWriteLock();
-    private volatile boolean closed;
 
     private Storage(OpenFiles files, Background background, Path directory, Disk.Lock lock, MemoryShares memory,
                     Arena arena, SyncPolicy policy, Settings settings, ReplicaListener listener) throws IOException {
@@ -136,7 +132,8 @@ public final class Storage implements AutoCloseable {
     /** Makes sure that a directory is there, and stays there after a power loss. */
     private static void makeDirectory(Disk disk, Path directory) throws IOException {
         Path above = directory.getParent();
-        if (!disk.exists(directory)) {
+        boolean wasThere = disk.exists(directory);
+        if (!wasThere) {
             if (above != null) {
                 makeDirectory(disk, above);
             }
@@ -147,7 +144,15 @@ public final class Storage implements AutoCloseable {
             }
         }
         if (above != null) {
-            disk.syncDirectory(above); // Also when it was there: the run that made it may have ended just then.
+            try {
+                disk.syncDirectory(above); // Also when it was there: the run that made it may have ended just then.
+            } catch (NotOpened e) {
+                if (!wasThere || !(e.getCause() instanceof AccessDeniedException)) {
+                    throw e;
+                }
+                LOG.warn("{} may not be read, so nobody can make sure that {} stays there after a power loss. It does "
+                        + "when it is older than the last start of this machine.", above, directory, e);
+            }
         }
     }
 
@@ -158,8 +163,17 @@ public final class Storage implements AutoCloseable {
         }
         try {
             disk.link(directory.resolve(LOCK_FILE), link);
-        } catch (IOException | UnsupportedOperationException e) {
+        } catch (UnsupportedOperationException e) {
             throw new HardLinksMissing(directory, e);
+        } catch (IOException e) {
+            disk.create(link).close(); // On a full or broken disk this fails too, and says so.
+            disk.delete(link);
+            try {
+                disk.link(directory.resolve(LOCK_FILE), link);
+            } catch (IOException again) {
+                again.addSuppressed(e);
+                throw new HardLinksMissing(directory, again);
+            }
         }
         disk.delete(link);
     }
@@ -195,7 +209,7 @@ public final class Storage implements AutoCloseable {
 
     /** What happens each second. */
     private void look() {
-        if (closed) {
+        if (open.isClosed()) {
             return;
         }
         try {
@@ -212,7 +226,7 @@ public final class Storage implements AutoCloseable {
 
     /** The replicas that have a directory here, in no order. Whether one can be used shows when it is opened. */
     public List<ReplicaId> replicas() throws IOException {
-        checkOpen();
+        open.checkOpen();
         return replicasIn(disk, shards).stream().filter(id -> !unsure.contains(id)).toList();
     }
 
@@ -249,6 +263,8 @@ public final class Storage implements AutoCloseable {
      */
     public void createReplica(ReplicaId id, long collection, int dimension, long low, long high, byte[] state)
             throws IOException {
+        Objects.requireNonNull(id, "id");
+        Objects.requireNonNull(state, "state");
         if (Long.compareUnsigned(low, high) > 0) {
             throw new IllegalArgumentException("the range from " + Long.toUnsignedString(low) + " to "
                     + Long.toUnsignedString(high) + " is empty");
@@ -312,6 +328,7 @@ public final class Storage implements AutoCloseable {
      * @throws IllegalStateException when it is open already
      */
     public Replica openReplica(ReplicaId id, boolean mayFillDisk, ShardIndex index) throws IOException {
+        Objects.requireNonNull(id, "id");
         Objects.requireNonNull(index, "index");
         return alone(id, () -> {
             checkClosed(id);
@@ -333,6 +350,7 @@ public final class Storage implements AutoCloseable {
      * @throws IllegalStateException when its log or its store is open
      */
     public void deleteReplica(ReplicaId id) throws IOException {
+        Objects.requireNonNull(id, "id");
         alone(id, () -> {
             checkClosed(id);
             Path directory = directoryOf(shards, id);
@@ -349,23 +367,18 @@ public final class Storage implements AutoCloseable {
         });
     }
 
-    private interface Work<T> {
-        T run() throws IOException;
-    }
-
-    private <T> T alone(ReplicaId id, Work<T> work) throws IOException {
+    private <T> T alone(ReplicaId id, OpenLogs.Call<T> work) throws IOException {
         if (!busy.add(id)) {
             throw new IllegalStateException("another call makes, opens or deletes " + id);
         }
-        calls.readLock().lock();
         try {
-            checkOpen();
-            if (unsure.contains(id)) {
-                takeAway(id);
-            }
-            return work.run();
+            return open.during(() -> {
+                if (unsure.contains(id)) {
+                    takeAway(id);
+                }
+                return work.run();
+            });
         } finally {
-            calls.readLock().unlock();
             busy.remove(id);
         }
     }
@@ -384,12 +397,6 @@ public final class Storage implements AutoCloseable {
         return space.state();
     }
 
-    private void checkOpen() {
-        if (closed) {
-            throw new IllegalStateException("the storage is closed");
-        }
-    }
-
     /**
      * Ends the use of the data directory. {@code replication} closes its replicas before. This closes those that
      * are still open, and waits for calls that run now and for the work in the background.
@@ -398,14 +405,8 @@ public final class Storage implements AutoCloseable {
      */
     @Override
     public void close() throws IOException {
-        calls.writeLock().lock();
-        try {
-            if (closed) {
-                return;
-            }
-            closed = true; // No later call opens anything.
-        } finally {
-            calls.writeLock().unlock();
+        if (!open.close()) { // No later call opens anything.
+            return;
         }
         IOException failure = null;
         for (ShardStore store : stores.stores()) {

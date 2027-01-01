@@ -80,6 +80,37 @@ class DiskSpaceTest {
     }
 
     @Test
+    void eachChangeIsLoggedInTheWordsOfTheInterface() throws Exception {
+        // UX-002, Log messages: Disk low, Disk full, Disk has space again
+        ModelDisk disk = new ModelDisk().with(HERE);
+        disk.capacity(1_000 * GIB);
+        disk.free(5 * GIB);
+        RecordingLogs.clear();
+        DiskSpace space = new DiskSpace(disk, HERE); // A node that starts on such a disk says so too.
+        String start = "The disk of " + HERE + " has ";
+        String low = " MiB free; below 12288 MiB, this node takes no puts for shards it leads. Free space, or add a node.";
+        String full = " MiB free; below 2048 MiB, this node takes no writes. Free space, or add a node.";
+        String again = " MiB free; this node takes writes again.";
+        assertEquals(List.of(start + 5_120 + low), logged());
+        disk.free(GIB);
+        space.read();
+        space.read();
+        assertEquals(List.of(start + 1_024 + full), logged());
+        disk.free(4 * GIB);
+        space.read();
+        assertEquals(List.of(start + 4_096 + again, start + 4_096 + low), logged());
+        disk.free(20 * GIB);
+        space.read();
+        assertEquals(List.of(start + 20_480 + again), logged());
+    }
+
+    private static List<String> logged() {
+        List<String> lines = RecordingLogs.lines().stream().map(RecordingLogs.Line::message).toList();
+        RecordingLogs.clear();
+        return lines;
+    }
+
+    @Test
     void compactionsShareTheRoomAboveTheLimitOfFull() throws Exception {
         // U-37
         ModelDisk disk = new ModelDisk().with(HERE);
