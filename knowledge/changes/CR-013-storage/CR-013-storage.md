@@ -1,0 +1,193 @@
+---
+id: CR-013
+type: change
+title: Build storage, with the crash simulator (PLAN-001 step 4)
+status: draft
+owner: smari
+created: 2026-12-31
+requested_by: smari
+pipeline: PIPE-002
+entry_stage: development
+entry_step:
+stage: development
+handoff:
+links:
+  requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-015, REQ-019, REQ-020, REQ-021]
+  decisions: [ADR-003, ADR-004, ADR-016, ADR-020]
+  designs: [DES-005, DES-013]
+  ux: []
+  test_specs: [TST-005, TST-013]
+  guides: []
+  standards: [STD-003]
+  plans: [PLAN-001]
+  pipelines: []
+  changes: [CR-007, CR-014]
+  code: [storage/src/main/java/io/artemis/storage/Disk.java, storage/src/main/java/io/artemis/storage/SystemDisk.java, storage/src/main/java/io/artemis/storage/ShardLog.java, storage/src/main/java/io/artemis/storage/LogScan.java, storage/src/main/java/io/artemis/storage/LogFormat.java, storage/src/main/java/io/artemis/storage/LogFileReader.java, storage/src/main/java/io/artemis/storage/VersionedFile.java, storage/src/main/java/io/artemis/storage/LogTail.java, storage/src/main/java/io/artemis/storage/LogMemory.java, storage/src/main/java/io/artemis/storage/SyncPolicy.java, storage/src/main/java/io/artemis/storage/LogEntry.java, storage/src/main/java/io/artemis/storage/LogFile.java, storage/src/main/java/io/artemis/storage/LogReport.java, storage/src/main/java/io/artemis/storage/LogShared.java, storage/src/main/java/io/artemis/storage/LogSettings.java, storage/src/main/java/io/artemis/storage/Checksum.java, storage/src/main/java/io/artemis/storage/CheckedRead.java, storage/src/main/java/io/artemis/storage/ReplicaId.java, storage/src/main/java/io/artemis/storage/Background.java, storage/src/main/java/io/artemis/storage/BackgroundThreads.java, storage/src/main/java/io/artemis/storage/Mistake.java, storage/src/main/java/io/artemis/storage/Damaged.java, storage/src/main/java/io/artemis/storage/DiskFull.java, storage/src/main/java/io/artemis/storage/LogFailed.java, storage/src/main/java/io/artemis/storage/NoLongerKept.java, storage/src/main/java/io/artemis/storage/UnknownFormat.java, storage/src/main/java/io/artemis/storage/NotOpened.java]
+  tests: [storage/src/test/java/io/artemis/storage/ShardLogTest.java, storage/src/test/java/io/artemis/storage/LogScanTest.java, storage/src/test/java/io/artemis/storage/LogCrashTest.java, storage/src/test/java/io/artemis/storage/VersionedFileTest.java, storage/src/test/java/io/artemis/storage/SystemDiskTest.java, storage/src/test/java/io/artemis/storage/ModelDisk.java, storage/src/test/java/io/artemis/storage/LogFaultTest.java]
+---
+
+## Request
+
+smari, 2026-12-31: "I want you to publish all the PRs till tokens run out. I want you to provide evidence of work. If something fails fix it and run a review round on the proposed fix." The message before it showed storage as the next step of PLAN-001, after CR-012.
+
+## Impact assessment
+
+Step 4 builds DES-005, which is approved, and implements the cases of TST-005. No requirement changes. DES-005 gets one addition, the position that `append` takes (Choices). If the code shows that DES-005 cannot work as written, the work stops there and goes back to pre-development (PIPE-002).
+
+| Item | What changes |
+|---|---|
+| `storage` | New: the disk interface, the log, memtables, segments, the block cache, the store of a shard, compaction, splits, snapshots, and `Storage` for the node. `StorageEngine` is removed at the end (DES-005) |
+| TST-005 | Its cases are implemented; `links.tests` gets their paths |
+| TST-013 F-1, F-2, I-2, I-3 | They use `ShardStore`, so they run at this step (PLAN-001) |
+| TST-013 F-1, F-2, I-2, I-3: paths | The paths of these tests go into `links.tests` of TST-013 and DES-013, which stay approved |
+| DES-005, and the requirements it covers | `links.code` gets the code paths. Part 4 removes the path of `StorageEngine.java` from REQ-009 and wherever else it stands |
+| STD-003 | It cites `StorageEngine` as an example in rules 4 to 6 and its closing paragraph. Part 4 proposes another example, which smari approves |
+| CR-014 | New: the runs on ARM. smari accepted on 2026-12-22 that they become a new CR if no ARM machine or CI exists by step 4 (CR-007), and none does |
+
+**Entry stage:** development, under PIPE-002, as PLAN-001 says for each step. The log, segments, manifest and snapshots are a protected area (AGENTS.md), so they enter no lower than Design. Their design and test specification are approved, so this CR adds no design. smari merges its code.
+
+**What does not apply:** no product or pre-development stage, since DES-005 and TST-005 are approved. No UX or guide: only other modules call `storage`. No regression case: this builds new code and fixes no bug.
+
+## Dependencies
+
+None: steps 1 and 3 of PLAN-001 are merged. CR-012 was to come first by smari's choice of order. Its design waits for approval as pull request #17, and nothing here depends on it.
+
+## Implementation plan
+
+The step is built in four parts, each a merge request of its own (proposed), so that each can be reviewed closely. A part that needs an unmerged one branches from it, and names it here.
+
+| Part | What it builds | Cases of TST-005 run whole | Cases run for its own files or steps |
+|---|---|---|---|
+| 1. The log | `Disk`, the crash simulator, `ShardLog`, `state` | U-1 to U-6, U-9 to U-12a, U-27a, U-33; I-5; M-1, M-2, M-5, M-8 | The log in C-1 to C-7 and C-20: its report and its entries; U-8 but its flush; log and `state` in U-7, U-12b, U-34, U-35, S-1, C-18, I-1 and I-6 |
+| 2. Segments and memory | Block files, writing and searching segments, the block cache, memtables, their memory | U-13a, U-27c, U-29 | U-27 but the split; U-27b on x86; block files in U-7, U-35, S-1 and I-1 |
+| 3. The store | Manifest, `apply`, views, flush, opening a shard | U-14, U-17, U-18, U-28; C-8 to C-10; I-2, I-8; M-3, M-4, M-9; TST-013 F-1, F-2, I-2, I-3 | Records and counts in C-1 to C-7 and C-20; the process kill of F-1; the flush of U-8; U-13, U-15, U-16, U-23 to U-25 and I-3 with flushes only; U-26 on x86; the manifest in U-7, U-12b, U-34, U-35, S-1 and C-18; flushes in I-1 and I-6 |
+| 4. The node | Compaction, split, snapshots, `clear`, `Storage`, disk space, the check in the background, metrics | U-19 to U-22, U-30 to U-32, U-36, U-37; F-2 to F-4; C-11 to C-17, C-19; I-4; M-6, M-7, M-10; S-2, S-3, S-5; UC-1 | The rest of every case in the column above; P-1 to P-7 on this machine |
+
+**Part 1,** on branch `cr-013-storage`:
+
+| Step | What changes | Files in `storage/src/main/java/io/artemis/storage/` | Test cases | How to verify locally |
+|---|---|---|---|---|
+| 1 | The interface to files, and its version for the real disk | `Disk.java`, `SystemDisk.java` | Used by all | `gradlew.bat :storage:test` |
+| 2 | The crash simulator: a model of the disk that keeps what a power loss may leave | `ModelDisk.java`, `LogCrashRun.java`, `LogFixture.java` and `ManualBackground.java` in the tests | Used by all | as above |
+| 3 | The bytes of log files, groups and `state`, and their checks | `LogFormat.java`, `LogFileReader.java`, `VersionedFile.java`, `Checksum.java` | U-4, U-5, U-7, S-1, U-33 | as above |
+| 4 | Opening a log: interrupted or damaged | `LogScan.java`, `LogReport.java`, `LogFile.java` | U-4 to U-7, U-12b, U-34, U-35; I-5 with `python tools/log-model/log_model.py` | as above |
+| 5 | `ShardLog`: append, sync, both policies, new files, cuts, closing groups, deletion, reading, the last entries in memory | `ShardLog.java`, `LogTail.java`, `LogMemory.java`, `LogEntry.java`, `LogShared.java`, `CheckedRead.java`, `ReplicaId.java`, `SyncPolicy.java`, `Background.java`, `BackgroundThreads.java`, `LogSettings.java`, and the errors `Damaged`, `LogFailed`, `DiskFull`, `NoLongerKept`, `UnknownFormat` | U-1 to U-3, U-8 to U-12a, U-27a, C-1 to C-7, C-18, C-20, I-1, I-6 | as above |
+| 6 | The mistakes that the simulator must find | `Mistake.java`, a switch only tests can set | M-1, M-2, M-5, M-8 | as above |
+
+**Choices inside the design** (proposed), for the reviewers. DES-005 leaves them open. They go into DES-005 at its next change, and Outcome lists them:
+
+- `append` also takes the position of its first entry. TST-005 U-1 expects that a wrong one is refused, and the Operations table of DES-005 names no such input. The table gets it.
+- The limit of 3 MiB for one group counts the bytes on disk, with headers and tags.
+- Every byte of a group's pages that carries no data is zero and is checked, so a flipped bit there is damage too.
+- The checksum of a first page, of `state` and of the manifest stands at the same place in every version. A damaged version number is then damage, and not an unknown version.
+- A tag must also fit its place: a group starts at a page, and its sectors follow each other. This finds a page in the wrong place more often than the tag alone.
+- After each deleted log file the directory is synced. Otherwise a power loss could bring back an older file without the next one, which looks like a missing file. If that sync fails, the log fails, as for a rename.
+- Under `interval`, `append` checks the oldest unsynced write just before it returns, so the write it confirms is covered too.
+- A file that cannot be opened, or a new log file that cannot be made, gives a plain `IOException` from `append`, `sync` and `startFileAt`. Nothing was written then, and the same call may be tried again. Failure handling in DES-005 says so, but the Operations table names only `LogFailed`.
+- `startFileAt` can also throw `Damaged`, when the entry before the position cannot be read, and `NoLongerKept`, when its file was deleted. The log is not cut then.
+- `close` throws `LogFailed` when a write or sync failed before, also in the background. It syncs a log that was only opened, because DES-007 step 2 calls a stop clean only after a sync.
+- A leftover file that cannot be deleted stays until the next new file or start. Only a file of a manifest that was never written stops the log, because the next manifest would bring it back.
+- The last entries in memory lie off the Java heap (ADR-004), in pieces of 64 KiB from a supply for the node. A shard that gets no piece drops its own oldest entries. Each entry counts 64 bytes more, for what it takes on the Java heap.
+
+**Not run in this step:**
+
+- F-1 needs a Linux disk and a virtual machine whose power can be cut. U-3 in part 1 and F-1 in part 3 kill the process on Windows, and the simulator stands for the power loss. The rest waits for a Linux machine.
+- S-4 needs Linux or macOS. The code is written in part 4, and the case waits for such a machine.
+- U-26 and U-27b on ARM go to CR-014.
+- P-1 to P-7 name the reference machine of REQ-021, which does not exist yet. Part 4 runs them here, and the report says so.
+
+**Traces to:** the criteria in the coverage table of TST-005; part 1 to REQ-009 AC1 to AC5 and AC7 to AC9, and REQ-015 AC1 for the cache of log entries.
+
+**Risk and rollback.** No other module uses the log yet, so nothing else changes. Rolling back removes the new classes.
+
+## Open questions
+
+- (smari) Confirm the four parts with a merge request each (proposed).
+- (smari) Confirm that step 4 goes on while CR-012 waits for approval. The request does not name storage; this is how the agent read it.
+- (smari) F-1 with a power cut and S-4 need a Linux machine. Which one can be used?
+- (smari) Confirm the choices of part 1 above (proposed): the new input of `append`, what the 3 MiB count, the checked zeros, the fixed place of the checksum, the place of a tag, the directory sync after each deletion, the check before `append` returns, the plain `IOException`, the errors of `startFileAt`, what `close` throws and syncs, leftover files that stay, and pieces of 64 KiB.
+- (smari) **Two approved designs contradict each other.** After a failed sync, DES-005 lets every later call of the log fail, `writeState` included. DES-007 step 3 needs `writeState` at that moment, to mark the replica as incomplete. The code follows DES-005 as written. The agent recommends that `writeState` still tries after the log failed, and fails only when its own write does. That changes DES-005 and case C-20, so it needs smari's word. No code calls it before step 8, `replication`.
+
+## Reviews
+
+| Round | Stage | Lens | Finding | Cites | Severity | Decision |
+|---|---|---|---|---|---|---|
+| 1 | intake | requirement-fit | I1-1, I1-2: cases given to a part that can run only half of them, and the other half to none | TST-005; PLAN-001 | blocking | Fixed: the table names whole cases and shares of cases, and part 4 takes the rest |
+| 1 | intake | requirement-fit | I1-3: the CR for the ARM runs, due at this step, was missing | CR-007 Open questions | blocking | Fixed: CR-014 |
+| 1 | intake | requirement-fit | I1-4: the last log entries were to lie on the Java heap | DES-005 Memory; ADR-004 | blocking | Fixed: off the heap |
+| 1 | intake | requirement-fit | I1-5: TST-013 and DES-013 not linked | STD-002 | blocking | Fixed |
+| 1 | intake | requirement-fit | I1-6 to I1-12: F-1 and S-4 not placed; where the choices are recorded; a failed directory sync; segments and I-5 in no part; the reading of the request; the stale path of `StorageEngine` | TST-005; DES-005; STD-002; AGENTS.md | advisory | Fixed |
+| 2 | intake | requirement-fit | I1-3 to I1-12 verified; I1-1 and I1-2 but for I2-2 | | | |
+| 2 | intake | requirement-fit | I2-1: `writeState` after a failure was a choice, though DES-005 forbids it and DES-007 needs it | DES-005; DES-007 step 3; TST-005 C-20 | blocking | Fixed: the choice is gone, the code follows DES-005, and smari is asked |
+| 2 | intake | requirement-fit | I2-2: C-1 to C-7 and C-20 also compare records and counts, which part 1 does not have | TST-005 Crash points | blocking | Fixed: part 3 takes that share |
+| 2 | intake | requirement-fit | I2-3: the choices were not under Open questions | AGENTS.md | blocking | Fixed |
+| 2 | intake | requirement-fit | I2-4 to I2-7: `append` changes a table of DES-005; the place of the checksum also for `state`; which case kills the process; STD-003 cites `StorageEngine` | DES-005; TST-005; STD-003 | advisory | Fixed |
+| 3 | intake | requirement-fit | Passed, no blocking finding; the reviewer of round 2 checked its own findings. smari allowed further rounds on 2026-12-31 | | | Moved to development |
+| 3 | intake | requirement-fit | I3-1 to I3-3: the kill of F-1 in no row; the addition to DES-005 against "no design changes"; the closing paragraph of STD-003 | TST-005; DES-005; STD-003 | advisory | Fixed after the round |
+| 1 | development, part 1 | reliability | D1-1: a stop during deletions after a cut was taken for damage, and `startFileAt` could refuse every position | DES-005; TST-005 C-6, C-7 | blocking | Fixed: the lowest first position of all files counts. New: program `cut-and-delete`, cuts and deletions in the random programs, and a case of its own |
+| 1 | development, part 1 | reliability | D1-2: the first sync after a start failed when a deletion ran beside it | DES-005 Failure handling | blocking | Fixed: a file that left the list is left out |
+| 1 | development, part 1 | reliability | D1-3: after a cut of unsynced entries, the background planned syncs without end | DES-005 Writing to the log | blocking | Fixed, with a test |
+| 1 | development, part 1 | reliability | D1-4: a file that could not be opened ended the log | DES-005 Failure handling | blocking | Fixed: a plain `IOException`, and the call can be tried again |
+| 1 | development, part 1 | requirement-fit | D1-5 to D1-7: I-1, I-6, U-4 and U-7 ran less than TST-005 asks | TST-005 | blocking | Fixed: `LogFaultTest`; U-4 over every sector of every file; U-7 flips each bit |
+| 1 | development, part 1 | security | D1-8: S-1 did not see memory off the Java heap, and left out numbers | TST-005 S-1 | blocking | Fixed: `Disk.memory` is counted in tests; first page, entry sizes and 64 MiB of `state` added |
+| 1 | development, part 1 | reliability | D1-9: the simulator did not check that the report fits | TST-005 Comparing | blocking | Fixed: state, last position and term are compared with the sectors on disk |
+| 1 | development, part 1 | reliability, architecture-standards | D1-10 to D1-14: draws and replay, deletion after `close`, open files after an error, a missing `log/`, links and the fourth lock | TST-005; AGENTS.md | advisory | Fixed |
+| 2 | development, part 1 | all | D1-1 to D1-14 verified | | | |
+| 2 | development, part 1 | reliability | D2-1: `close` said nothing when a sync had failed in the background, so a stop looked clean | DES-005 Failure handling; DES-007 step 2; TST-005 C-20 | blocking | Fixed: the first `close` throws `LogFailed`. It also syncs a log that was only opened |
+| 2 | development, part 1 | requirement-fit | D2-2, D2-3: the count of new tests; U-12b without an interrupted log | TST-005 U-12b | advisory | Fixed |
+| 2 | development, part 1 | architecture-standards | D2-4: small entries in memory took heap that no limit counted | DES-005 Memory | advisory | Fixed: each entry counts 64 bytes more |
+| 2 | development, part 1 | reliability | D2-5, D2-6: a directory that could not be opened, or a leftover file that could not be deleted, stopped the log | DES-005 Failure handling | advisory | Fixed: both are tried again. Only a file of a later manifest must be gone first |
+| 2 | development, part 1 | reliability | Found by the author: the model of a killed process took all its data as synced, so no case saw a missing first sync | TST-005 Comparing | blocking | Fixed: after each stop, the process also ends alone, the log goes on, and then the power fails |
+| 3 | development, part 1 | all | The fixes of round 2 verified | | | |
+| 3 | development, part 1 | reliability | D3-1: with the new count for small entries, the test with readers and a writer never read from memory | TST-005 U-12a; AGENTS.md reliability | blocking | Fixed: its tail holds 192 KiB, and the test demands hits |
+| 3 | development, part 1 | reliability | D3-2: the replay command of a failure after a kill ran another case | TST-005, The crash simulator | blocking | Fixed: `name:stop:kill`. The case also syncs before it writes, which finds a first sync that leaves files out |
+| 3 | development, part 1 | reliability | D3-3, D3-4: a directory sync tried again after the log failed; the first deletion of a run without a sync before it | DES-005 Writing to the log, Keeping the log | advisory | Fixed, each with a test |
+| 3 | development, part 1 | requirement-fit, architecture-standards | D3-5, D3-6: `close` of a damaged log after a failed `writeState`; `SyncPolicy.every(null)` | DES-007 step 2; STD-003 | advisory | Fixed |
+| 4 | development, part 1 | all | The fixes of round 3 verified | | | |
+| 4 | development, part 1 | reliability | D4-1: a read from memory could return a part of a group, when a cut and an append came between its two steps | TST-005 U-12a; AGENTS.md reliability | blocking | Fixed: it starts again after a cut, as a read from files does. A new case forces this order |
+| 4 | development, part 1 | reliability | D4-2: a prepared file could be deleted under the name of a leftover, which ended the log | DES-005 Failure handling | advisory | Fixed, with a test |
+| 5 | development, part 1 | all | The fixes of round 4 verified | | | |
+| 5 | development, part 1 | reliability | D5-1: a cut read the list of files twice. A deletion in between made it take the wrong file, and so a wrong term or an error | DES-005 Cutting the log; TST-005 U-12 | blocking | Fixed: it reads the list once. The other uses of the list were checked for the same mistake. A new case tries it 100,000 times |
+| 6 | development, part 1 | all | Passed, no blocking finding; the fix of round 5 verified | | | |
+| 6 | development, part 1 | reliability, requirement-fit | D6-1 to D6-3: two threads could lower the position that is no longer needed; a failing case could hang the build; two errors of `startFileAt` were not recorded | DES-005 Keeping the log, Operations; AGENTS.md | advisory | Fixed after the round |
+
+## Approvals
+
+| Stage | Items | Approved by | Date | How |
+|---|---|---|---|---|
+
+## Hand-off
+
+## Outcome
+
+**Part 1, the log,** on branch `cr-013-storage`.
+
+| Path in `storage/src/main/java/io/artemis/storage/` | What it is |
+|---|---|
+| `Disk`, `SystemDisk` | Every operation on files, and the real disk |
+| `ShardLog` | Append, sync, both policies, new files, cuts, closing groups, deletion, reading, `state` |
+| `LogScan`, `LogReport`, `LogFileReader`, `LogFormat`, `LogFile`, `Checksum` | The bytes of a log, and whether it is whole, interrupted or damaged |
+| `VersionedFile` | The form that `state` and `manifest` share |
+| `LogTail`, `LogMemory` | The last entries in memory, off the Java heap |
+| `Background`, `BackgroundThreads`, `CheckedRead`, `LogShared`, `LogSettings`, `SyncPolicy`, `ReplicaId`, `LogEntry`, `Mistake`, six exceptions | What these need |
+
+`ModelDisk`, `LogCrashRun`, `LogFixture` and `ManualBackground` in the tests are the crash simulator and its clock.
+
+**Links.** Code and test paths went into DES-005, TST-005, REQ-001, REQ-009 and REQ-015. They stay approved (AGENTS.md).
+
+**Checks, 2026-12-31,** on the i5-13600K under Windows 11, after the fixes of review round 6:
+
+- `gradlew.bat build --rerun-tasks`: 264 tests passed, none skipped; 94 of them are new.
+- Crash simulator: 16 programs, 1,148 stops, 89,297 disks. Each stop tries every disk that a power loss could leave, or 1,000 drawn ones when more than 8 things are open. No confirmed entry was lost. It found each of the four built-in mistakes.
+- U-4: 73,810 combinations of up to three missing sectors, in every file, gave the report of the table. A changed bit was damage each time.
+- U-7: all 294,912 bits of three small files were flipped, and each was reported.
+- I-1: each of 142 disk operations of one program failed once, and then three times in a row. I-6: the disk filled up at each of 87 steps. No case lost a confirmed entry or left a file open.
+- U-12a: about 1.2 million entries were written with 2,042 cuts, while four threads read 16.0 million. About 631,000 reads found their entries in memory, and 2 million went to files.
+- U-3: a real process was killed five times under a sync interval of 1 s. No confirmed entry was lost.
+- I-5: `log_model.py` tried 186,028 cases without a failure.
+- Each of the four defects of round 1 was put back in turn, with three more mistakes. A test found every one. The same was done with fifteen defects around the findings of rounds 2 to 4, and each was found.
+- The defect of round 5 depends on a few nanoseconds. Nothing can force it, so its case found it in 2 of 5 runs when it was put back.
+
+To run a failed crash case again, use the command that the failure prints. It sets `ARTEMIS_CRASH` and runs `LogCrashTest.replay`.
+
+**For DES-005 at its next change:** the choices under Implementation plan, that a file which a cut left without entries is deleted at once, and that the oldest file may then begin after a newer one. A full disk also ends the log when it hits `writeState`, because the Operations table knows no other error there.

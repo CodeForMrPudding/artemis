@@ -17,7 +17,7 @@ links:
   standards: []
   plans: [PLAN-001]
   pipelines: []
-  changes: [CR-002, CR-004, CR-005, CR-006, CR-008, CR-009, CR-010, CR-011, CR-012]
+  changes: [CR-002, CR-004, CR-005, CR-006, CR-008, CR-009, CR-010, CR-011, CR-012, CR-013, CR-014]
   code: [node/build.gradle.kts, math/src/main/java/io/artemis/math/Kernels.java, math/src/main/java/io/artemis/math/Kernel256.java, math/src/main/java/io/artemis/math/Codes.java, math/src/main/java/io/artemis/math/CodesVector.java, observability/src/main/java/io/artemis/observability/Meters.java, observability/src/main/java/io/artemis/observability/LogQueue.java, observability/src/main/java/io/artemis/observability/Spans.java, math/src/main/java/io/artemis/math/Kernel128.java, math/src/main/java/io/artemis/math/Kernel512.java]
   tests: [math/src/test/java/io/artemis/math/KernelsBenchmark.java, math/src/test/java/io/artemis/math/CodesBenchmark.java, math/src/test/java/io/artemis/math/KnownAnswersBenchmark.java, observability/src/test/java/io/artemis/observability/RequestBenchmark.java, observability/src/test/java/io/artemis/observability/PortBenchmark.java, math/src/test/java/io/artemis/math/KernelCompilationTest.java, math/src/test/java/io/artemis/math/MixedLoadBenchmark.java]
 acceptance:
