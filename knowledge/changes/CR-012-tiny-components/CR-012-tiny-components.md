@@ -22,8 +22,8 @@ links:
   plans: []
   pipelines: []
   changes: [CR-011]
-  code: []
-  tests: []
+  code: [math/src/main/java/io/artemis/math/DoubleKernel.java, math/src/main/java/io/artemis/math/Kernel.java, math/src/main/java/io/artemis/math/Kernel128.java, math/src/main/java/io/artemis/math/Kernel256.java, math/src/main/java/io/artemis/math/Kernel512.java, math/src/main/java/io/artemis/math/Kernels.java, math/src/main/java/io/artemis/math/KnownAnswers.java, math/src/main/java/io/artemis/math/PlainKernel.java, math/src/main/java/io/artemis/math/PreparedQuery.java, math/src/main/java/io/artemis/math/Scratch.java, math/src/main/resources/io/artemis/math/known-answers.txt, observability/src/main/java/io/artemis/observability/MetricCatalogue.java, tools/math-kernels/generate.py]
+  tests: [math/src/test/java/io/artemis/math/Bench.java, math/src/test/java/io/artemis/math/CodesBenchmark.java, math/src/test/java/io/artemis/math/KernelCompilationTest.java, math/src/test/java/io/artemis/math/KernelsBenchmark.java, math/src/test/java/io/artemis/math/KernelsTest.java, math/src/test/java/io/artemis/math/KnownAnswersTest.java, math/src/test/java/io/artemis/math/MixedLoad.java, math/src/test/java/io/artemis/math/ScaledQueryTest.java, math/src/test/java/io/artemis/math/SmallSquaresTest.java, math/src/test/java/io/artemis/math/StartInFreshJvm.java, math/src/test/java/io/artemis/math/TestData.java, math/src/test/java/io/artemis/math/TinyComponentsBenchmark.java]
 ---
 
 ## Request
@@ -145,7 +145,7 @@ For development, on a new branch from `main` after this stage merges.
 | 3 | The text of the metric | `MetricCatalogue.java` in `observability`, and tests that compare it | I-2, and the cases of TST-011 that read the catalogue | `gradlew.bat build` |
 | 4 | One way to measure for P-1, P-2 and P-5 | `Bench.java`, `KernelsBenchmark.java`, `CodesBenchmark.java`, `TinyComponentsBenchmark.java` (new) | P-1, P-2, P-5; P-3 and P-4 again | `gradlew.bat :math:performanceTest`, alone, three times |
 
-The new test classes go into `links.tests` of DES-003, TST-003, REQ-021 and this CR, and `MetricCatalogue` into its `links.code`.
+The new test classes go into `links.tests` of DES-003, TST-003, REQ-021 and this CR, and `MetricCatalogue` into its `links.code`. REQ-004 and REQ-005 get the two classes of unit tests too.
 
 S-2 needs exact searches and a deadline, so it runs with `index`, step 5 of PLAN-001 (CR-008). Its cost part is now P-2 and P-5.
 
@@ -155,6 +155,7 @@ S-2 needs exact searches and a deadline, so it runs with `index`, step 5 of PLAN
 
 ## Open questions
 
+- **P-5's budget, for smari.** The machine is in use while the benchmarks run, and P-5 misses 80 ns in some runs (Outcome). Recommended: keep the budget and the way to measure, and judge P-5 on the quiet machine of CR-014. The other choice is a budget of 120 ns, as P-4 has (proposed).
 - Settled by the approval of 2026-12-31: the aim of 2 µs on a fast core, the one case that misses it, no budget on slow cores, 2⁶⁴ and 2⁻⁴⁰ for the scaled query, 2⁻¹²⁰ under `l2`, and the warning at start.
 - Processors with only slow cores, or of other makers, are not measured. The figures hold for one processor.
 
@@ -199,4 +200,48 @@ smari approved the four items on 2026-12-31 and merged pull request #17, so deve
 
 ## Outcome
 
-Written at development.
+Built on 2026-12-31, as the plan says, with two additions that the benchmarks asked for.
+
+| Addition | Why |
+|---|---|
+| `DoubleKernel` converts pieces of 256 components to float64 in loops of their own | The fallback at once took 1,783 to 3,060 ns at p95 in ten runs, and missed its 2,000 ns in six. Now it takes 541 to 882 ns in nine runs. The bits are the same, and a case of U-1 in `KernelsTest` compares them with the plain loop. Each thread keeps 4 KiB more |
+| `cosine` divides by the magnitude of the scaled query | The first version was 6 ns slower than `main` for normal vectors, 64 against 58 ns. Now it is 60 against 58. The bits are the same, and U-21 checks it |
+
+`SmallSquaresTest` and `StartInFreshJvm` are new files that the plan did not name. They hold U-22.
+
+**Checks** on an Intel i5-13600K under Windows 11, with the 256-bit version:
+
+- `gradlew.bat build --rerun-tasks`: 325 tests passed, none failed or skipped. 44 of them are in `math`.
+- 13 defects were put back one at a time, and each was found. Among them: multiply, then add under `l2`; the starts not subtracted; no float64 at once; no warning; tiny components not dropped; the last piece of the fallback left out.
+- Normal vectors against `main`, in cache, at 768 dimensions, the median of the medians of 16 processes each. `dot`: 54 against 55 ns. `l2`: 60 against 64. `cosine`, alone and with 36 processes each: 60 against 58.
+
+**The benchmarks** on the final code, all of them, alone, three times, at p95 in ns:
+
+| Benchmark | Budget | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|---|
+| P-1, from memory | 400 | 179 | 150 | 160 |
+| P-1, in cache | 80 | 65 | 63 | 60 |
+| P-2, a code | 160 | 53 | 63 | 54 |
+| P-2, the plain version | 700 | 432 | 435 | 416 |
+| P-2, fallback after float32 | 2,000 | 601 | 556 | 573 |
+| P-2, fallback at once | 2,000 | 560 | 541 | 542 |
+| P-4, the slowest of 768 dimensions | 120 | 52 | 64 | 51 |
+| P-4, the slowest of 799 dimensions | 200 | 84 | 87 | 89 |
+| P-5, `dot`, one normal component; all tiny | 80 | 63; 63 | 58; 54 | 56; 67 |
+| P-5, `cosine`, one normal component; all tiny | 80 | 75; 60 | 65; 61 | **87; 82** |
+| P-5, `l2`, one normal component | 80 | 74 | 60 | 65 |
+| P-5, `dot` with stored components of 10⁻⁴⁰ | none | 2,714 | 2,733 | 2,782 |
+| P-5, `l2` with 10⁻⁴⁰ in both | none | 2,544 | 2,643 | 2,750 |
+
+P-3 passes too: the start took 41 to 42 ms of 100, and the check 17 to 18 µs of 1,000.
+
+**P-5 is not steady on this machine.** Runs 1 and 2 passed every budget. Run 3 missed P-5 in two rows.
+
+- Before the final code there were 14 runs of P-5, and 9 of them missed at least one row. The rows differed from run to run, with up to 186 ns.
+- Two of those runs missed others too. In one the plain version took 827 ns of 700. In the other P-1 took 81 ns of 80, and one case of P-4 took 147 ns of 120.
+- The cause is not the code. In three processes with 20 rounds for each row, the median of a round was 50 to 65 ns in most rounds, and the compiler had finished before. The slowest 5% rose in bursts of three to five rounds in a row. One round takes only about 8 ms, so one burst covers most of the five.
+- Two remedies were tried and dropped. Keeping to one thread of each core did not prevent misses. A pause of 100 ms between the rounds made them more frequent: 38 of 50 rows, against 18 of 50.
+
+Before this CR these rows took 2,400 to 4,900 ns on a fast core. So the aim of 2 µs is reached with a wide margin, except in the accepted case. Only the budget of 80 ns is not met in every run.
+
+DES-003 still gives the older, higher times of the fallback. It takes up the new ones at its next change.

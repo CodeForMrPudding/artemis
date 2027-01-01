@@ -92,18 +92,16 @@ class KnownAnswersTest {
 
         private static float run(int kind, float[] q, MemorySegment segment, long offset, int n) {
             float[] s = new float[32];
+            java.util.Arrays.fill(s, kind == 1 ? Kernel.L2_START : 0f);
             for (int i = 0; i < n; i++) {
                 float a = flush(q[i]);
                 float b = flush(segment.get(Layouts.F32, offset + 4L * i));
-                float term = switch (kind) {
-                    case 0 -> flush(a * b);
-                    case 1 -> {
-                        float d = flush(a - b);
-                        yield flush(d * d);
-                    }
-                    default -> flush(Math.abs(a - b));
-                };
-                s[i & 31] = flush(s[i & 31] + term);
+                float d = flush(a - b);
+                s[i & 31] = flush(switch (kind) {
+                    case 0 -> s[i & 31] + flush(a * b);
+                    case 1 -> Math.fma(d, d, s[i & 31]);
+                    default -> s[i & 31] + Math.abs(d);
+                });
             }
             for (int w = 16; w >= 1; w >>= 1) {
                 for (int j = 0; j < w; j++) {

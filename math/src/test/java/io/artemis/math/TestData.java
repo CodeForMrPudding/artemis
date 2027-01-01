@@ -30,6 +30,19 @@ final class TestData {
         return v;
     }
 
+    /** Two vectors, each with an exponent from −140 to 60, and in most of them components up to 2¹¹⁹ smaller (CR-012). */
+    static float[][] extremePair(Random random, int n) {
+        float[][] pair = new float[2][n];
+        boolean mixed = random.nextInt(4) != 0;
+        for (float[] v : pair) {
+            double scale = Math.pow(2, random.nextInt(201) - 140);
+            for (int i = 0; i < n; i++) {
+                v[i] = (float) (random.nextGaussian() * scale * (mixed ? Math.pow(2, -random.nextInt(120)) : 1));
+            }
+        }
+        return pair;
+    }
+
     /** {@code values} as little-endian float32 in memory, as storage keeps them (ADR-004). */
     static MemorySegment segment(float[] values) {
         byte[] bytes = new byte[values.length * 4];
@@ -74,6 +87,28 @@ final class TestData {
 
     static Kernel[] widths() {
         return new Kernel[]{new Kernel512(), new Kernel256(), new Kernel128()};
+    }
+
+    /** The error of a score as REQ-005 AC5 measures it: relative, but absolute for cosine. */
+    static double error(Metric metric, double score, float[] a, float[] b) {
+        double reference = reference(metric, a, b);
+        double distance = Math.abs(score - reference);
+        double against = switch (metric) {
+            case DOT -> Magnitude.of(a) * Magnitude.of(b);
+            case COSINE -> 1;
+            case L2, MANHATTAN -> reference;
+        };
+        return distance == 0 ? 0 : distance / against;
+    }
+
+    /** The bound of DES-003 for that error at {@code n} dimensions, with a little for the reference itself. */
+    static double bound(Metric metric, int n) {
+        int m = (n + 31) / 32;
+        return 1e-12 + switch (metric) {
+            case DOT, COSINE -> gamma(m + 5) + 0x1p-34;
+            case L2 -> gamma(m + 7) * (1 + 0x1p-15) / 2;
+            case MANHATTAN -> gamma(m + 5);
+        };
     }
 
     /** γₖ of Higham for float32: k·u ÷ (1 − k·u), u = 2⁻²⁴ (DES-003, Error bound). */

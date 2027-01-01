@@ -39,7 +39,7 @@
 35 manhattan 01c76c84
 36 cosine 00074e22
 37 dot 000bf27c
-38 l2 430fd69b
+38 l2 430fd69a
 39 manhattan 01dbea7e
 40 cosine 00139ffb
 41 dot 0015ab4f
@@ -47,7 +47,7 @@
 43 manhattan 01d3d2ab
 44 cosine 001bcc86
 45 dot 001e8bb6
-46 l2 4311d01c
+46 l2 4311d01d
 47 manhattan 020393be
 48 cosine 0029598e
 49 dot 0026ad53

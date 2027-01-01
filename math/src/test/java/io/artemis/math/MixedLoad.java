@@ -79,15 +79,14 @@ final class MixedLoad {
                     }
                     continue;
                 }
-                // Tiny components fall back to float64, except under manhattan, whose sums fall back
-                // only when they overflow (DES-003).
+                // Tiny components go to float64 only under l2, and huge ones, whose sums overflow, always (DES-003).
                 Rows tiny = Rows.of(arena, ROWS, n, random, 1e-30f);
                 Rows huge = Rows.of(arena, ROWS, n, random, 5e37f);
                 for (Metric metric : Metric.values()) {
                     bytes(kernels, rows, metric, "normal", false);
-                    bytes(kernels, tiny, metric, "tiny", metric != Metric.MANHATTAN);
+                    bytes(kernels, tiny, metric, "tiny", metric == Metric.L2);
+                    bytes(kernels, huge, metric, "huge", true);
                 }
-                bytes(kernels, huge, Metric.MANHATTAN, "huge", true);
             }
         }
     }

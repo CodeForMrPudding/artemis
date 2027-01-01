@@ -7,9 +7,9 @@ import jdk.incubator.vector.VectorSpecies;
 
 /**
  * The kernels of DES-003 for 512-bit registers: 2 registers of 16 lanes. Register k holds
- * lanes k * 16 to k * 16 + 15. Terms are {@code mul} then {@code add}, never {@code fma}. The steps of the
- * tree that join whole registers run on registers, the rest on single lanes, so the bits equal
- * {@link PlainKernel} (ADR-014).
+ * lanes k * 16 to k * 16 + 15. {@code squaredL2} uses {@code fma}; the others {@code mul},
+ * then {@code add}. The steps of the tree that join whole registers run on registers, the rest on
+ * single lanes, so the bits equal {@link PlainKernel} (ADR-014).
  *
  * <p>Components after the last group of 32 are added one by one to an array of the lanes, never
  * loaded with a mask, and each metric has three small methods. Kernels with masked loads became up
@@ -130,15 +130,17 @@ final class Kernel512 implements Kernel {
 
     /** The sum of squared differences of whole groups of 32. */
     private static float squaredL2Groups(float[] q, MemorySegment segment, long offset, int full) {
-        FloatVector r0 = FloatVector.zero(S);
+        FloatVector r0 = FloatVector.broadcast(S, L2_START);
         FloatVector r1 = r0;
         for (int i = 0; i < full; i += 32) {
             FloatVector a0 = FloatVector.fromArray(S, q, i);
             FloatVector b0 = FloatVector.fromMemorySegment(S, segment, offset + 4L * i, ByteOrder.LITTLE_ENDIAN);
-            r0 = r0.add(a0.sub(b0).mul(a0.sub(b0)));
+            FloatVector d0 = a0.sub(b0);
+            r0 = d0.fma(d0, r0);
             FloatVector a1 = FloatVector.fromArray(S, q, i + 16);
             FloatVector b1 = FloatVector.fromMemorySegment(S, segment, offset + 4L * (i + 16), ByteOrder.LITTLE_ENDIAN);
-            r1 = r1.add(a1.sub(b1).mul(a1.sub(b1)));
+            FloatVector d1 = a1.sub(b1);
+            r1 = d1.fma(d1, r1);
         }
         r0 = r0.add(r1);
         float l0 = r0.lane(0);
@@ -177,15 +179,17 @@ final class Kernel512 implements Kernel {
 
     /** The 32 lanes of the sum of squared differences of whole groups of 32, before the tree. */
     private static void squaredL2Lanes(float[] q, MemorySegment segment, long offset, int full, float[] lanes) {
-        FloatVector r0 = FloatVector.zero(S);
+        FloatVector r0 = FloatVector.broadcast(S, L2_START);
         FloatVector r1 = r0;
         for (int i = 0; i < full; i += 32) {
             FloatVector a0 = FloatVector.fromArray(S, q, i);
             FloatVector b0 = FloatVector.fromMemorySegment(S, segment, offset + 4L * i, ByteOrder.LITTLE_ENDIAN);
-            r0 = r0.add(a0.sub(b0).mul(a0.sub(b0)));
+            FloatVector d0 = a0.sub(b0);
+            r0 = d0.fma(d0, r0);
             FloatVector a1 = FloatVector.fromArray(S, q, i + 16);
             FloatVector b1 = FloatVector.fromMemorySegment(S, segment, offset + 4L * (i + 16), ByteOrder.LITTLE_ENDIAN);
-            r1 = r1.add(a1.sub(b1).mul(a1.sub(b1)));
+            FloatVector d1 = a1.sub(b1);
+            r1 = d1.fma(d1, r1);
         }
         r0.intoArray(lanes, 0);
         r1.intoArray(lanes, 16);
@@ -202,7 +206,8 @@ final class Kernel512 implements Kernel {
         for (int i = 0; i < rest; i++) {
             float a = q[full + i];
             float b = stored[i];
-            lanes[i] += (a - b) * (a - b);
+            float d = a - b;
+            lanes[i] = Math.fma(d, d, lanes[i]);
         }
         for (int j = 0; j < 16; j++) {
             lanes[j] += lanes[j + 16];

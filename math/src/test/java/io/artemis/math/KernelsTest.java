@@ -78,38 +78,15 @@ class KernelsTest {
         Random random = new Random(2);
         Kernels kernels = TestData.kernelsWith(new Kernel256());
         for (int n : new int[]{1, 768, 4096}) {
-            int m = (n + 31) / 32;
             for (int kind = 0; kind < TestData.KINDS.length; kind++) {
                 for (int pair = 0; pair < (n == 4096 ? 30 : 100); pair++) {
                     float[] a = TestData.vector(kind, n, random);
                     float[] b = kind == 2 && pair % 2 == 0 ? a.clone() : TestData.vector(kind, n, random);
                     MemorySegment stored = TestData.segment(b);
-                    double norms = Magnitude.of(a) * Magnitude.of(b);
                     for (Metric metric : Metric.values()) {
                         double score = kernels.score(PreparedQuery.of(metric, a), stored, 0, Magnitude.of(b));
-                        double reference = TestData.reference(metric, a, b);
-                        double error;
-                        double bound;
-                        switch (metric) {
-                            case DOT -> {
-                                error = Math.abs(score - reference) / norms;
-                                bound = TestData.gamma(m + 5);
-                            }
-                            case COSINE -> {
-                                error = Math.abs(score - reference);
-                                bound = TestData.gamma(m + 5) + 1e-15;
-                            }
-                            case L2 -> {
-                                error = reference == 0 ? Math.abs(score) : Math.abs(score - reference) / reference;
-                                bound = TestData.gamma(m + 7) / 2 + 1e-15;
-                            }
-                            default -> {
-                                error = reference == 0 ? Math.abs(score) : Math.abs(score - reference) / reference;
-                                bound = TestData.gamma(m + 5);
-                            }
-                        }
-                        double e = error;
-                        double limit = bound + 1e-12;
+                        double e = TestData.error(metric, score, a, b);
+                        double limit = TestData.bound(metric, n);
                         String kindName = TestData.KINDS[kind];
                         assertTrue(e <= limit, () -> metric + " " + kindName + " n=" + n + " error " + e
                                 + " past bound " + limit);
@@ -128,31 +105,76 @@ class KernelsTest {
         float edge = 0x1p-50f;
         float below = Math.nextDown(edge);
         // Overflow in a product, and in a sum.
-        assertFallsBack(true, Metric.DOT, new float[]{1e30f}, new float[]{1e30f});
-        assertFallsBack(true, Metric.DOT, filled(8, 1e19f), filled(8, 1e19f));
-        assertFallsBack(true, Metric.MANHATTAN, new float[]{3e38f, -3e38f}, new float[]{-3e38f, 3e38f});
-        assertFallsBack(false, Metric.MANHATTAN, new float[]{1e-30f}, new float[]{0f});
-        // ‖a‖ · ‖b‖ at 2⁻¹⁰⁰, and just below it.
-        assertFallsBack(false, Metric.DOT, new float[]{edge}, new float[]{edge});
-        assertFallsBack(true, Metric.DOT, new float[]{below}, new float[]{edge});
-        assertFallsBack(false, Metric.COSINE, new float[]{edge}, new float[]{edge});
-        assertFallsBack(true, Metric.COSINE, new float[]{below}, new float[]{edge});
-        // A sum of squares at 2⁻¹⁰⁰, just below it, and equal vectors.
-        assertFallsBack(false, Metric.L2, new float[]{edge}, new float[]{0f});
-        assertFallsBack(true, Metric.L2, new float[]{below}, new float[]{0f});
-        assertFallsBack(true, Metric.L2, new float[]{1f, 2f}, new float[]{1f, 2f});
-        assertFallsBack(true, Metric.L2, filled(4, 3e38f), filled(4, -3e38f));
+        assertFallsBack(1, 1, Metric.DOT, new float[]{1e30f}, new float[]{1e30f});
+        assertFallsBack(1, 1, Metric.DOT, filled(8, 1e19f), filled(8, 1e19f));
+        assertFallsBack(1, 1, Metric.COSINE, new float[]{1e30f}, new float[]{1e30f});
+        assertFallsBack(1, 1, Metric.L2, filled(4, 3e38f), filled(4, -3e38f));
+        assertFallsBack(1, 1, Metric.MANHATTAN, new float[]{3e38f, -3e38f}, new float[]{-3e38f, 3e38f});
+        assertFallsBack(1, 0, Metric.MANHATTAN, new float[]{1e-30f}, new float[]{0f});
+        // Tiny components never fall back under dot and cosine.
+        for (float tiny : new float[]{1e-20f, 1e-40f}) {
+            for (Metric metric : new Metric[]{Metric.DOT, Metric.COSINE}) {
+                assertFallsBack(1, 0, metric, filled(40, tiny), filled(40, tiny));
+                assertFallsBack(1, 0, metric, filled(40, tiny), filled(40, 1f));
+                assertFallsBack(1, 0, metric, filled(40, 1f), filled(40, tiny));
+            }
+        }
+        // A sum of squares at 2⁻¹⁰⁰ and just below it, between vectors of a normal magnitude, and equal vectors.
+        assertFallsBack(1, 0, Metric.L2, new float[]{1f, edge}, new float[]{1f, 0f});
+        assertFallsBack(1, 1, Metric.L2, new float[]{1f, below}, new float[]{1f, 0f});
+        assertFallsBack(1, 1, Metric.L2, new float[]{1f, 2f}, new float[]{1f, 2f});
+        // (‖a‖ + ‖b‖)² at 2⁻¹⁰⁰ and just below it, where the kernel is left out.
+        assertFallsBack(1, 0, Metric.L2, new float[]{edge}, new float[]{0f});
+        assertFallsBack(0, 1, Metric.L2, new float[]{below}, new float[]{0f});
+        assertFallsBack(0, 1, Metric.L2, filled(40, 1e-20f), filled(40, -1e-20f));
     }
 
-    private static void assertFallsBack(boolean expected, Metric metric, float[] a, float[] b) {
-        Kernels kernels = TestData.kernelsWith(new Kernel256());
+    /** Scores one pair, and compares how often the kernel and the fallback ran. */
+    private static void assertFallsBack(int kernelCalls, int fallbacks, Metric metric, float[] a, float[] b) {
+        Differing counting = new Differing(new Kernel256());
+        counting.differ.set(false);
+        Kernels kernels = TestData.kernelsWith(counting);
+        int before = counting.calls.get();
         double score = kernels.score(PreparedQuery.of(metric, a), TestData.segment(b), 0, Magnitude.of(b));
-        assertEquals(expected ? 1 : 0, kernels.fallbacks(), metric + " fallback");
+        assertEquals(kernelCalls, counting.calls.get() - before, metric + " calls of the kernel");
+        assertEquals(fallbacks, kernels.fallbacks(), metric + " fallback");
         assertTrue(Double.isFinite(score), metric + " score " + score);
-        double reference = TestData.reference(metric, a, b);
-        double tolerance = 1e-12 * Math.max(1.0, Math.abs(reference));
-        assertTrue(Math.abs(score - reference) <= tolerance || metric == Metric.COSINE && Math.abs(score - reference) < 1e-6,
-                metric + " " + score + " vs " + reference);
+        double error = TestData.error(metric, score, a, b);
+        assertTrue(error <= TestData.bound(metric, a.length), metric + " error " + error);
+    }
+
+    @Test
+    void theFallbackInPiecesHasTheBitsOfThePlainLoop() {
+        // TST-003 U-1, REQ-004 AC6: around the pieces of 256 components
+        Random random = new Random(12);
+        for (int n : new int[]{1, 31, 33, 255, 256, 257, 287, 512, 768, 799, 4_095, 4_096}) {
+            for (int pair = 0; pair < 50; pair++) {
+                float[][] v = TestData.extremePair(random, n);
+                for (Metric metric : new Metric[]{Metric.DOT, Metric.L2, Metric.MANHATTAN}) {
+                    double[] s = new double[32];
+                    for (int i = 0; i < n; i++) {
+                        double a = v[0][i];
+                        double b = v[1][i];
+                        s[i & 31] += switch (metric) {
+                            case DOT, COSINE -> a * b;
+                            case L2 -> (a - b) * (a - b);
+                            case MANHATTAN -> Math.abs(a - b);
+                        };
+                    }
+                    for (int w = 16; w >= 1; w >>= 1) {
+                        for (int j = 0; j < w; j++) {
+                            s[j] += s[j + w];
+                        }
+                    }
+                    double sum = switch (metric) {
+                        case DOT, COSINE -> DoubleKernel.dot(v[0], TestData.segment(v[1]), 0, n);
+                        case L2 -> DoubleKernel.squaredL2(v[0], TestData.segment(v[1]), 0, n);
+                        case MANHATTAN -> DoubleKernel.manhattan(v[0], TestData.segment(v[1]), 0, n);
+                    };
+                    assertEquals(Double.doubleToRawLongBits(s[0]), Double.doubleToRawLongBits(sum), metric + " n=" + n);
+                }
+            }
+        }
     }
 
     private static float[] filled(int n, float value) {

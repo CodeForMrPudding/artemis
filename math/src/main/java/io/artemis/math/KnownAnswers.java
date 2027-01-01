@@ -62,12 +62,12 @@ final class KnownAnswers {
      * <ul>
      *   <li>for {@code dot} and {@code cosine}, components 0 to 31 add +1 to each lane and 32 to 63
      *       add −1, so every lane is exactly 0; the components after them add products near
-     *       1e-40, and the result is their sum. ‖a‖ · ‖b‖ stays near 64, far above 2⁻¹⁰⁰, so
-     *       none falls back;</li>
+     *       1e-40, and the result is their sum. The kernel gets these queries as
+     *       they are, not scaled;</li>
      *   <li>for {@code manhattan}, every component is below the smallest normal float32, so every
      *       difference is too;</li>
-     *   <li>for {@code l2}, a sum of squares below 2⁻¹⁰⁰ falls back to float64, so tiny terms
-     *       cannot change its score; its pairs stay Gaussian.</li>
+     *   <li>for {@code l2}, a sum of squares below 2⁻¹⁰⁰ is computed in float64, so tiny
+     *       terms cannot change its score; its pairs stay Gaussian.</li>
      * </ul>
      */
     static float[][] pair(int p) {

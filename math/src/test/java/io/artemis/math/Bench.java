@@ -4,10 +4,13 @@ import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Helpers for the benchmarks of TST-003: p95 over batches, and the report against a budget. */
+/** Helpers for the benchmarks of TST-003: how P-1, P-2 and P-5 measure, and the report against a budget. */
 final class Bench {
 
-    private static final int BATCH = 64;
+    private static final int SETTLE = 2_048_000;
+    private static final int ROUNDS = 5;
+    private static final int SAMPLES = 200;
+    private static final int BATCH = 640;
 
     static double sink;
 
@@ -15,21 +18,30 @@ final class Bench {
         double run(int i);
     }
 
-    static double p95(Score score, int operations) {
-        for (int i = 0; i < 300_000; i++) {
+    /**
+     * The median of the 95th percentiles of five rounds, in ns for each comparison. One short slow phase of
+     * the process does not decide it (CR-012).
+     */
+    static double p95(Score score) {
+        for (int i = 0; i < SETTLE; i++) {
             sink += score.run(i);
         }
-        long[] samples = new long[operations / BATCH];
+        double[] rounds = new double[ROUNDS];
         int i = 0;
-        for (int s = 0; s < samples.length; s++) {
-            long start = System.nanoTime();
-            for (int b = 0; b < BATCH; b++) {
-                sink += score.run(i++);
+        for (int r = 0; r < ROUNDS; r++) {
+            long[] samples = new long[SAMPLES];
+            for (int s = 0; s < SAMPLES; s++) {
+                long start = System.nanoTime();
+                for (int b = 0; b < BATCH; b++) {
+                    sink += score.run(i++);
+                }
+                samples[s] = System.nanoTime() - start;
             }
-            samples[s] = System.nanoTime() - start;
+            Arrays.sort(samples);
+            rounds[r] = samples[(int) (SAMPLES * 0.95)] / (double) BATCH;
         }
-        Arrays.sort(samples);
-        return samples[(int) (samples.length * 0.95)] / (double) BATCH;
+        Arrays.sort(rounds);
+        return rounds[ROUNDS / 2];
     }
 
     /** Reports one measurement, such as a cold start, against its budget. */

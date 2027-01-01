@@ -6,15 +6,10 @@ import org.junit.jupiter.api.Test;
 import java.lang.foreign.MemorySegment;
 import java.util.Random;
 
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * The budgets of DES-003 (TST-003 P-1 to P-3), one thread, 768 dimensions, and the cost of a
- * fallback (S-2). Run alone with {@code gradlew :math:performanceTest}; the normal build leaves it
- * out. Each sample times a batch of comparisons and divides; p95 is taken over the samples.
- */
-/**
- * TST-003 P-2 and the cost part of S-2: a code, the plain version and the fallback. Run alone with {@code gradlew :math:performanceTest}, each class in a fresh JVM;
+ * TST-003 P-2: a code, the plain version, and the fallback after float32 and at once. Run alone with {@code gradlew :math:performanceTest}, each class in a fresh JVM;
  * the normal build leaves it out.
  */
 @Tag("performance")
@@ -26,7 +21,7 @@ class CodesBenchmark {
 
     @Test
     void codesThePlainVersionAndTheFallback() {
-        // TST-003 P-2, S-2
+        // TST-003 P-2
         Random random = new Random(2);
         float[] q = TestData.vector(0, N, random);
         float[] stored = new float[N * CACHED];
@@ -39,24 +34,35 @@ class CodesBenchmark {
         MemorySegment segment = TestData.segment(stored);
         MemorySegment codeSegment = MemorySegment.ofArray(codes);
         byte[] queryCode = Codes.encode(q, Codes.scale(q));
-        double code = Bench.p95(i -> Codes.dot(queryCode, codeSegment, (long) N * (i % CACHED)), 600_000);
+        double code = Bench.p95(i -> Codes.dot(queryCode, codeSegment, (long) N * (i % CACHED)));
         Kernels plain = Kernels.start(true, 0, Kernel.PLAIN, Kernel.PLAIN, KnownAnswers.load(), 0);
         PreparedQuery query = PreparedQuery.of(Metric.DOT, q);
-        double plainTime = Bench.p95(i -> plain.score(query, segment, 4L * N * (i % CACHED), 1.0), 600_000);
-        // A query of tiny components makes every product of magnitudes fall below 2⁻¹⁰⁰.
-        float[] tiny = q.clone();
-        for (int i = 0; i < N; i++) {
-            tiny[i] *= 1e-30f;
-        }
-        PreparedQuery tinyQuery = PreparedQuery.of(Metric.DOT, tiny);
+        double plainTime = Bench.p95(i -> plain.score(query, segment, 4L * N * (i % CACHED), 1.0));
         Kernels kernels = Kernels.start(System.nanoTime());
-        double normal = Bench.p95(i -> kernels.score(query, segment, 4L * N * (i % CACHED), 1.0), 600_000);
-        double fallback = Bench.p95(i -> kernels.score(tinyQuery, segment, 4L * N * (i % CACHED), 1e-30), 600_000);
-        assertTrue(kernels.fallbacks() > 0, "the tiny query fell back");
+        double after = fallback(kernels, Metric.DOT, 1e30f, random);
+        double atOnce = fallback(kernels, Metric.L2, 1e-20f, random);
         Bench.report("P-2 code, whole numbers", code, 160);
         Bench.report("P-2 plain version", plainTime, 700);
-        Bench.report("P-2 fallback", fallback, 2_000);
-        System.out.printf("S-2 a fallback costs %.1f times a normal comparison in cache (%.0f ns against %.0f ns)%n",
-                fallback / normal, fallback, normal);
+        Bench.report("P-2 fallback after float32, huge components under dot", after, 2_000);
+        Bench.report("P-2 fallback at once, tiny components under l2", atOnce, 2_000);
+    }
+
+    /** The time of a comparison that always ends in float64, with components of about {@code scale}. */
+    private static double fallback(Kernels kernels, Metric metric, float scale, Random random) {
+        float[] q = TestData.vector(0, N, random);
+        float[] stored = TestData.vector(0, N * CACHED, random);
+        for (int i = 0; i < stored.length; i++) {
+            stored[i] *= scale;
+            q[i % N] = i < N ? q[i] * scale : q[i % N];
+        }
+        double magnitude = Magnitude.of(java.util.Arrays.copyOf(stored, N));
+        PreparedQuery query = PreparedQuery.of(metric, q);
+        MemorySegment segment = TestData.segment(stored);
+        for (int r = 0; r < CACHED; r++) {
+            long before = kernels.fallbacks();
+            kernels.score(query, segment, 4L * N * r, magnitude);
+            assertEquals(before + 1, kernels.fallbacks(), metric + " row " + r);
+        }
+        return Bench.p95(i -> kernels.score(query, segment, 4L * N * (i % CACHED), magnitude));
     }
 }

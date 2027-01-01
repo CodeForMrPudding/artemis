@@ -12,11 +12,21 @@ import java.lang.foreign.MemorySegment;
  */
 interface Kernel {
 
+    /**
+     * Where each lane of {@link #squaredL2} starts. No lane is then below the smallest normal float32, where
+     * processors are slow (DES-003, CR-012).
+     */
+    float L2_START = 0x1p-120f;
+
+    /** The 32 starts together, which every sum of {@link #squaredL2} contains. */
+    double L2_STARTS = 0x1p-115;
+
     /** The width it was written for: "512", "256", "128" or "plain". */
     String name();
 
     float dot(float[] q, MemorySegment segment, long offset, int n);
 
+    /** The sum of squares plus {@link #L2_STARTS}. */
     float squaredL2(float[] q, MemorySegment segment, long offset, int n);
 
     float manhattan(float[] q, MemorySegment segment, long offset, int n);
