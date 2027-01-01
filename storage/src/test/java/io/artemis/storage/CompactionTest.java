@@ -15,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Merging segments and removing what is gone (TST-005 U-13, U-15, U-21, U-22, U-24, U-25, I-1, I-3). */
@@ -300,6 +301,72 @@ class CompactionTest {
         }
     }
 
+    @Test
+    void aFailedFlushMayWaitWhileACompactionRuns() throws Exception {
+        // TST-005 U-13, U-15, I-1, I-3
+        StoreFixture fixture = StoreFixture.inMemory(7).compacting().start();
+        for (int i = 0; i < 4; i++) {
+            fixture.write(true, puts(i * 50, i * 50 + 60, i));
+            fixture.store.flush();
+        }
+        fixture.write(put(1, 50), delete(60));
+        fixture.model().failNext(1, (op, path) -> path.startsWith(StoreFixture.SEGMENTS.resolve("5")));
+        assertThrows(IOException.class, fixture.store::flush);
+        fixture.write(put(2, 51), delete(61), put(1, 52)); // After the position of the flush that waits.
+        fixture.clock().run();
+        assertEquals(List.of("6"), segments(fixture), "four became one");
+        assertEquals(240, manifest(fixture).flushed());
+        assertNull(fixture.difference());
+        fixture.clock().advance(10 * SECOND);
+        assertEquals(242, manifest(fixture).flushed());
+        assertNull(fixture.difference());
+        fixture.store.flush();
+        assertNull(fixture.difference());
+        fixture.close();
+    }
+
+    @Test
+    void theRangeMayRiseWhileACompactionRuns() throws Exception {
+        // TST-005 U-16, U-24
+        StoreFixture fixture = StoreFixture.inMemory(0).compacting().start();
+        for (int i = 0; i < 80; i++) {
+            fixture.write(StoreFixture.record(SegmentFixture.event(100 + i / 2, "event-" + i, 20)));
+            if (i % 20 == 19) {
+                fixture.store.flush();
+            }
+        }
+        fixture.write(StoreFixture.raiseLow(125));
+        fixture.clock().run();
+        assertEquals(80, mostRows(fixture), "the manifest does not know the new range");
+        assertNull(fixture.difference());
+        fixture.close();
+    }
+
+    @Test
+    @Timeout(60)
+    void noMarkIsLostWhileAnotherThreadApplies() throws Exception {
+        // TST-005 U-13, U-15, U-24
+        try (BackgroundThreads threads = new BackgroundThreads(3)) {
+            StoreFixture fixture = new StoreFixture(new ModelDisk().with(StoreFixture.REPLICA), threads, 7);
+            fixture.compacting();
+            fixture.create();
+            fixture.start();
+            int keys = 5_000;
+            fixture.write(true, puts(0, keys, 0));
+            for (int i = 1; i <= 60_000; i++) { // Each put replaces a row of a segment that is being moved or was.
+                fixture.write(put(i % keys, i));
+                if (i % 1_000 == 0) {
+                    fixture.store.flush();
+                }
+                if (i % 20_000 == 0) {
+                    assertNull(fixture.difference(), "after " + i);
+                }
+            }
+            assertTrue(manifest(fixture).number() > 80, "there were only " + manifest(fixture).number() + " changes");
+            fixture.close();
+        }
+    }
+
     private static LogEntry change(Random random) {
         int id = random.nextInt(300);
         return random.nextInt(5) < 2 ? delete(id) : put(id, random.nextLong());
@@ -524,10 +591,11 @@ class CompactionTest {
                 fixture.write(true, puts(i * 20_000, i * 20_000 + 20_000, i));
                 fixture.store.flush();
             }
+            while (!segments(fixture).contains("5")) {
+                Thread.onSpinWait();
+            }
             fixture.close();
-            List<String> after = segments(fixture);
-            Thread.sleep(50);
-            assertEquals(after, segments(fixture), "nothing is written after the end");
+            assertEquals(List.of("1", "2", "3", "4"), segments(fixture), "the job has ended, and its files are gone");
             assertEquals(0, fixture.model().openFiles());
         }
     }
