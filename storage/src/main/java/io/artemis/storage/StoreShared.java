@@ -5,7 +5,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.Comparator;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -101,7 +101,8 @@ final class StoreShared {
      * shard stops no other.
      */
     private boolean flushLargest() {
-        Map<ShardStore, Long> sizes = new HashMap<>(); // Read once, because they change while the list is sorted.
+        // Read once, because they change while the list is sorted. Of equal ones the oldest store comes first.
+        Map<ShardStore, Long> sizes = new LinkedHashMap<>();
         stores.forEach(store -> sizes.put(store, store.memtableBytes()));
         List<ShardStore> largestFirst = sizes.keySet().stream().filter(store -> sizes.get(store) > 0)
                 .sorted(Comparator.comparing(sizes::get).reversed()).toList();

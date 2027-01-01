@@ -492,7 +492,7 @@ public final class ShardStore implements AutoCloseable {
         }
     }
 
-    private record Failure(Exception cause, long at) {
+    private record Failure(Throwable cause, long at) {
     }
 
     private interface Work {
@@ -525,7 +525,7 @@ public final class ShardStore implements AutoCloseable {
         }
     }
 
-    /** How long a flush that failed is left alone, whoever wants to start it (DES-005, Failure handling). */
+    /** How long a flush that failed is left alone by all but {@link #flush} (DES-005, Failure handling). */
     private long untilNextTry() {
         Failure last = lastFailure;
         return last == null ? 0 : last.at() + settings.retryNanos() - background.nanoTime();
@@ -618,6 +618,9 @@ public final class ShardStore implements AutoCloseable {
     }
 
     private void flushInBackground() {
+        if (isOver()) {
+            return; // The log said so when it ended.
+        }
         try {
             if (!flushPending(false) && pending != null && !closed && !isOver()) {
                 planRetry(Math.max(1, untilNextTry())); // Another thread tried a short time ago, and failed.
@@ -643,7 +646,8 @@ public final class ShardStore implements AutoCloseable {
     private void flushOld() {
         applying.lock();
         try {
-            if (closed || firstEntry == NONE || background.nanoTime() - firstEntry < settings.flushAfterNanos()) {
+            if (closed || isOver() || firstEntry == NONE
+                    || background.nanoTime() - firstEntry < settings.flushAfterNanos()) {
                 return; // It was flushed for another reason, and the next first entry plans its own time.
             }
             if (pending == null) {
@@ -678,7 +682,7 @@ public final class ShardStore implements AutoCloseable {
                 write(now);
                 failures.set(0);
                 lastFailure = null;
-            } catch (IOException | RuntimeException e) {
+            } catch (IOException | RuntimeException | Error e) { // No memory, for example: it is tried again too.
                 lastFailure = new Failure(e, background.nanoTime());
                 failures.incrementAndGet();
                 if (!(e instanceof LogFailed)) {
@@ -730,6 +734,12 @@ public final class ShardStore implements AutoCloseable {
                 deleteDirectory(written.directory());
             }
             throw e;
+        } catch (Error e) {
+            // The manifest may have its name already, so the files it lists stay. A start deletes them if not.
+            if (written != null) {
+                written.segment().release();
+            }
+            throw e;
         }
         manifest = next;
         manifestNumber.set(next.number());
@@ -774,7 +784,7 @@ public final class ShardStore implements AutoCloseable {
                 files.add(new Manifest.File(type, file.fileSize(), file.checksum()));
             }
             return new Written(number, directory, segment, List.copyOf(files), places);
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException | Error e) {
             deleteDirectory(directory);
             throw e;
         }

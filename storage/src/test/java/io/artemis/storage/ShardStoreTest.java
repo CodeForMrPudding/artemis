@@ -593,6 +593,43 @@ class ShardStoreTest {
     }
 
     @Test
+    void aFlushThatRanOutOfMemoryIsTriedAgain() throws Exception {
+        // DES-005, Failure handling: an Error, in the files of the segment and in those of the manifest
+        for (String where : new String[]{"records", "manifest"}) {
+            StoreFixture fixture = StoreFixture.inMemory(5).start();
+            fixture.write(true, List.of(StoreFixture.record(SegmentFixture.put(1, "a", 5, 1))));
+            boolean[] thrown = {false};
+            fixture.model().failNext(1, (op, path) -> {
+                if (!thrown[0] && op == ModelDisk.Op.WRITE && path.getFileName().toString().startsWith(where)) {
+                    thrown[0] = true;
+                    throw new OutOfMemoryError("of the test");
+                }
+                return false;
+            });
+            assertThrows(OutOfMemoryError.class, fixture.store::flush, where);
+            assertEquals(0, fixture.store.flushedPosition());
+            fixture.clock().advance(10 * SECOND);
+            assertEquals(1, fixture.store.flushedPosition(), where);
+            assertNull(fixture.difference());
+            fixture.close();
+        }
+    }
+
+    @Test
+    void aLogThatEndedIsReportedOnce() throws Exception {
+        // DES-005, Failure handling: entries still go into memory, and nobody tries to flush them
+        StoreFixture fixture = StoreFixture.inMemory(5).start();
+        fixture.write(true, List.of(StoreFixture.record(SegmentFixture.put(1, "a", 5, 1))));
+        fixture.log.fail(new IOException("a sync"));
+        assertThrows(LogFailed.class, fixture.store::flush);
+        fixture.store.apply(2, List.of(StoreFixture.applied(StoreFixture.record(SegmentFixture.put(1, "b", 5, 1)))));
+        RecordingLogs.clear();
+        fixture.clock().advance(1_800 * SECOND);
+        assertEquals(List.of(), RecordingLogs.lines().stream().filter(l -> l.message().contains("flush")).toList());
+        fixture.store.close();
+    }
+
+    @Test
     void nothingIsWrittenForALogThatEnded() throws Exception {
         // DES-005, Failure handling: the log failed in a sync of its own, and a flush could only fail later
         StoreFixture fixture = StoreFixture.inMemory(0);
@@ -612,7 +649,8 @@ class ShardStoreTest {
 
     @Test
     void aShardWithNothingToFlushDoesNotEndTheRelief() throws Exception {
-        // DES-005, Records in memory: it holds a piece, because an entry failed after room was made for it
+        // DES-005, Records in memory: it holds a piece, because an entry failed after room was made for it.
+        // Both hold one, and of equal ones the older store is tried first.
         ModelDisk disk = new ModelDisk().with(StoreFixture.REPLICA).with(java.nio.file.Path.of("shards", "8", "3"));
         StoreFixture empty = new StoreFixture(disk, new ManualBackground(), 5);
         empty.create();
