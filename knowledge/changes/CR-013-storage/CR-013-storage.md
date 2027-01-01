@@ -215,6 +215,8 @@ Those of part 4b:
 - One snapshot at a time arrives in a replica. Its files get names from the number in the manifest's list and from their type, never from the sender.
 - After a write or sync of an arriving file failed, the whole transfer starts again. So it does after any failed end of a snapshot.
 - A snapshot drops all entries of the old log, also those after its position. `replication` (step 8) must use one only when that is right.
+- A snapshot is refused when its position or term is above 2^62 (proposed), because the shard would have no room to go on.
+- After the manifest of a snapshot or of `clear`, no failure reaches the caller. Old files that could not be given up stay until the next start.
 - The block cache refuses a file that has the id of another one and another checksum. Otherwise a wrong snapshot could change what the other file's readers see.
 
 **Not run in this step:**
@@ -351,6 +353,12 @@ Those of part 4b:
 | 3 | development, part 4a | reliability | P3-3 to P3-5: an unexpected kind of exception at the rename; an entry that failed in the middle could be applied again; a segment stayed open after an error while it was opened | DES-005 Failure handling; REQ-009 AC2 | advisory | Fixed, with tests for the first two |
 | 4 | development, part 4a | architecture-standards | P4-1: a comment named the wrong lock for a field. P4-2: DES-005 does not list the two new cases in which a lack of memory ends the log | ADR-004; DES-005 Failure handling | advisory | P4-1 fixed after the round. P4-2 is an open question for smari |
 | 4 | development, part 4a | reliability | P4-3: a store whose log ended keeps its memtables until it is closed, and other shards may wait for that memory | DES-005 Memory | advisory | Part 4c: `Storage` closes such a store or gives its memtables back |
+
+| 1 | development, part 4b | reliability | Q1-1: when memory ran out just after the manifest of a snapshot, the files that it names were deleted. The next start would have found a damaged replica | DES-005 Snapshots step 5, Failure handling; REQ-009 AC2 | blocking | Fixed: nothing after that manifest can fail for the caller. A fault test for snapshots and `clear` |
+| 1 | development, part 4b | architecture-standards | Q1-2: each operation of a split, a snapshot and `clear` failed once in the tests, but never three times in a row | TST-005 I-1 | blocking | Fixed: once and three times |
+| 1 | development, part 4b | security | Q1-3: the position and term in the manifest of another node had no upper limit | DES-005 Snapshots, Security | advisory | Fixed: at most 2^62 (proposed), and a term exactly when there is an entry |
+| 1 | development, part 4b | reliability | Q1-4: a split relied on its caller to sync the entry. Otherwise a power loss could have left a log that ends before the flushed position | DES-005 Flush step 3; REQ-009 AC2 | advisory | Fixed: `split` syncs the log first, with a test |
+| 1 | development, part 4b | requirement-fit | Q1-5: no test read views in other threads during a split | TST-005 U-24 | advisory | Fixed: four readers of both halves |
 
 Rounds 2 and 3 of part 4a also ended with blocking findings, and the same instruction of smari covers rounds 3 and 4.
 

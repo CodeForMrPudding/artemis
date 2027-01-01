@@ -220,6 +220,31 @@ final class StoreFixture {
         return new LogEntry(1, SPLIT, raiseLow(from).body());
     }
 
+    /**
+     * Lets one operation fail, and then the next ones of the same kind on a file with the same name.
+     *
+     * @param n the number of the operation from now on
+     * @param on no operation fails while this is false
+     * @return gets the step that failed first
+     */
+    ModelDisk.Step[] failAt(int n, int times, boolean[] on) {
+        ModelDisk.Step[] failed = {null};
+        int[] left = {n};
+        model().failNext(times, (op, path) -> {
+            if (!on[0]) {
+                return false;
+            }
+            if (failed[0] != null) {
+                return op == failed[0].op() && path.getFileName().equals(failed[0].path().getFileName());
+            }
+            if (--left[0] == 0) {
+                failed[0] = new ModelDisk.Step(op, path);
+            }
+            return left[0] == 0;
+        });
+        return failed;
+    }
+
     private void noteSplit(LogEntry entry) {
         if (entry.type() == SPLIT && !id.equals(SECOND)) {
             high = entry.body().get(ValueLayout.JAVA_LONG_UNALIGNED, 0) - 1;

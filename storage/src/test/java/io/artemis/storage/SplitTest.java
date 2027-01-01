@@ -14,6 +14,9 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -204,8 +207,12 @@ class SplitTest {
         StoreFixture upper = lower.secondHalf(MIDDLE, -1L, lower.second.store().position());
         upper.goOnWith(lower.second);
         assertNull(upper.difference());
-        lower.close();
         upper.close();
+        // The next split counts the rows of the new segment up to the end of the range.
+        lower.store.flush();
+        lower.write(true, List.of(StoreFixture.split(MIDDLE / 2)));
+        assertNull(lower.difference());
+        lower.close();
         StoreFixture after = lower.on(lower.model().afterPowerLoss(new BitSet())).start();
         assertNull(after.difference());
         after.close();
@@ -225,6 +232,119 @@ class SplitTest {
         assertNull(fixture.difference());
         assertFalse(fixture.disk.exists(StoreFixture.SECOND_REPLICA));
         fixture.close();
+    }
+
+    @Test
+    void theLogIsOnDiskBeforeTheManifestOfASplit() throws Exception {
+        // DES-005 Flush step 3, REQ-009 AC2: the caller did not sync the entry, and the flush had nothing to do
+        StoreFixture lower = StoreFixture.inMemory(3);
+        lower.logs.policy = SyncPolicy.every(java.time.Duration.ofMillis(900));
+        lower.start();
+        lower.write(true, List.of(put(1, 1), put(60, 2)));
+        lower.store.flush();
+        lower.write(false, List.of(StoreFixture.split(MIDDLE)));
+        StoreFixture after = lower.on(lower.model().afterPowerLoss(new BitSet())).start();
+        assertEquals(3, after.store.position());
+        assertNull(after.difference());
+        after.close();
+    }
+
+    @Test
+    void readersSeeEachRecordInItsHalfWhileAShardIsSplit() throws Exception {
+        // TST-005 U-24, REQ-010 AC3: entry p writes key p mod 500 with the value p, in both halves after the split
+        int keys = 500;
+        long from = Long.MIN_VALUE;
+        long reads = 0;
+        for (int round = 0; round < 6; round++) {
+            long split = 3_000 + round * 307;
+            AtomicLong read = new AtomicLong();
+            AtomicBoolean done = new AtomicBoolean();
+            AtomicReference<Throwable> wrong = new AtomicReference<>();
+            AtomicReference<ShardStore> second = new AtomicReference<>();
+            try (BackgroundThreads background = new BackgroundThreads(2)) {
+                StoreFixture lower = new StoreFixture(new ModelDisk().with(StoreFixture.REPLICA), background, 3)
+                        .compacting();
+                lower.create();
+                lower.start();
+                List<Thread> readers = new ArrayList<>();
+                for (int n = 0; n < 4; n++) {
+                    Random random = new Random(SEED + n);
+                    readers.add(Thread.ofPlatform().start(() -> {
+                        try {
+                            while (!done.get()) {
+                                ShardStore upper = random.nextBoolean() ? second.get() : null;
+                                try (ShardView view = (upper != null ? upper : lower.store)
+                                        .view(java.time.Duration.ofSeconds(30))) {
+                                    for (int i = 0; i < 40; i++) {
+                                        check(view, upper != null, split, from, random.nextInt(keys), keys);
+                                        read.incrementAndGet();
+                                    }
+                                }
+                            }
+                        } catch (Throwable e) {
+                            wrong.compareAndSet(null, e);
+                        }
+                    }));
+                }
+                StoreFixture upper = null;
+                while (lower.store.position() < 2 * split && wrong.get() == null) {
+                    long position = lower.store.position();
+                    List<LogEntry> batch = new ArrayList<>();
+                    for (long p = position + 1; p <= position + 7; p++) {
+                        batch.add(p == split ? StoreFixture.split(from) : StoreFixture.record(SegmentFixture.put(
+                                (p % keys) * 0x9E3779B97F4A7C15L, "key-" + p % keys, 3, p)));
+                    }
+                    lower.write(false, batch);
+                    if (upper != null) {
+                        upper.write(false, batch);
+                    } else if (lower.second != null) {
+                        upper = lower.secondHalf(from, -1L, split);
+                        upper.goOnWith(lower.second);
+                        if (lower.entries.size() > split) {
+                            upper.write(false, List.copyOf(lower.entries.subList((int) split, lower.entries.size())));
+                        }
+                        second.set(upper.store);
+                    }
+                    if (position % 50 < 7) {
+                        (upper != null && position % 100 < 50 ? upper : lower).store.flush();
+                    }
+                }
+                done.set(true);
+                for (Thread reader : readers) {
+                    reader.join();
+                }
+                if (wrong.get() != null) {
+                    throw new AssertionError("round " + round, wrong.get());
+                }
+                assertNull(lower.difference());
+                assertNull(upper.difference());
+                lower.close();
+                upper.close();
+            }
+            reads += read.get();
+        }
+        System.out.println("U-24: " + reads + " records read while six shards were split");
+        assertTrue(reads > 10_000);
+    }
+
+    private static void check(ShardView view, boolean isUpper, long split, long from, long id, int keys)
+            throws IOException {
+        long order = id * 0x9E3779B97F4A7C15L;
+        long newest = view.position() - Math.floorMod(view.position() - id, keys);
+        if (newest == split) {
+            newest -= keys; // That entry was the split.
+        }
+        boolean goesUp = Long.compareUnsigned(order, from) >= 0;
+        boolean isHere = newest > 0 && (isUpper ? goesUp : !goesUp || view.position() < split);
+        var found = view.get(order, SegmentFixture.key("key-" + id), (size, alignment) ->
+                MemorySegment.ofArray(new long[(int) size / 8 + 1]).asSlice(0, size));
+        assertEquals(isHere, found.isPresent(), () -> "key " + id + " at " + view.position() + ", split " + split);
+        if (isHere) {
+            RecordView wanted = SegmentFixture.put(order, "key-" + id, 3, newest);
+            for (int c = 0; c < 3; c++) {
+                assertEquals(wanted.component(c), found.get().component(c));
+            }
+        }
     }
 
     // ---- The point ----
@@ -486,6 +606,12 @@ class SplitTest {
     @Test
     void eachOperationOfASplitFailsOnce() throws Exception {
         // TST-005 I-1, DES-005 Failure handling: what nothing depends on is tried again, an unknown name ends the log
+        for (int times : new int[]{1, 3}) {
+            eachFails(times);
+        }
+    }
+
+    private static void eachFails(int times) throws IOException {
         int ended = 0;
         int operations = 0;
         for (int n = 1; ; n++) {
@@ -496,14 +622,8 @@ class SplitTest {
             lower.entries.add(entry);
             lower.log.append(position, List.of(entry), position - 1, true);
             lower.log.sync();
-            int[] left = {n};
-            ModelDisk.Step[] failed = {null};
-            lower.model().failNext(1, (op, path) -> {
-                if (--left[0] == 0) {
-                    failed[0] = new ModelDisk.Step(op, path);
-                }
-                return left[0] == 0;
-            });
+            boolean[] on = {true};
+            ModelDisk.Step[] failed = lower.failAt(n, times, on);
             boolean over = false;
             for (int attempt = 0; lower.store.position() < position && !over; attempt++) {
                 try {
@@ -511,10 +631,11 @@ class SplitTest {
                 } catch (LogFailed e) {
                     over = true;
                 } catch (IOException e) {
-                    assertEquals(0, attempt, e::toString);
+                    assertTrue(attempt < times, e::toString);
                     assertNull(lower.difference(), "the entry had no effect");
                 }
             }
+            on[0] = false;
             if (failed[0] == null) {
                 operations = n - 1;
                 lower.close();
@@ -553,7 +674,7 @@ class SplitTest {
                 upper.close();
             }
         }
-        System.out.println("I-1: each of " + operations + " operations of a split failed, " + ended + " ended the log");
+        System.out.println("I-1: each of " + operations + " operations of a split failed " + times + " times, " + ended + " ended the log");
         assertTrue(operations > 50 && ended >= 4, operations + ", " + ended);
     }
 

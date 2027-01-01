@@ -28,5 +28,7 @@ enum Mistake {
     /** The same fault after the manifest of a compaction. */
     NO_MEMORY_AFTER_MANIFEST_OF_COMPACTION,
     /** The same fault after the manifest that a split gives the first shard. */
-    NO_MEMORY_AFTER_MANIFEST_OF_SPLIT
+    NO_MEMORY_AFTER_MANIFEST_OF_SPLIT,
+    /** The same fault after the manifest of a snapshot or of {@code clear}. */
+    NO_MEMORY_AFTER_MANIFEST_OF_REPLACEMENT
 }

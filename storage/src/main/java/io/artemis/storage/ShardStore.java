@@ -45,6 +45,8 @@ public final class ShardStore implements AutoCloseable {
 
     static final String SEGMENTS_DIRECTORY = "segments";
     static final String MANIFEST_FILE = "manifest";
+    /** No shard gets so many entries or terms. A larger number from another node leaves no room to go on. */
+    private static final long MOST_POSITION = 1L << 62;
     /** Where a snapshot arrives. */
     static final String INCOMING_DIRECTORY = "incoming";
 
@@ -1322,6 +1324,9 @@ public final class ShardStore implements AutoCloseable {
                 throw new IllegalArgumentException("the order " + Long.toUnsignedString(from)
                         + " leaves one half without a range");
             }
+            if (log.sync() < position) { // The manifest says that the log is on disk up to there.
+                throw new IllegalArgumentException("the log ends before position " + position);
+            }
             long[] firstRows = firstRowsFrom(before.parts(), from);
             Usage upper = countFrom(before.parts(), firstRows);
             if (!disk.exists(there.directory())) {
@@ -1349,11 +1354,12 @@ public final class ShardStore implements AutoCloseable {
             manifestNumber.set(next.number());
             try {
                 keepBelow(from, after, firstRows);
+                flushedPosition = position;
+                log.flushedTo(position);
+                compactor.request();
             } catch (RuntimeException | Error e) {
                 throw readersAreBehind(e);
             }
-            flushedPosition = position;
-            log.flushedTo(position);
         } catch (IOException | RuntimeException | Error e) {
             if (opened != null) {
                 opened.abandon();
@@ -1362,7 +1368,6 @@ public final class ShardStore implements AutoCloseable {
         } finally {
             changing.unlock();
         }
-        compactor.request();
         return opened;
     }
 
@@ -1527,6 +1532,11 @@ public final class ShardStore implements AutoCloseable {
         if (Long.compareUnsigned(theirs.low(), theirs.high()) > 0) {
             throw new CorruptRecordException("the range of the snapshot ends before it starts");
         }
+        if (theirs.flushed() > MOST_POSITION || theirs.term() > MOST_POSITION
+                || theirs.flushed() == 0 != (theirs.term() == 0)) {
+            throw new CorruptRecordException("the snapshot ends at position " + theirs.flushed() + " in term "
+                    + theirs.term() + ", which cannot be");
+        }
         checkNewer(theirs);
         for (Manifest.Segment segment : theirs.segments()) {
             long keys = BlockFormat.fileSize(SegmentLayout.startAt(segment.rows(), segment.rows()));
@@ -1652,7 +1662,8 @@ public final class ShardStore implements AutoCloseable {
                 applying.unlock();
             }
             compactor.stopSoon();
-            old.forEach(this::deleteAfterUse);
+            giveUp(old, parts);
+            parts = null;
             return next;
         } finally {
             if (parts != null) {
@@ -1661,10 +1672,33 @@ public final class ShardStore implements AutoCloseable {
         }
     }
 
+    /** The new manifest counts, so nothing here may fail. The files of parts it misses stay until a start. */
+    private void giveUp(List<StoreParts.Part> old, StoreParts parts) {
+        try {
+            if (settings.has(Mistake.NO_MEMORY_AFTER_MANIFEST_OF_REPLACEMENT)) {
+                throw new OutOfMemoryError("for a test");
+            }
+            old.forEach(this::deleteAfterUse);
+        } catch (RuntimeException | Error e) {
+            Leftover.leave(replica, e);
+        }
+        try {
+            if (parts != null) {
+                parts.release();
+            }
+        } catch (RuntimeException | Error e) {
+            Leftover.leave(replica, e);
+        }
+    }
+
     /** A compaction that runs ends without an effect, because the store is closed now. */
     private void endAfterReplacing() {
-        compactor.stop();
-        end();
+        try {
+            compactor.stop();
+            end();
+        } catch (RuntimeException | Error e) { // The caller needs the new replica all the same.
+            Leftover.leave(replica, e);
+        }
     }
 
     // ---- Reading ----

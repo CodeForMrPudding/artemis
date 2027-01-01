@@ -1061,11 +1061,14 @@ public final class ShardLog implements AutoCloseable {
                 deleteNewFile(number, e);
                 throw e;
             }
-            replaced = true;
+            replaced = true; // From here on nothing may fail, because the new manifest counts.
             try {
+                if (settings.has(Mistake.NO_MEMORY_AFTER_MANIFEST_OF_REPLACEMENT)) {
+                    throw new OutOfMemoryError("for a test");
+                }
                 closeFiles();
-            } catch (IOException e) {
-                LOG.warn("A file of the log that was replaced in {} could not be closed.", directory, e);
+            } catch (IOException | RuntimeException | Error e) {
+                Leftover.leave(replica, e);
             }
         } finally {
             deleting.unlock();

@@ -126,8 +126,7 @@ public final class SnapshotTarget implements AutoCloseable {
         Replica filled = store.replaceBy(this);
         closed = true;
         store.transferEnded();
-        Leftover.deleteTree(disk, incoming);
-        return filled;
+        return filled; // Its start deletes what is left of `incoming/`.
     }
 
     /** Checks the files of every segment against the manifest, and the rows against its counts. */

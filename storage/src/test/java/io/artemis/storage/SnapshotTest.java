@@ -311,6 +311,11 @@ class SnapshotTest {
         changes.put("collection", m -> with(m, m.id(), 78, 3, m.low(), m.high(), m.flushed()));
         changes.put("dimension", m -> with(m, m.id(), 77, 4, m.low(), m.high(), m.flushed()));
         changes.put("range", m -> with(m, m.id(), 77, 3, 10, 9, m.flushed()));
+        for (long[] end : new long[][]{{Long.MAX_VALUE, 1}, {(1L << 62) + 1, 1}, {12, Long.MAX_VALUE}, {12, 0}, {0, 3}}) {
+            changes.put("position and term " + end[0] + ", " + end[1], m -> new Manifest(m.number(), m.id(), 77, 3,
+                    m.low(), m.high(), end[0], end[1], m.records(), m.bytes(), m.state(), m.segments(),
+                    m.nextSegment(), m.firstLogFile()));
+        }
         changes.put("position", m -> with(m, m.id(), 77, 3, m.low(), m.high(), COMMON.size() - 1));
         for (BlockFileType type : List.of(BlockFileType.KEYS, BlockFileType.VECTORS)) {
             changes.put("size of " + type, m -> changeFile(m, type, f -> new Manifest.File(type, f.size() + 16,
@@ -596,28 +601,34 @@ class SnapshotTest {
         // DES-005 Snapshots step 3, TST-005 I-1: the caller goes on after the error, and finishes
         SentSnapshot sent = sent();
         for (ModelDisk.Op wrong : List.of(ModelDisk.Op.CREATE, ModelDisk.Op.WRITE, ModelDisk.Op.SYNC)) {
-            StoreFixture follower = follower().start();
-            SnapshotTarget target = follower.store.receiveSnapshot(sent.manifest());
-            int errors = 0;
-            follower.model().failNext(1, (op, path) -> op == wrong && path.toString().contains("incoming"));
-            for (Map.Entry<SnapshotFile, byte[]> file : sent.files().entrySet()) {
-                try {
-                    target.write(file.getKey(), 0, MemorySegment.ofArray(file.getValue()));
-                } catch (IOException e) {
-                    errors++;
-                }
+            for (int times : new int[]{1, 3}) {
+                aPieceFails(sent, wrong, times);
             }
-            for (Map.Entry<SnapshotFile, byte[]> file : sent.files().entrySet()) { // Everything once more.
-                target.write(file.getKey(), 0, MemorySegment.ofArray(file.getValue()));
-            }
-            assertEquals(1, errors, wrong::toString);
-            assertThrows(IOException.class, target::finish, wrong::toString);
-            target.close();
-            assertNull(follower.difference());
-            follower.goOnWith(filledBy(follower, sent));
-            assertNull(follower.difference());
-            follower.close();
         }
+    }
+
+    private static void aPieceFails(SentSnapshot sent, ModelDisk.Op wrong, int times) throws IOException {
+        StoreFixture follower = follower().start();
+        SnapshotTarget target = follower.store.receiveSnapshot(sent.manifest());
+        int errors = 0;
+        follower.model().failNext(times, (op, path) -> op == wrong && path.toString().contains("incoming"));
+        for (Map.Entry<SnapshotFile, byte[]> file : sent.files().entrySet()) {
+            try {
+                target.write(file.getKey(), 0, MemorySegment.ofArray(file.getValue()));
+            } catch (IOException e) {
+                errors++;
+            }
+        }
+        for (Map.Entry<SnapshotFile, byte[]> file : sent.files().entrySet()) { // Everything once more.
+            target.write(file.getKey(), 0, MemorySegment.ofArray(file.getValue()));
+        }
+        assertEquals(times, errors, wrong::toString);
+        assertThrows(IOException.class, target::finish, wrong::toString);
+        target.close();
+        assertNull(follower.difference());
+        follower.goOnWith(filledBy(follower, sent));
+        assertNull(follower.difference());
+        follower.close();
     }
 
     // ---- Starting over ----
@@ -627,9 +638,15 @@ class SnapshotTest {
         // TST-005 U-32
         for (String damaged : new String[]{"nothing", "manifest", "manifest and no segments", "log", "segment", "closed"}) {
             StoreFixture written = leader();
+            for (int i = 0; i < 4; i++) { // New log files that name later manifests.
+                written.store.flush();
+                written.write(true, List.of(StoreFixture.nothing(60_000), put(i, i)));
+            }
             written.store.flush();
             written.close();
             ModelDisk disk = written.model().afterKill();
+            long named = manifestNamedByLog(disk);
+            assertTrue(named > 2, "named " + named);
             long highestSegment = disk.list(StoreFixture.SEGMENTS).stream().mapToLong(Long::parseLong).max().orElseThrow();
             long highestLog = disk.list(LogFixture.LOG).stream().filter(LogFormat::isNumber).mapToLong(Long::parseLong)
                     .max().orElseThrow();
@@ -658,7 +675,7 @@ class SnapshotTest {
             }
             for (int times = 0; times < 2; times++) {
                 Replica before = fixture.replica;
-                long manifestBefore = damaged.startsWith("manifest") && times == 0 ? 0 : manifest(disk).number();
+                long manifestBefore = damaged.startsWith("manifest") && times == 0 ? named : manifest(disk).number();
                 fixture.entries.clear();
                 fixture.goOnWith(before.clear(77, 3, 0, -1L));
                 assertEquals(0, fixture.store.position());
@@ -666,6 +683,8 @@ class SnapshotTest {
                 assertArrayEquals(new byte[]{1}, fixture.log.readState(), damaged);
                 fixture.clock().run();
                 assertEquals(List.of(), disk.list(StoreFixture.SEGMENTS), damaged);
+                assertTrue(manifest(disk).number() > manifestBefore, damaged);
+                assertTrue(manifest(disk).nextSegment() > highestSegment, damaged);
                 fixture.write(true, List.of(put(1, 40), put(2, 41)));
                 fixture.store.flush();
                 assertNull(fixture.difference());
@@ -748,6 +767,51 @@ class SnapshotTest {
         fixture.clock().run();
         assertEquals(List.of(), fixture.disk.list(StoreFixture.SEGMENTS));
         fixture.close();
+    }
+
+    @Test
+    void memoryThatRunsOutAfterTheManifestLeavesTheNewState() throws Exception {
+        // DES-005 Snapshots step 5: the manifest counts, so its files stay, and the next start does what is left
+        SentSnapshot sent = sent();
+        for (boolean clears : new boolean[]{true, false}) {
+            StoreFixture fixture = follower();
+            fixture.with(Mistake.NO_MEMORY_AFTER_MANIFEST_OF_REPLACEMENT);
+            fixture.start();
+            fixture.write(true, COMMON);
+            fixture.store.flush();
+            ShardStore old = fixture.store;
+            ShardLog oldLog = fixture.log;
+            Replica next = clears ? fixture.replica.clear(77, 3, 0, -1L) : sent.write(old, 1 << 20).finish();
+            assertThrows(IllegalStateException.class, old::flush);
+            assertThrows(IllegalStateException.class, oldLog::sync);
+            fixture.entries.clear();
+            fixture.entries.addAll(clears ? List.of() : sent.entries());
+            for (ModelDisk disk : List.of(fixture.model().afterKill(), fixture.model().afterPowerLoss(new BitSet()))) {
+                StoreFixture after = fixture.on(disk).start();
+                assertNull(after.difference());
+                assertEquals(segmentsOf(after), after.disk.list(StoreFixture.SEGMENTS).stream().sorted().toList());
+                after.close();
+            }
+            fixture.goOnWith(next);
+            assertNull(fixture.difference());
+            fixture.write(true, List.of(put(9, 9)));
+            assertNull(fixture.difference());
+            fixture.close();
+        }
+    }
+
+    /** The highest number of a manifest in the first page of a log file. */
+    private static long manifestNamedByLog(ModelDisk disk) throws IOException {
+        long highest = 0;
+        for (String name : disk.list(LogFixture.LOG)) {
+            if (LogFormat.isNumber(name)) {
+                try (LogFileReader reader = new LogFileReader(disk, new ManualBackground(), LogFixture.LOG.resolve(name),
+                        LogFixture.ID, Long.parseLong(name), LogFormat.PAGE)) {
+                    highest = Math.max(highest, reader.firstPage().manifest());
+                }
+            }
+        }
+        return highest;
     }
 
     private static Manifest manifest(ModelDisk disk) throws IOException {
@@ -915,32 +979,28 @@ class SnapshotTest {
     }
 
     @Test
-    void eachOperationOfAChangeFailsOnce() throws Exception {
+    void eachOperationOfAChangeFails() throws Exception {
         // TST-005 I-1: the old state goes on, or the log has ended and the next start finds one of both
         SentSnapshot sent = sent();
-        eachFailsOnce("a snapshot", sent.entries(), fixture -> {
-            try (SnapshotTarget target = sent.write(fixture.store, 3_000)) {
-                return target.finish();
-            }
-        });
-        eachFailsOnce("clear", List.of(), fixture -> fixture.replica.clear(77, 3, 0, -1L));
+        for (int times : new int[]{1, 3}) {
+            eachFails(times, "a snapshot", sent.entries(), fixture -> {
+                try (SnapshotTarget target = sent.write(fixture.store, 3_000)) {
+                    return target.finish();
+                }
+            });
+            eachFails(times, "clear", List.of(), fixture -> fixture.replica.clear(77, 3, 0, -1L));
+        }
     }
 
-    private static void eachFailsOnce(String name, List<LogEntry> entries, Change change) throws IOException {
+    private static void eachFails(int times, String name, List<LogEntry> entries, Change change) throws IOException {
         int ended = 0;
         for (int n = 1; ; n++) {
             StoreFixture fixture = follower().start();
             fixture.write(true, COMMON);
             fixture.store.flush();
             fixture.write(true, List.of(put(1, 5)));
-            int[] left = {n};
-            ModelDisk.Step[] failed = {null};
-            fixture.model().failNext(1, (op, path) -> {
-                if (--left[0] == 0) {
-                    failed[0] = new ModelDisk.Step(op, path);
-                }
-                return left[0] == 0;
-            });
+            boolean[] on = {true};
+            ModelDisk.Step[] failed = fixture.failAt(n, times, on);
             Replica changed = null;
             boolean over = false;
             for (int attempt = 0; changed == null && !over; attempt++) {
@@ -949,12 +1009,12 @@ class SnapshotTest {
                 } catch (LogFailed e) {
                     over = true;
                 } catch (IOException e) {
-                    assertEquals(0, attempt, e::toString);
+                    assertTrue(attempt < times, e::toString);
                     assertNull(fixture.difference(), "nothing has changed");
                     assertEquals(6, LogFixture.readAll(fixture.log, 1).size());
                 }
             }
-            left[0] = 0; // No operation after the change fails.
+            on[0] = false; // No operation after the change fails.
             String what = name + ", operation " + n + ", " + failed[0];
             List<LogEntry> old = List.copyOf(fixture.entries);
             if (over) {
@@ -992,7 +1052,7 @@ class SnapshotTest {
                 after.close();
             }
             if (failed[0] == null) {
-                System.out.println("I-1: each of " + (n - 1) + " operations of " + name + " failed, " + ended
+                System.out.println("I-1: each of " + (n - 1) + " operations of " + name + " failed " + times + " times, " + ended
                         + " ended the log");
                 assertTrue(n > 15 && ended > 1);
                 return;
