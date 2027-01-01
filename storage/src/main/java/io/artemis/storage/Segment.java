@@ -92,6 +92,11 @@ final class Segment extends Counted {
         return lastOrder;
     }
 
+    /** One of its files. */
+    BlockFile file(BlockFileType type) {
+        return files[type.ordinal()];
+    }
+
     /** A reader of one file, for one user who holds the segment. */
     BlockReader reader(BlockFileType type, long deadline) {
         return new BlockReader(cache, tables[type.ordinal()], files[type.ordinal()], background, deadline);

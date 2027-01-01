@@ -12,5 +12,9 @@ enum Mistake {
     /** M-5: the first group of a new file counts before the last page of the old file is synced. */
     LAST_PAGE_NOT_SYNCED,
     /** M-8: a changed byte is taken for an interrupted write. */
-    CHANGED_BYTE_IS_INTERRUPTION
+    CHANGED_BYTE_IS_INTERRUPTION,
+    /** M-3: the manifest of a flush is written before the log is synced up to its position. */
+    MANIFEST_BEFORE_LOG_SYNC,
+    /** M-9: an entry outside the range of the shard changes a count. */
+    OUTSIDE_RANGE_COUNTS
 }

@@ -1,7 +1,7 @@
 package io.artemis.storage;
 
 /** What a block file holds (DES-005, Block files). The number stands in the file and never changes. */
-enum BlockFileType {
+public enum BlockFileType {
     KEYS(1),
     RECORDS(2),
     VECTORS(3),

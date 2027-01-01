@@ -6,6 +6,7 @@ import org.slf4j.LoggerFactory;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.VarHandle;
+import java.util.function.IntUnaryOperator;
 
 /**
  * The records of the newest entries of a shard, in a skip list off the Java heap (DES-005, Records in memory).
@@ -15,6 +16,10 @@ import java.lang.invoke.VarHandle;
  * is written completely before a link leads to it, so readers never see a part of one.
  *
  * <p>A record is named by a <em>place</em>, a number above 0 that stays valid while the memtable is held.
+ *
+ * <p>It also holds the <em>marks</em> made while it was the newest memtable: rows of segments that are gone,
+ * and the position since when. A mark takes 24 bytes. A mark on a record of the memtable that is being flushed
+ * is only noted, because the record gets its row when the flush ends ({@link #noteGone}, {@link #useNotes}).
  */
 final class Memtable extends Counted {
 
@@ -37,6 +42,13 @@ final class Memtable extends Counted {
 
     /** The vector starts 32 bytes into the entry, and at a multiple of 64. */
     private static final int ALIGNMENT = 64;
+
+    // A mark: position 8, segment 8, row 4, next mark in its bucket 4.
+    private static final int MARK = 24;
+    private static final int MARK_SEGMENT = 8;
+    private static final int MARK_ROW = 16;
+    private static final int MARK_NEXT = 20;
+    private static final int BUCKETS = 1 << 17;
 
     private static final VarHandle LINK = ValueLayout.JAVA_INT.varHandle();
     private static final VarHandle POSITION = ValueLayout.JAVA_LONG.varHandle();
@@ -61,6 +73,11 @@ final class Memtable extends Counted {
     private final int[] before = new int[LEVELS];
 
     private volatile int count;
+    /** Where the table of buckets starts, 0 without a mark. */
+    private volatile int buckets;
+    private volatile int marks;
+    /** The first of the marks that are only noted, 0 for none. Only the writer uses it. */
+    private int notes;
 
     Memtable(MemtableMemory memory) {
         this.memory = memory;
@@ -72,6 +89,11 @@ final class Memtable extends Counted {
         return count;
     }
 
+    /** The marks in it, with those that are only noted. */
+    int marks() {
+        return marks;
+    }
+
     /** The memory it holds. */
     long usedBytes() {
         return (long) pieceCount * MemtableMemory.PIECE;
@@ -79,9 +101,15 @@ final class Memtable extends Counted {
 
     // ---- Writing, by one thread ----
 
-    /** Makes sure that an entry of this size fits, so the next {@link #add} of it cannot fail. */
+    /**
+     * Makes sure that an entry of this size and one mark fit, so the next {@link #add} and {@link #markRow} or
+     * {@link #noteGone} cannot fail.
+     *
+     * @param size the size of the entry, 0 when only a mark comes
+     */
     Room room(long size) {
-        if (pieceCount > 0 && placeFor(used, LEVELS) + size <= MemtableMemory.PIECE) {
+        long most = MARK + Long.BYTES + (buckets == 0 ? (BUCKETS + 1L) * Integer.BYTES : 0);
+        if (pieceCount > 0 && placeFor(used, LEVELS) + size + most <= MemtableMemory.PIECE) {
             return Room.YES;
         }
         if (pieceCount == MOST_PIECES) {
@@ -151,6 +179,63 @@ final class Memtable extends Counted {
         POSITION.setRelease(piece(place), (long) (place & IN_PIECE) + GONE, position);
     }
 
+    /** Says that a row of a segment is gone from this position on. */
+    void markRow(long segment, int row, long position) {
+        int mark = newMark(position);
+        link(mark, segment, row);
+    }
+
+    /** Keeps in mind that a record of the memtable that is being flushed is gone from this position on. */
+    void noteGone(int place, long position) {
+        int mark = newMark(position);
+        MemorySegment piece = piece(mark);
+        piece.set(ValueLayout.JAVA_INT, (mark & IN_PIECE) + MARK_ROW, place);
+        piece.set(ValueLayout.JAVA_INT, (mark & IN_PIECE) + MARK_NEXT, notes);
+        notes = mark;
+    }
+
+    /** Turns every note into a mark, now that the records have rows in a segment. */
+    void useNotes(long segment, IntUnaryOperator rowOfPlace) {
+        while (notes != 0) {
+            int mark = notes;
+            notes = piece(mark).get(ValueLayout.JAVA_INT, (mark & IN_PIECE) + MARK_NEXT);
+            link(mark, segment, rowOfPlace.applyAsInt(
+                    piece(mark).get(ValueLayout.JAVA_INT, (mark & IN_PIECE) + MARK_ROW)));
+        }
+    }
+
+    private int newMark(long position) {
+        if (buckets == 0) {
+            int start = used + Integer.BYTES - 1 & -Integer.BYTES;
+            pieces[pieceCount - 1].asSlice(start, (long) BUCKETS * Integer.BYTES).fill((byte) 0);
+            used = start + BUCKETS * Integer.BYTES;
+            buckets = pieceCount - 1 << PIECE_BITS | start;
+        }
+        int start = used + Long.BYTES - 1 & -Long.BYTES;
+        if (start + MARK > MemtableMemory.PIECE) {
+            throw new IllegalStateException("no room was made for a mark");
+        }
+        used = start + MARK;
+        pieces[pieceCount - 1].set(ValueLayout.JAVA_LONG, start, position);
+        marks = marks + 1;
+        return pieceCount - 1 << PIECE_BITS | start;
+    }
+
+    private void link(int mark, long segment, int row) {
+        MemorySegment piece = piece(mark);
+        long start = mark & IN_PIECE;
+        piece.set(ValueLayout.JAVA_LONG, start + MARK_SEGMENT, segment);
+        piece.set(ValueLayout.JAVA_INT, start + MARK_ROW, row);
+        long bucket = bucketAt(segment, row);
+        piece.set(ValueLayout.JAVA_INT, start + MARK_NEXT, (int) LINK.getAcquire(piece(buckets), bucket));
+        LINK.setRelease(piece(buckets), bucket, mark);
+    }
+
+    private long bucketAt(long segment, int row) {
+        long mixed = (segment * 0x9E3779B97F4A7C15L + row) * 0xD6E8FEB86659FD93L;
+        return (buckets & IN_PIECE) + (mixed >>> 64 - 17) * Integer.BYTES;
+    }
+
     private int height() {
         random ^= random << 13;
         random ^= random >>> 7;
@@ -164,6 +249,53 @@ final class Memtable extends Counted {
     int find(long order, MemorySegment key) {
         int place = search(order, key, null);
         return place != 0 && compare(place, order, key) == 0 ? place : 0;
+    }
+
+    /** The position from which on a row of a segment is gone, or 0 when no mark here says so. */
+    long goneRow(long segment, int row) {
+        if (buckets == 0) {
+            return 0;
+        }
+        int mark = (int) LINK.getAcquire(piece(buckets), bucketAt(segment, row));
+        while (mark != 0) {
+            MemorySegment piece = piece(mark);
+            long start = mark & IN_PIECE;
+            if (piece.get(ValueLayout.JAVA_INT, start + MARK_ROW) == row
+                    && piece.get(ValueLayout.JAVA_LONG, start + MARK_SEGMENT) == segment) {
+                return piece.get(ValueLayout.JAVA_LONG, start);
+            }
+            mark = piece.get(ValueLayout.JAVA_INT, start + MARK_NEXT);
+        }
+        return 0;
+    }
+
+    /** Gets each mark on a row. */
+    interface MarkUser {
+        void use(long segment, int row, long position);
+    }
+
+    /** Gives every mark, in no order. Marks made meanwhile may be missing. */
+    void eachMark(MarkUser user) {
+        for (int i = 0; buckets != 0 && i < BUCKETS; i++) {
+            int mark = (int) LINK.getAcquire(piece(buckets), (buckets & IN_PIECE) + (long) i * Integer.BYTES);
+            while (mark != 0) {
+                MemorySegment piece = piece(mark);
+                long start = mark & IN_PIECE;
+                user.use(piece.get(ValueLayout.JAVA_LONG, start + MARK_SEGMENT),
+                        piece.get(ValueLayout.JAVA_INT, start + MARK_ROW), piece.get(ValueLayout.JAVA_LONG, start));
+                mark = piece.get(ValueLayout.JAVA_INT, start + MARK_NEXT);
+            }
+        }
+    }
+
+    /** The record of this key that a reader at this position sees, or 0. There is never more than one. */
+    int findVisible(long order, MemorySegment key, long position) {
+        for (int place = find(order, key); place != 0 && compare(place, order, key) == 0; place = next(place)) {
+            if (isVisible(place, position)) {
+                return place;
+            }
+        }
+        return 0;
     }
 
     /** The first record whose {@code order} is not below this one, or 0. */

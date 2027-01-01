@@ -12,7 +12,7 @@ entry_step:
 stage: development
 handoff:
 links:
-  requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-015, REQ-019, REQ-020, REQ-021]
+  requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-015, REQ-019, REQ-020, REQ-021, REQ-022]
   decisions: [ADR-003, ADR-004, ADR-016, ADR-020]
   designs: [DES-005, DES-013]
   ux: []
@@ -22,8 +22,8 @@ links:
   plans: [PLAN-001]
   pipelines: []
   changes: [CR-007, CR-014]
-  code: [storage/src/main/java/io/artemis/storage/Disk.java, storage/src/main/java/io/artemis/storage/SystemDisk.java, storage/src/main/java/io/artemis/storage/ShardLog.java, storage/src/main/java/io/artemis/storage/LogScan.java, storage/src/main/java/io/artemis/storage/LogFormat.java, storage/src/main/java/io/artemis/storage/LogFileReader.java, storage/src/main/java/io/artemis/storage/VersionedFile.java, storage/src/main/java/io/artemis/storage/LogTail.java, storage/src/main/java/io/artemis/storage/LogMemory.java, storage/src/main/java/io/artemis/storage/SyncPolicy.java, storage/src/main/java/io/artemis/storage/LogEntry.java, storage/src/main/java/io/artemis/storage/LogFile.java, storage/src/main/java/io/artemis/storage/LogReport.java, storage/src/main/java/io/artemis/storage/LogShared.java, storage/src/main/java/io/artemis/storage/LogSettings.java, storage/src/main/java/io/artemis/storage/Checksum.java, storage/src/main/java/io/artemis/storage/CheckedRead.java, storage/src/main/java/io/artemis/storage/ReplicaId.java, storage/src/main/java/io/artemis/storage/Background.java, storage/src/main/java/io/artemis/storage/BackgroundThreads.java, storage/src/main/java/io/artemis/storage/Mistake.java, storage/src/main/java/io/artemis/storage/Damaged.java, storage/src/main/java/io/artemis/storage/DiskFull.java, storage/src/main/java/io/artemis/storage/LogFailed.java, storage/src/main/java/io/artemis/storage/NoLongerKept.java, storage/src/main/java/io/artemis/storage/UnknownFormat.java, storage/src/main/java/io/artemis/storage/NotOpened.java, storage/src/main/java/io/artemis/storage/BlockFormat.java, storage/src/main/java/io/artemis/storage/BlockFileType.java, storage/src/main/java/io/artemis/storage/FileId.java, storage/src/main/java/io/artemis/storage/BlockFileWriter.java, storage/src/main/java/io/artemis/storage/BlockFile.java, storage/src/main/java/io/artemis/storage/OpenFiles.java, storage/src/main/java/io/artemis/storage/BlockCache.java, storage/src/main/java/io/artemis/storage/BlockReader.java, storage/src/main/java/io/artemis/storage/Overloaded.java, storage/src/main/java/io/artemis/storage/SegmentWriter.java, storage/src/main/java/io/artemis/storage/SpooledNumbers.java, storage/src/main/java/io/artemis/storage/SegmentLayout.java, storage/src/main/java/io/artemis/storage/Segment.java, storage/src/main/java/io/artemis/storage/SegmentReader.java, storage/src/main/java/io/artemis/storage/Counted.java, storage/src/main/java/io/artemis/storage/Keys.java, storage/src/main/java/io/artemis/storage/Memtable.java, storage/src/main/java/io/artemis/storage/MemtableMemory.java, storage/src/main/java/io/artemis/storage/Leftover.java]
-  tests: [storage/src/test/java/io/artemis/storage/ShardLogTest.java, storage/src/test/java/io/artemis/storage/LogScanTest.java, storage/src/test/java/io/artemis/storage/LogCrashTest.java, storage/src/test/java/io/artemis/storage/VersionedFileTest.java, storage/src/test/java/io/artemis/storage/SystemDiskTest.java, storage/src/test/java/io/artemis/storage/ModelDisk.java, storage/src/test/java/io/artemis/storage/LogFaultTest.java, storage/src/test/java/io/artemis/storage/SegmentTest.java, storage/src/test/java/io/artemis/storage/BlockCacheTest.java, storage/src/test/java/io/artemis/storage/OpenFilesTest.java, storage/src/test/java/io/artemis/storage/MemtableTest.java]
+  code: [storage/src/main/java/io/artemis/storage/Disk.java, storage/src/main/java/io/artemis/storage/SystemDisk.java, storage/src/main/java/io/artemis/storage/ShardLog.java, storage/src/main/java/io/artemis/storage/LogScan.java, storage/src/main/java/io/artemis/storage/LogFormat.java, storage/src/main/java/io/artemis/storage/LogFileReader.java, storage/src/main/java/io/artemis/storage/VersionedFile.java, storage/src/main/java/io/artemis/storage/LogTail.java, storage/src/main/java/io/artemis/storage/LogMemory.java, storage/src/main/java/io/artemis/storage/SyncPolicy.java, storage/src/main/java/io/artemis/storage/LogEntry.java, storage/src/main/java/io/artemis/storage/LogFile.java, storage/src/main/java/io/artemis/storage/LogReport.java, storage/src/main/java/io/artemis/storage/LogShared.java, storage/src/main/java/io/artemis/storage/LogSettings.java, storage/src/main/java/io/artemis/storage/Checksum.java, storage/src/main/java/io/artemis/storage/CheckedRead.java, storage/src/main/java/io/artemis/storage/ReplicaId.java, storage/src/main/java/io/artemis/storage/Background.java, storage/src/main/java/io/artemis/storage/BackgroundThreads.java, storage/src/main/java/io/artemis/storage/Mistake.java, storage/src/main/java/io/artemis/storage/Damaged.java, storage/src/main/java/io/artemis/storage/DiskFull.java, storage/src/main/java/io/artemis/storage/LogFailed.java, storage/src/main/java/io/artemis/storage/NoLongerKept.java, storage/src/main/java/io/artemis/storage/UnknownFormat.java, storage/src/main/java/io/artemis/storage/NotOpened.java, storage/src/main/java/io/artemis/storage/BlockFormat.java, storage/src/main/java/io/artemis/storage/BlockFileType.java, storage/src/main/java/io/artemis/storage/FileId.java, storage/src/main/java/io/artemis/storage/BlockFileWriter.java, storage/src/main/java/io/artemis/storage/BlockFile.java, storage/src/main/java/io/artemis/storage/OpenFiles.java, storage/src/main/java/io/artemis/storage/BlockCache.java, storage/src/main/java/io/artemis/storage/BlockReader.java, storage/src/main/java/io/artemis/storage/Overloaded.java, storage/src/main/java/io/artemis/storage/SegmentWriter.java, storage/src/main/java/io/artemis/storage/SpooledNumbers.java, storage/src/main/java/io/artemis/storage/SegmentLayout.java, storage/src/main/java/io/artemis/storage/Segment.java, storage/src/main/java/io/artemis/storage/SegmentReader.java, storage/src/main/java/io/artemis/storage/Counted.java, storage/src/main/java/io/artemis/storage/Keys.java, storage/src/main/java/io/artemis/storage/Memtable.java, storage/src/main/java/io/artemis/storage/MemtableMemory.java, storage/src/main/java/io/artemis/storage/Leftover.java, storage/src/main/java/io/artemis/storage/Manifest.java, storage/src/main/java/io/artemis/storage/ShardStore.java, storage/src/main/java/io/artemis/storage/StoreParts.java, storage/src/main/java/io/artemis/storage/StoreShared.java, storage/src/main/java/io/artemis/storage/StoreSettings.java, storage/src/main/java/io/artemis/storage/AppliedEntry.java, storage/src/main/java/io/artemis/storage/ShardIndex.java, storage/src/main/java/io/artemis/storage/ShardView.java, storage/src/main/java/io/artemis/storage/Replica.java, storage/src/main/java/io/artemis/storage/ReplicaReport.java]
+  tests: [storage/src/test/java/io/artemis/storage/ShardLogTest.java, storage/src/test/java/io/artemis/storage/LogScanTest.java, storage/src/test/java/io/artemis/storage/LogCrashTest.java, storage/src/test/java/io/artemis/storage/VersionedFileTest.java, storage/src/test/java/io/artemis/storage/SystemDiskTest.java, storage/src/test/java/io/artemis/storage/ModelDisk.java, storage/src/test/java/io/artemis/storage/LogFaultTest.java, storage/src/test/java/io/artemis/storage/SegmentTest.java, storage/src/test/java/io/artemis/storage/BlockCacheTest.java, storage/src/test/java/io/artemis/storage/OpenFilesTest.java, storage/src/test/java/io/artemis/storage/MemtableTest.java, storage/src/test/java/io/artemis/storage/ShardStoreTest.java, storage/src/test/java/io/artemis/storage/StoreCrashTest.java, storage/src/test/java/io/artemis/storage/ManifestTest.java, storage/src/test/java/io/artemis/storage/StoreFixture.java, storage/src/test/java/io/artemis/storage/StoreCrashRun.java]
 ---
 
 ## Request
@@ -60,8 +60,8 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 |---|---|---|---|
 | 1. The log | `Disk`, the crash simulator, `ShardLog`, `state` | U-1 to U-6, U-9 to U-12a, U-27a, U-33; I-5; M-1, M-2, M-5, M-8 | The log in C-1 to C-7 and C-20: its report and its entries; U-8 but its flush; log and `state` in U-7, U-12b, U-34, U-35, S-1, C-18, I-1 and I-6 |
 | 2. Segments and memory | Block files, writing and searching segments, the block cache, memtables, their memory | U-13a, U-27c, U-29 | U-27 but the split; U-27b on x86; block files in U-7, U-35, S-1 and I-1 |
-| 3. The store | Manifest, `apply`, views, flush, opening a shard | U-14, U-17, U-18, U-28; C-8 to C-10; I-2, I-8; M-3, M-4, M-9; TST-013 F-1, F-2, I-2, I-3 | Records and counts in C-1 to C-7 and C-20; the process kill of F-1; the flush of U-8; U-13, U-15, U-16, U-23 to U-25 and I-3 with flushes only; U-26 on x86; the manifest in U-7, U-12b, U-34, U-35, S-1 and C-18; flushes in I-1 and I-6 |
-| 4. The node | Compaction, split, snapshots, `clear`, `Storage`, disk space, the check in the background, metrics | U-19 to U-22, U-30 to U-32, U-36, U-37; F-2 to F-4; C-11 to C-17, C-19; I-4; M-6, M-7, M-10; S-2, S-3, S-5; UC-1 | The rest of every case in the column above; P-1 to P-7 on this machine |
+| 3. The store | Manifest, `apply`, views, flush, opening a shard | U-14, U-17, U-18; C-8 to C-10; I-2; M-3, M-4, M-9; TST-013 F-1, F-2, I-2, I-3 | U-28 but the shares of memory, which `Storage` gives out; I-8 but the checkpoints; records and counts in C-1 to C-7 and C-20; the process kill of F-1; the flush of U-8; U-13, U-15, U-16, U-23 to U-25 and I-3 with flushes only; U-26 on x86; the manifest in U-7, U-12b, U-34, U-35, S-1 and C-18; flushes in I-1 and I-6 |
+| 4. The node | Compaction, split, snapshots, `clear`, `Storage`, disk space, the check in the background, metrics, and `checkpointFile` for `index` | U-19 to U-22, U-30 to U-32, U-36, U-37; F-2 to F-4; C-11 to C-17, C-19; I-4; M-6, M-7, M-10; S-2, S-3, S-5; UC-1 | The rest of every case in the column above; P-1 to P-7 on this machine |
 
 **Part 1,** on branch `cr-013-storage`:
 
@@ -83,6 +83,17 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 | 3 | The block cache, and a reader that holds at most 8 blocks | `BlockCache.java`, `BlockReader.java`, `Overloaded.java` | U-27 but the split, U-27b on x86 | as above |
 | 4 | Segments: writing, finding a key, reading a row | `SegmentWriter.java`, `SpooledNumbers.java`, `SegmentLayout.java`, `Segment.java`, `SegmentReader.java`, `Counted.java`, `Keys.java` | U-13a; the parts of U-7, S-1 and I-1 for rows | as above |
 | 5 | Memtables and their memory | `Memtable.java`, `MemtableMemory.java` | U-27c; finding and visibility as U-13 and U-15 need them | as above |
+
+**Part 3,** on branch `cr-013-storage-store`. It branches from `cr-013-storage-segments` and merges after it:
+
+| Step | What changes | Files in `storage/src/main/java/io/artemis/storage/` | Test cases | How to verify locally |
+|---|---|---|---|---|
+| 1 | The manifest and its limits | `Manifest.java`, `VersionedFile.java`, `BlockFile.java`, `BlockFormat.java` | The manifest in U-7, U-33 to U-35, S-1 | `gradlew.bat :storage:test` |
+| 2 | Marks of rows that are gone, in memtables | `Memtable.java` | U-15, U-24 | as above |
+| 3 | The store: check, apply, counts, range, flush and its triggers | `ShardStore.java`, `StoreParts.java`, `StoreShared.java`, `StoreSettings.java`, `AppliedEntry.java`, `ShardIndex.java` | U-13 to U-18, U-23, U-28, I-2, I-8, TST-013 F-1, F-2, I-2 | as above |
+| 4 | Views | `ShardView.java`, `SegmentReader.java`, `Segment.java` | U-24 to U-26, TST-013 I-3 | as above |
+| 5 | Opening a replica, and what was found | `Replica.java`, `ReplicaReport.java`, `ShardLog.java` | U-12b; the process kill of F-1 | as above |
+| 6 | Crashes, failing disks and the mistakes that must be found | `Mistake.java`; `StoreCrashRun.java` and `StoreFixture.java` in the tests | C-1 to C-10, C-18, C-20; I-1, I-3, I-6; M-1 to M-4, M-9 | as above |
 
 **Choices inside the design** (proposed), for the reviewers. DES-005 leaves them open. They go into DES-005 at its next change, and Outcome lists them:
 
@@ -112,6 +123,22 @@ Those of part 2:
 - A memtable takes memory in pieces of 2 MiB. It is full at 32 pieces, 64 MiB. An empty one takes nothing. The 24 bytes for each row that is marked as gone come with part 3, which makes those marks.
 - A vector in a memtable starts at a multiple of 64 bytes.
 
+Those of part 3:
+
+- `apply` takes entries that `replication` has already read: a record, a new low end of the range, or nothing. The store cannot know the types of entries. `replication` therefore also reads the log again after a start, from the flushed position on.
+- An entry that changes the state of `replication` brings a way to get that state. The store keeps it with the position, and asks when it writes the manifest, from any thread. So the state always belongs to the flushed position, whoever starts the flush.
+- The marks of rows that are gone lie in the memtable that was the newest when they were made. They count towards its 64 MiB. The first one also takes a table of 512 KiB.
+- The manifest keeps one checksum for each file of a segment: that of the file's header, which covers the list of all others.
+- A flush that would pass a limit of the manifest fails before it writes one, because the next start could not read it. Its records stay in the log and in memory.
+- Each try of a flush uses a new segment number. No number is used twice.
+- When the rename or the directory sync of a manifest fails, nobody knows which one is on disk. The log then ends with `LogFailed`, and the files of both stay (C-18).
+- Leftover files are deleted by `start`, after the caller has read the report. Opening alone changes nothing on disk.
+- `index` is not told of audit events that leave by age. It has no graph for them.
+- At most 8 helpers of a shard read blocks for the next entries. Each keeps the keys of its batch in memory, so their number has a limit.
+- `apply` waits for memory as long as it takes, as DES-005 says. Each 10 s it writes a warning to the log.
+- When the largest memtable of the node cannot be flushed, the next largest one is. One broken shard then stops no other.
+- A view that a caller asks for has a time limit for its reads, because they may wait for memory.
+
 **Not run in this step:**
 
 - F-1 needs a Linux disk and a virtual machine whose power can be cut. U-3 in part 1 and F-1 in part 3 kill the process on Windows, and the simulator stands for the power loss. The rest waits for a Linux machine.
@@ -119,7 +146,7 @@ Those of part 2:
 - U-26 and U-27b on ARM go to CR-014.
 - P-1 to P-7 name the reference machine of REQ-021, which does not exist yet. Part 4 runs them here, and the report says so.
 
-**Traces to:** the criteria in the coverage table of TST-005; part 1 to REQ-009 AC1 to AC5 and AC7 to AC9, and REQ-015 AC1 for the cache of log entries; part 2 to REQ-002 AC1 to AC3 and REQ-003 AC1, AC2 for records in memory and in segments, REQ-009 AC3 and AC8 for damage in block files, and REQ-015 AC1 for the block cache.
+**Traces to:** the criteria in the coverage table of TST-005; part 1 to REQ-009 AC1 to AC5 and AC7 to AC9, and REQ-015 AC1 for the cache of log entries; part 2 to REQ-002 AC1 to AC3 and REQ-003 AC1, AC2 for records in memory and in segments, REQ-009 AC3 and AC8 for damage in block files, and REQ-015 AC1 for the block cache; part 3 to the same criteria through the store, REQ-001 AC10, REQ-002 AC9, REQ-004 AC7, REQ-009 AC1, AC2, AC5, AC9, REQ-013 AC2 and REQ-020 AC3.
 
 **Risk and rollback.** No other module uses the log yet, so nothing else changes. Rolling back removes the new classes.
 
@@ -130,6 +157,8 @@ Those of part 2:
 - (smari) F-1 with a power cut and S-4 need a Linux machine. Which one can be used?
 - (smari) Confirm the choices of part 1 above (proposed): the new input of `append`, what the 3 MiB count, the checked zeros, the fixed place of the checksum, the place of a tag, the directory sync after each deletion, the check before `append` returns, the plain `IOException`, the errors of `startFileAt`, what `close` throws and syncs, leftover files that stay, and pieces of 64 KiB.
 - (smari) Confirm the choices of part 2 above (proposed): the limit of 1 TiB, the order in which a block gets its name, written files that stay open, `NotOpened`, and pieces of 2 MiB.
+- (smari) Confirm the choices of part 3 above (proposed), above all what `apply` takes and how the state of `replication` comes to the store.
+- (smari) **Proposed change of DES-005, not built:** `apply` gives up with an `IOException` after 10 s without memory for memtables, so that `replication` can react. Today it waits without a limit, as approved, and only the log tells.
 - (smari) **Two approved designs contradict each other.** After a failed sync, DES-005 lets every later call of the log fail, `writeState` included. DES-007 step 3 needs `writeState` at that moment, to mark the replica as incomplete. The code follows DES-005 as written. The agent recommends that `writeState` still tries after the log failed, and fails only when its own write does. That changes DES-005 and case C-20, so it needs smari's word. No code calls it before step 8, `replication`.
 
 ## Reviews
@@ -190,6 +219,31 @@ Those of part 2:
 | 3 | development, part 2 | reliability | S3-2 to S3-4: the reasons to try `writeState` again were not all named; a second close of a writer threw; a machine without memory gave an `Error` | DES-005 Failure handling; STD-003 | advisory | Fixed, with tests |
 | 4 | development, part 2 | all | Passed, no blocking finding; the fixes of round 3 verified | | | |
 | 4 | development, part 2 | reliability, requirement-fit | S4-1, S4-2: reading in advance gave an `Error` on a machine without memory; nothing said who counts the marks of rows that are gone | DES-005 Failure handling, Records in memory | advisory | Fixed after the round. Part 3 counts the marks |
+| 1 | development, part 3 | reliability, architecture-standards | T1-1: a flush on another thread could ask for the state of `replication` before it had changed | DES-005 Flush step 1 | blocking | Fixed: the entry brings the state |
+| 1 | development, part 3 | reliability | T1-2: a failed sync of the log was hidden behind another error of opening | DES-005 Failure handling; ADR-016 | blocking | Fixed: `LogFailed` comes first |
+| 1 | development, part 3 | reliability | T1-3: a scan left out a record when it was called again after a failed read | DES-005 Views | blocking | Fixed |
+| 1 | development, part 3 | architecture-standards | T1-4: `apply` gave up after 10 s, which DES-005 does not allow | DES-005 Records in memory | blocking | Fixed: it waits and logs. The limit is an open question to smari |
+| 1 | development, part 3 | requirement-fit | T1-5: I-8 and U-28 were called whole, and parts of them were in no part | TST-005 I-8, U-28 | blocking | Fixed: part 4 takes the checkpoints and the shares |
+| 1 | development, part 3 | reliability | T1-6: I-1 left out the reads of a flush and of `apply` | TST-005 I-1 | blocking | Fixed: 114 operations, and a case for `apply` |
+| 1 | development, part 3 | reliability | T1-7: no crash case and no view met entries that came during a flush | TST-005 I-3, U-24 | blocking | Fixed: entries before each step, in the simulator and beside views; U-26 flushes beside the writer |
+| 1 | development, part 3 | security | T1-8: the largest valid manifest was not tried | TST-005 S-1 | blocking | Fixed |
+| 1 | development, part 3 | requirement-fit | T1-9: not every bit of a manifest on disk was flipped, and no cut was tried | TST-005 U-7 | blocking | Fixed |
+| 1 | development, part 3 | reliability, requirement-fit | T1-10 to T1-12: one broken shard stopped the relief of memory; helpers used a batch after `apply` returned; a missing link and a wrong case number | DES-005; STD-002, STD-003 | advisory | Fixed |
+| 2 | development, part 3 | reliability | T2-1: a flush that failed was tried again only when the background had started it | DES-005 Failure handling | blocking | Fixed: every failed flush plans the next try. A test moves only the clock |
+| 2 | development, part 3 | reliability | T2-2: after a manifest that nobody can know, `apply` could wait for memory without end | DES-005 Failure handling; TST-005 C-18 | blocking | Fixed: `LogFailed` at once |
+| 2 | development, part 3 | requirement-fit, reliability | T2-3: the simulator's entries ran out before the later steps of a flush, against T1-7 and the text of this CR | TST-005 I-3 | blocking | Fixed: an entry at every step, however many there are |
+| 2 | development, part 3 | requirement-fit, architecture-standards | T2-4: the process kill of F-1 ran under neither of its two policies | TST-005 F-1 | blocking | Fixed: three kills with a sync per write, three with one every 10 ms |
+| 2 | development, part 3 | requirement-fit, architecture-standards, reliability | T2-5 to T2-7: events in I-8 and a second time in U-16 were missing; the text of `apply` promised an error that never comes; a deadline that could overflow | TST-005 I-8, U-16; DES-005; STD-003 | advisory | Fixed |
+| 2 | development, part 3 | all | T1-1 to T1-6 and T1-8 to T1-12 verified; T1-7 in part, see T2-3 | | | |
+| 3 | development, part 3 | reliability, architecture-standards, requirement-fit | T3-1: with no memory left, a failed flush was tried again after 10 ms, not 10 s, so a short disk error reached the caller. After the log had ended, each try still wrote a segment | DES-005 Failure handling; TST-005 I-1 | blocking | Fixed: a failed flush is left alone for 10 s by all but an explicit `flush()`. Nothing is written for a log that has ended |
+| 3 | development, part 3 | reliability | T3-2: a shard with nothing to flush could count as flushed, so the relief of memory stopped there | DES-005 Records in memory | advisory | Fixed: the next shard is tried |
+| 3 | development, part 3 | security | T3-3: the largest possible number of a segment overflowed a check of the manifest | DES-005 Security; TST-005 S-1 | advisory | Fixed |
+| 3 | development, part 3 | reliability | T3-4: the simulator puts no entry before the flush's own sync of the log, and the text said "every step" | TST-005 I-3 | advisory | The text names the steps now |
+| 3 | development, part 3 | all | T2-1 to T2-7 verified | | | |
+| 4 | development, part 3 | all | Passed, no blocking finding. T3-1 to T3-4 verified; the test of T3-2 in part, see T4-1 | | | |
+| 4 | development, part 3 | reliability, requirement-fit | T4-1: the test of T3-2 found its defect only by chance, because two equal stores had no fixed order | DES-005 Records in memory | advisory | Fixed after the round: of equal ones, the oldest store is flushed first |
+| 4 | development, part 3 | reliability | T4-2: a flush that ended in an `Error`, such as no memory, planned no further try | DES-005 Failure handling | advisory | Fixed after the round, with a test |
+| 4 | development, part 3 | reliability, requirement-fit | T4-3, T4-4: a log that had ended was reported every 10 s; the text on waiting left out `flush()` | DES-005 Failure handling, Operations | advisory | Fixed after the round, with a test for the first |
 
 ## Approvals
 
@@ -256,3 +310,35 @@ To run a failed crash case again, use the command that the failure prints. It se
 - I-1 and I-6: each of 36 disk operations of a segment failed once and three times, and the disk filled up. The same work succeeded after that. No file was left, except a temporary one whose deletion failed.
 - Memtable: four threads read 212,000 times while 60,000 records were written, and saw no part of a record.
 - 44 defects were put back one at a time, and a test found each. One more was not found: the swapped steps of S1-1.
+
+**Part 3, the store,** on branch `cr-013-storage-store`.
+
+| Path in `storage/src/main/java/io/artemis/storage/` | What it is |
+|---|---|
+| `Manifest` | Which files belong to a replica, and what the shard was at the flushed position |
+| `ShardStore`, `StoreParts`, `StoreShared`, `StoreSettings` | Check, apply, counts, range, flush, and the memory that the stores of a node share |
+| `ShardView` | The shard at one position: one key, rows, or everything in order |
+| `Replica`, `ReplicaReport` | Creating and opening a replica, and what was found |
+| `AppliedEntry`, `ShardIndex` | What `replication` gives, and what `index` is told |
+
+`StoreFixture` and `StoreCrashRun` in the tests drive a store beside a plain map, also through crashes.
+
+**Links of part 3.** Code and test paths went into DES-005, DES-013, TST-005, TST-013, REQ-001 to REQ-004, REQ-009, REQ-013, REQ-020 and REQ-022. They stay approved (AGENTS.md).
+
+**Checks of part 3, 2026-12-31,** on the same machine, with six cores:
+
+- `gradlew.bat build --rerun-tasks`: 368 tests passed, none skipped; 53 of them are new in part 3.
+- Crash simulator with stores: 4 programs, 589 stops, 29,922 disks. One program applies an entry before every step of two flushes on the files of segments and the manifest. The sync of the log inside a flush and reads are not among these steps. After each stop, records and counts equalled those of a plain map, and the store went on. It found M-1 to M-4 and M-9.
+- U-26: 16 threads read 302 million records and 12,804 whole views while 10 million entries were applied and 246 flushes ran. None saw a part of a record. This ran on x86; ARM is CR-014.
+- F-1 without the power cut: a real process was killed six times during flushes, three times with a sync per write and three with one every 10 ms. No confirmed record was lost.
+- I-1: each of 114 disk operations of three flushes, reads included, failed once, and then three times in a row. Six left a manifest that nobody can know, and ended the log. The others were tried again and succeeded.
+- I-6: the disk filled up at 87 places of a flush. Each flush succeeded once there was space.
+- U-7: every bit of a small manifest on disk was flipped, and it was cut at each byte. Each case was reported as damage of the manifest.
+- S-1: the largest valid numbers of rows, segments and bytes of state were accepted, and one more was refused. 300,000 random or changed manifests gave a manifest or `Damaged`, and took less than 1 MiB of memory each.
+- 36 defects were put back one at a time. Tests found 29 at first. Four cases were made stronger and two were added, and they found the other seven. After review round 1, 11 more were put back, after round 2 another two, after round 3 another five, and after round 4 another four. All were found, one of them only after its test was made stronger.
+
+**Defects that these tests found in part 3 itself,** before the first review, all fixed:
+
+- The 1,001st segment gave a manifest that the next start would have refused. The flush now fails before it writes one.
+- The helpers of a batch had no limit, so a slow disk could have filled the memory with waiting batches.
+- `apply` told nobody when it waited for memory for memtables that never came free.

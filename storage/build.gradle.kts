@@ -1,3 +1,5 @@
+import java.time.Duration
+
 plugins {
     id("io.micronaut.library")
 }
@@ -16,6 +18,9 @@ java {
 // TST-013 P-1 to P-4: the benchmarks run alone, outside `build` (CR-007).
 tasks.test {
     systemProperty("slf4j.provider", "io.artemis.storage.RecordingLogs")
+    // Memory off the heap has a limit of its own (ADR-004). With the heap of 512 MiB this stays below 2 GiB.
+    jvmArgs("-XX:MaxDirectMemorySize=1400m")
+    timeout = Duration.ofMinutes(8) // A test that hangs ends the build, and does not hold it.
     useJUnitPlatform {
         excludeTags("performance")
     }

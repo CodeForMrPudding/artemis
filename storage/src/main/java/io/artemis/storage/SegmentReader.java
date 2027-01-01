@@ -141,6 +141,18 @@ final class SegmentReader {
         return new RecordHeader(start, keySize, size);
     }
 
+    /** The size of the whole entry of a row, from {@code keys} alone: rows lie next to each other in {@code records}. */
+    long sizeFromKeys(long row) throws IOException {
+        Objects.checkIndex(row, rows);
+        long start = keys.number(SegmentLayout.startAt(rows, row));
+        long end = row + 1 < rows ? keys.number(SegmentLayout.startAt(rows, row + 1)) : records.file().contentSize();
+        if (start < 0 || end <= start || end > records.file().contentSize()) {
+            throw new Damaged(keys.file().path(), BlockFormat.HEADER + SegmentLayout.startAt(rows, row),
+                    "row " + row + " has no place in its file");
+        }
+        return end - start + RecordCodec.up8(4L * segment.dimension());
+    }
+
     /** The size of the whole entry of a row (DES-013). */
     long size(long row) throws IOException {
         return header(row).entrySize();

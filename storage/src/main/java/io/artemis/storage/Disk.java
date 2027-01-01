@@ -38,7 +38,7 @@ interface Disk {
     /** Gives a file another name in one step, and replaces a file that has it. */
     void rename(Path from, Path to) throws IOException;
 
-    /** Deletes a file. */
+    /** Deletes a file or an empty directory. */
     void delete(Path file) throws IOException;
 
     /** Waits until every creation, rename and deletion in the directory survives a power loss. */

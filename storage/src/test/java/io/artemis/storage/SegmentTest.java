@@ -459,7 +459,7 @@ class SegmentTest {
     /** Files whose checksums are right, but whose rows name places and sizes that cannot be. */
     @Test
     void placesAndSizesOfRowsAreChecked() throws Exception {
-        // TST-005 S-1, U-7
+        // TST-005 S-1, U-7, TST-013 I-3
         List<RecordView> records = SegmentFixture.puts(3, 5, 1);
         ModelDisk disk = SegmentFixture.disk();
         SegmentFixture.write(disk, 5, records);

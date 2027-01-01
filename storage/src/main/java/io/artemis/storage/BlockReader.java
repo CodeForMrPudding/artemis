@@ -9,10 +9,10 @@ import java.util.concurrent.TimeUnit;
  * Reads the blocks of one file through the cache, for one user (DES-005, Memory). A block is held while its
  * bytes are used, and let go after. At most {@link #MOST_HOLDS} are held at a time.
  */
-final class BlockReader {
+public final class BlockReader {
 
     /** So that one reader cannot keep the cache from the others. */
-    static final int MOST_HOLDS = 8;
+    public static final int MOST_HOLDS = 8;
 
     private final BlockCache cache;
     private final BlockCache.Table table;
@@ -41,7 +41,7 @@ final class BlockReader {
      * @throws Damaged when it is not what was written
      * @throws Overloaded when no memory became free before the deadline
      */
-    int hold(int block) throws IOException {
+    public int hold(int block) throws IOException {
         java.util.Objects.checkIndex(block, file.blocks());
         if (!holds.tryAcquire()) {
             waitForRelease();
@@ -70,17 +70,17 @@ final class BlockReader {
     }
 
     /** The 64 KiB of a held block. After the end of a shorter last block come zeros. */
-    MemorySegment memory(int place) {
+    public MemorySegment memory(int place) {
         return cache.memory(place);
     }
 
-    void release(int place) {
+    public void release(int place) {
         cache.release(place);
         holds.release();
     }
 
     /** Reads up to 1 MiB of the next blocks in advance. */
-    void readAhead(int first, int count) {
+    public void readAhead(int first, int count) {
         cache.readAhead(table, file, first, count);
     }
 

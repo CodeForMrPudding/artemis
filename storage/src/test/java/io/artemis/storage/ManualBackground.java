@@ -15,6 +15,8 @@ final class ManualBackground implements Background {
     private long now = 1_000_000;
     private long order;
     private long paused;
+    /** Callers that wait longer than this in all wait for something that never comes. */
+    long mostPaused = Long.MAX_VALUE;
     private boolean running;
 
     @Override
@@ -36,11 +38,19 @@ final class ManualBackground implements Background {
     public synchronized void pause(long nanos) {
         now += nanos;
         paused += nanos;
+        if (paused > mostPaused) {
+            throw new AssertionError("callers waited " + paused / 1_000_000 + " ms");
+        }
     }
 
     /** How long callers were made to wait in all. */
     synchronized long paused() {
         return paused;
+    }
+
+    /** How much work waits for a thread. */
+    synchronized int waiting() {
+        return ready.size();
     }
 
     /** Runs all work that is ready, and what it adds. */
