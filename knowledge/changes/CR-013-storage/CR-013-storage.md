@@ -105,9 +105,10 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 | `writeState` still tries after the log failed, as DES-007 step 3 needs | DES-005, Writing to the log; TST-005 C-18, C-20 and I-1 |
 | What a failed `close` leaves behind | DES-005, Operations; TST-005 C-20a |
 | The log tells `replication` when it fails in the background (proposed). `writeState` used to show that, and no longer does | DES-005, Operations and Writing to the log; TST-005 C-20b |
+| `writeState` works after `close`, so that a failed `close` can be marked. An opening that fails closes the log without a sync (proposed) | DES-005, Operations and Opening a shard; TST-005 C-20b, C-20c |
 | The choices of parts 1 to 3 below, as built | DES-005, in the sections they belong to |
 
-Checked, unchanged: DES-007, whose step 3 now has what it needs, and whose queue handles the wait. DES-009, which uses the store through `replication`. The code for the first two rows and the notice comes with part 4, after the approval.
+Checked, unchanged: DES-007, whose step 3 now has what it needs, and whose queue handles the wait. DES-009, which uses the store through `replication`. The code for the first two rows, the notice and the row after it comes with part 4, after the approval.
 
 **Choices inside the design** (proposed), for the reviewers. DES-005 leaves them open. Those that a caller, a file on disk or an operator can notice are in DES-005 since the change above:
 
@@ -169,6 +170,7 @@ Those of part 3:
 - (smari) Confirm the four parts with a merge request each (proposed).
 - (smari) F-1 with a power cut and S-4 need a Linux machine. Which one can be used?
 - (smari) Confirm the choices of parts 1 and 2 (proposed). They are in DES-005 now, so its approval covers them.
+- (smari) Confirm the notice to `replication` when a log fails, `writeState` after `close`, and the closing of an opening that failed (proposed). They came out of the reviews of the design change, and DES-005 contains them.
 - Settled on 2026-12-31 (Approvals): the choices of part 3; `apply` gives up after 10 s without memory; `writeState` still tries after the log failed. The texts are in DES-005 and TST-005, which are drafts until smari approves them. The code follows with part 4.
 
 ## Reviews
@@ -267,8 +269,11 @@ Those of part 3:
 | 2 | pre-development, change of the design | reliability, requirement-fit | D2-9 to D2-13: missing expectations in U-28, C-20 and I-6; C-20a in no line of the coverage table; a cache without any block; the state that `openReplica` returns | TST-005; `Replica` | advisory | Fixed |
 | 2 | pre-development, change of the design | architecture-standards | D2-14, D2-15: text of the assessment that the escalation made wrong; long paragraphs | STD-001 | advisory | Fixed |
 | 2 | pre-development, change of the design | all | D1-1 to D1-6, D1-8 to D1-10 verified; D1-7 and D1-11 not, see D2-1 and D2-15 | | | |
+| 3 | pre-development, change of the design | reliability, requirement-fit | D3-1: after a failed `close`, `replication` could not write its mark, because `writeState` was refused; the order of a clean stop was unclear | DES-007 steps 2 and 3; DES-001; ADR-016 | blocking | Fixed: `writeState` works after `close`; the order is named; TST-005 C-20b |
+| 3 | pre-development, change of the design | reliability, requirement-fit | D3-2: the second replica of a split had no notice | ADR-016 statement 3; DES-007 | blocking | Fixed: `Storage.open` gets one notice for all replicas |
+| 3 | pre-development, change of the design | reliability, requirement-fit, architecture-standards | D3-3 to D3-11: the notice is under Open questions; an opening that fails; more failures in the background; calls after a failure; what `apply` takes; a flush that `apply` runs itself; stale text in this CR; two long paragraphs | DES-005; TST-005; STD-001 | advisory | Fixed |
 
-Round 2 ended with a blocking finding, which hands the stage to smari. smari's standing instruction of 2026-12-31 covers it: "If something fails fix it and run a review round on the proposed fix."
+Rounds 2 and 3 ended with blocking findings, which would hand the stage to smari. smari's standing instruction of 2026-12-31 covers it: "If something fails fix it and run a review round on the proposed fix."
 
 ## Approvals
 
@@ -310,7 +315,7 @@ Round 2 ended with a blocking finding, which hands the stage to smari. smari's s
 
 To run a failed crash case again, use the command that the failure prints. It sets `ARTEMIS_CRASH` and runs `LogCrashTest.replay`.
 
-**In DES-005 since its change of 2026-12-31:** the choices under Implementation plan, that a file which a cut left without entries is deleted at once, and that the oldest file may then begin after a newer one. A full disk also ends the log when it hits `writeState`, because the Operations table knows no other error there.
+**In DES-005 since its change of 2026-12-31:** the choices under Implementation plan, and what happens to a file that a cut left without entries. A full disk also ends the log when the write of `writeState` meets it.
 
 **Part 2, segments and memory,** on branch `cr-013-storage-segments`.
 

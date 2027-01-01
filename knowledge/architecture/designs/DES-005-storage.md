@@ -105,10 +105,10 @@ flowchart LR
 
 | Operation | Input | Result | Errors |
 |---|---|---|---|
-| `open` | Settings | `Storage` | `DataDirectoryInUse`, `UnknownFormat`, `HardLinksMissing`, `IOException` |
+| `open` | Settings, and whom to tell when the log of a replica fails | `Storage` | `DataDirectoryInUse`, `UnknownFormat`, `HardLinksMissing`, `IOException` |
 | `replicas` | — | Shard and replica number of each directory | `IOException` |
 | `createReplica` | Shard, replica number, dimension, range of `order`, first content of `state` | Empty replica | `IOException` |
-| `openReplica` | Shard, replica number, and whom to tell when the log fails | `ShardLog`, `ShardStore`, the state of `replication` at the flushed position, and a report, see Opening a shard | `UnknownFormat`, `IOException` |
+| `openReplica` | Shard, replica number | `ShardLog`, `ShardStore`, the state of `replication` at the flushed position, and a report, see Opening a shard | `UnknownFormat`, `IOException` |
 | `deleteReplica` | Shard, replica number | — | `IOException` |
 | `diskState` | — | `OK`, `LOW` or `FULL`, and the free bytes | — |
 
@@ -156,13 +156,19 @@ flowchart LR
 
 `createReplica` builds the directory under a temporary name with `state`, an empty manifest and the first log file. It syncs and renames it, and syncs the directory above. A replica directory is therefore complete or absent.
 
-The names without `Exception` in these tables are checked exceptions too, and extend `IOException` (STD-003 rule 4). `Damaged` names file and offset. Wrong use is an error in Artemis and throws an unchecked exception: a wrong position, a call after `close`, or more than 3 MiB in one `append`.
+The names without `Exception` in these tables are checked exceptions too, and extend `IOException` (STD-003 rule 4). `Damaged` names file and offset. Wrong use is an error in Artemis and throws an unchecked exception: a wrong position, a call after `close` other than those named below, or more than 3 MiB in one `append`.
 
 **What `replication` provides:** when a manifest is written, the store asks for the replica's own state at the flushed position. This is the newest set of replicas, the epochs, the splits and the allowance (DES-007), and for the cluster records the records themselves (DES-009). The store keeps it as bytes it does not read, up to 64 MiB (proposed).
 
-**What the log tells `replication`:** when a write or sync fails and ends the log, it calls the notice that `openReplica` got. It does so once, at once and from a background thread, whichever thread met the failure. `replication` then follows step 3 of DES-007, also for a replica without any traffic.
+**What `storage` tells `replication`:** when a write or sync ends the log of a replica, it calls the notice that `Storage.open` got (proposed). It passes the shard, the replica number and the cause. `replication` then follows step 3 of DES-007 for that replica, also when it has no traffic.
 
-**What `apply` takes:** for each entry its position, and one of three things: a record, a new lower end of the range, or nothing. The store does not know the types of entries, so `replication` reads the entries. After a start it also reads the log from the flushed position on.
+- The notice covers every replica that is open: from `openReplica`, the second one of a `split`, and one that was cleared or filled by a snapshot.
+- It comes once for each log, without delay and from a background thread, whichever thread met the failure. A caller that met it gets its `LogFailed` too.
+- It also comes when the sync inside `close` fails.
+
+**What `apply` takes:** for each entry its position, its term and its size in the log. With them comes one of three things: a record, a new lower end of the range, or nothing.
+
+ The store does not know the types of entries, so `replication` reads the entries. After a start it also reads the log from the flushed position on.
 
 An entry that changes the state of `replication` brings a way to ask for that state. The store keeps it with the position, and asks when it writes the manifest.
 
@@ -170,7 +176,11 @@ It may ask from any thread and more than once. The answer must be the same each 
 
 **An `IOException` of the log that is not one of the named errors** means that a file could not be opened, made or deleted. No entry was written, and the same call may be tried again.
 
-`close` is the exception, because it closes the files whatever happens. After any error from it, the log is not known to be synced, and a second call does nothing. `replication` then records no clean stop (DES-007, step 2). It records none for a damaged log either, whose `close` syncs nothing.
+`close` is the exception, because it closes the files whatever happens. After any error from it, the log is not known to be synced, and a second call does nothing.
+
+**After `close`,** `readState` and `writeState` can still be used, because they need no file of the log. `replication` can therefore write its mark also when `close` failed.
+
+**A clean stop** has this order (DES-001, DES-007 step 2): `sync`, then `writeState` with the end of the run, then `close`. Nothing is left to sync then. If `close` fails all the same, the mark that `replication` writes takes the clean stop back. For a damaged log no clean stop is recorded, and its `close` syncs nothing.
 
 ## The log
 
@@ -221,9 +231,9 @@ A **group** holds all entries that one call to `append` writes. It starts at a n
 
 Older files still contain the replaced entries, and the rule in the next section ignores them. The cut takes effect with the rename, so a crash leaves the log either uncut or cut.
 
-A cut can leave a file without any entry that still counts. Such a file is not kept for `replication`. It is deleted when it is the oldest one and the flushed position has reached the end of the cut log.
+A cut can leave a file without any entry that still counts. Such a file is not kept for `replication`. It is deleted when it is the oldest one and the flushed position has reached the last position before the cut.
 
-**A failed write or sync** ends the use of this log. Every later call that reads or writes entries fails with `LogFailed`, and `replication` follows step 3 of DES-007. The sync is never tried again, because the operating system may have dropped the data.
+**A failed write or sync** ends the use of this log. Every later call of `append`, `sync`, `read`, `startFileAt`, `readState` and `close` fails with `LogFailed`, and `replication` follows step 3 of DES-007. The sync is never tried again, because the operating system may have dropped the data.
 
 **`writeState` is the exception.** DES-007 writes the mark of the replica at exactly that moment, so `writeState` still tries. It writes and syncs a whole new file, and reuses nothing of an earlier try.
 
@@ -231,7 +241,9 @@ A cut can leave a file without any entry that still counts. Such a file is not k
 - **Its temporary file cannot be made:** it gives an `IOException`. Nothing has changed, and the log is as it was before.
 - **It succeeds:** this says nothing about the log.
 
-**A failure in the background** is met by no caller: a sync under `interval`, a closing group, a deletion, or the manifest of a flush. The log therefore tells `replication` itself (Operations). Until the mark is on disk, the end of the process would make the replica forget the failure. This short gap follows every failed sync, whoever met it.
+**A failure in the background** is met by no caller. It can come from a sync under `interval`, a closing group, a new file, a deletion, or the sync and the manifest of a flush or compaction. `storage` therefore tells `replication` itself (Operations).
+
+Until the mark is on disk, the end of the process would make the replica forget the failure. This short gap follows every failed sync, whoever met it (Open questions).
 
 ### Telling an interrupted write from damage
 
@@ -278,7 +290,7 @@ A **memtable** holds the records of the newest entries. It is a skip list in off
 - A memtable is closed for writing and flushed at 64 MiB (ADR-003), which is 32 pieces. Everything counts: records, the links of the skip list, and 24 bytes for each row that is marked as gone. The marks lie in the memtable that is the newest when they are made. The first mark also takes a table of 512 KiB.
 - It is also flushed 10 minutes after its first entry (proposed), and before a split or snapshot. A shard whose entries are not records, such as the cluster records, is flushed after 64 MiB of log (proposed).
 - When three quarters of the node's supply are used (proposed), the largest memtable of the node is flushed. When it cannot be flushed, the next largest one is, so one broken shard stops no other.
-- When none is left, or the machine has no memory for another piece, `apply` waits. Each entry waits at most 10 s, counted from when no memory was there. Flushes that run meanwhile count too.
+- When none is left, or the machine has no memory for another piece, `apply` waits. Each entry waits at most 10 s, counted from when no memory was there. Flushes that run meanwhile count too. One that `apply` runs itself is not broken off, so the wait can be longer by that one flush.
 - Then `apply` stops before the entry with an `IOException`. Entries of the batch before it stay applied, and the applied position says so.
 - `replication` then repeats `apply`, as after every such error (Failure handling). Meanwhile, waiting writes fill the queue of DES-007, whose limit refuses new ones.
 
@@ -460,7 +472,7 @@ Not included are the Java heap and the writes that wait, up to 64 MiB for each b
 
 ## Opening a shard
 
-`openReplica` changes nothing on disk. It reads and reports, and `replication` then decides (DES-007 steps 1 and 2).
+`openReplica` changes nothing on disk. It reads and reports, and `replication` then decides (DES-007 steps 1 and 2). When it ends with an error, it closes the log without a sync, because it wrote nothing. The next start syncs it.
 
 1. It reads the manifest, and checks the header and the size of each file it names.
 2. It reads the log from the flushed position, and checks it as described above.
@@ -678,6 +690,7 @@ All budgets are proposed, on the reference cluster of REQ-021 with 768 dimension
 - (smari) Confirm the limits for a disk that fills up: 12 GiB or 10%, and 2 GiB or 2%. They are read every second and end with 1 GiB more (proposed).
 - (smari) Confirm the assumption that a disk writes a sector of 512 bytes completely or not at all. It has no source yet. If it does not hold, an interrupted write is reported as damage, and the replica is filled again.
 - (smari) Confirm the sizes of the log (proposed): files from 256 KiB to 64 MiB, with the next one prepared at half, and groups of at most 3 MiB.
+- (smari) Confirm the notice to `replication` when a log fails (proposed). Confirm also the short gap after it: if the process ends before the mark is on disk, the failure is forgotten. DES-007 writes the mark after every failed sync, so it has the same gap.
 - (smari) Confirm 8 MiB of log entries in memory for each shard (proposed).
 - (smari) Confirm the shares of the memory and its steps (proposed): one eighth, one sixteenth, up to three quarters for `index`, and the rest, taken in steps of 64 MiB.
 - (smari) Confirm the numbers for memtables (proposed): pieces of 2 MiB, and a flush when three quarters of the supply are used.
