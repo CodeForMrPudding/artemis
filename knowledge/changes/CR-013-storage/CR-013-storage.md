@@ -95,7 +95,17 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 | 5 | Opening a replica, and what was found | `Replica.java`, `ReplicaReport.java`, `ShardLog.java` | U-12b; the process kill of F-1 | as above |
 | 6 | Crashes, failing disks and the mistakes that must be found | `Mistake.java`; `StoreCrashRun.java` and `StoreFixture.java` in the tests | C-1 to C-10, C-18, C-20; I-1, I-3, I-6; M-1 to M-4, M-9 | as above |
 
-**Choices inside the design** (proposed), for the reviewers. DES-005 leaves them open. They go into DES-005 at its next change, and Outcome lists them:
+**A change of the design** between parts 3 and 4, on branch `cr-013-storage-design`. It is at the level of Design, as AGENTS.md asks for a protected area. It changes DES-005 and TST-005 only:
+
+| What | Where |
+|---|---|
+| `apply` gives up after 10 s without memory, so that `replication` can react | DES-005, Records in memory and Failure handling; TST-005 U-28 |
+| `writeState` still tries after the log failed, as DES-007 step 3 needs | DES-005, Writing to the log; TST-005 C-20 and I-1 |
+| The choices of parts 1 to 3 below, as built | DES-005, in the sections they belong to |
+
+Checked, unchanged: DES-007, whose step 3 now has what it needs, and whose queue handles the wait. DES-009, which uses the store through `replication`. The code for the first two rows comes with part 4, after the approval.
+
+**Choices inside the design** (proposed), for the reviewers. DES-005 leaves them open. They are in DES-005 since the change above:
 
 - `append` also takes the position of its first entry. TST-005 U-1 expects that a wrong one is refused, and the Operations table of DES-005 names no such input. The table gets it.
 - The limit of 3 MiB for one group counts the bytes on disk, with headers and tags.
@@ -153,13 +163,9 @@ Those of part 3:
 ## Open questions
 
 - (smari) Confirm the four parts with a merge request each (proposed).
-- (smari) Confirm that step 4 goes on while CR-012 waits for approval. The request does not name storage; this is how the agent read it.
 - (smari) F-1 with a power cut and S-4 need a Linux machine. Which one can be used?
-- (smari) Confirm the choices of part 1 above (proposed): the new input of `append`, what the 3 MiB count, the checked zeros, the fixed place of the checksum, the place of a tag, the directory sync after each deletion, the check before `append` returns, the plain `IOException`, the errors of `startFileAt`, what `close` throws and syncs, leftover files that stay, and pieces of 64 KiB.
-- (smari) Confirm the choices of part 2 above (proposed): the limit of 1 TiB, the order in which a block gets its name, written files that stay open, `NotOpened`, and pieces of 2 MiB.
-- (smari) Confirm the choices of part 3 above (proposed), above all what `apply` takes and how the state of `replication` comes to the store.
-- (smari) **Proposed change of DES-005, not built:** `apply` gives up with an `IOException` after 10 s without memory for memtables, so that `replication` can react. Today it waits without a limit, as approved, and only the log tells.
-- (smari) **Two approved designs contradict each other.** After a failed sync, DES-005 lets every later call of the log fail, `writeState` included. DES-007 step 3 needs `writeState` at that moment, to mark the replica as incomplete. The code follows DES-005 as written. The agent recommends that `writeState` still tries after the log failed, and fails only when its own write does. That changes DES-005 and case C-20, so it needs smari's word. No code calls it before step 8, `replication`.
+- (smari) Confirm the choices of parts 1 and 2 (proposed). They are in DES-005 now, so its approval covers them.
+- Settled on 2026-12-31 (Approvals): the choices of part 3; `apply` gives up after 10 s without memory; `writeState` still tries after the log failed. The texts are in DES-005 and TST-005, which are drafts until smari approves them. The code follows with part 4.
 
 ## Reviews
 
@@ -249,6 +255,7 @@ Those of part 3:
 
 | Stage | Items | Approved by | Date | How |
 |---|---|---|---|---|
+| development, part 3 | Its choices inside the design, and two changes of DES-005: `apply` gives up after 10 s without memory, and `writeState` still tries after the log failed | smari | 2026-12-31 | in conversation: "I accept all four recs, merged 20", answering a list that named them. The new texts of DES-005 and TST-005 are not approved by this |
 
 ## Hand-off
 
@@ -284,7 +291,7 @@ Those of part 3:
 
 To run a failed crash case again, use the command that the failure prints. It sets `ARTEMIS_CRASH` and runs `LogCrashTest.replay`.
 
-**For DES-005 at its next change:** the choices under Implementation plan, that a file which a cut left without entries is deleted at once, and that the oldest file may then begin after a newer one. A full disk also ends the log when it hits `writeState`, because the Operations table knows no other error there.
+**In DES-005 since its change of 2026-12-31:** the choices under Implementation plan, that a file which a cut left without entries is deleted at once, and that the oldest file may then begin after a newer one. A full disk also ends the log when it hits `writeState`, because the Operations table knows no other error there.
 
 **Part 2, segments and memory,** on branch `cr-013-storage-segments`.
 

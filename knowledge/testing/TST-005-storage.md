@@ -2,7 +2,7 @@
 id: TST-005
 type: test-spec
 title: Storage — test specification
-status: approved
+status: draft
 owner: smari
 created: 2026-12-18
 links:
@@ -97,7 +97,7 @@ Unit cases run against the model `Disk` of the crash simulator unless they say o
 | U-27b | Reused blocks | A block given to another file between a reader's look-up and its hold, and between its hold and its read of the name; 32 threads reading through a cache of 4 blocks while blocks are given away, on x86 and on ARM, each block's bytes naming their file and block; a read that fails after a claim | A hold on a claimed block fails and the reader looks up again; a reader that sees another name lets go and looks up again; no reader ever gets another file's bytes. After a failed read the block is free again and the waiters get the checked error. Until CI has ARM, the case runs on x86 and the ARM run is reported as not done |
 | U-27c | Memtable pieces | A piece handed out again while a broken reader still points into it, forced in a test | The check finds it: an internal error and a log line (ADR-004) |
 | U-27a | Cache of log entries | Followers nearly up to date read from memory; others from files | Hits and misses of the log-entry cache counted |
-| U-28 | Memory | Memtables that fill the supply; the log entries kept in memory, 8 MiB for each shard | `apply` waits for a flush instead of passing the supply; the shares follow DES-005 |
+| U-28 | Memory | Memtables that fill the supply; the log entries kept in memory, 8 MiB for each shard | `apply` waits for a flush instead of passing the supply. Without one it gives up after 10 s with `IOException`, before the entry, and the same call succeeds once there is memory. The shares follow DES-005 |
 | U-29 | Open files | 4,001 files in use | The least recently used is closed and opened again when needed |
 | U-30 | Check in the background | Damage in a block that no request reads | Found within one pass, read past the cache, at no more than 20 MiB per second |
 
@@ -149,7 +149,7 @@ Each crash point of DES-005 is a case. The crash simulator stops the program the
 | C-17 | `clear`: before and after its manifest | The old store or an empty one; numbers above the highest found |
 | C-18 | `writeState`, any manifest: before and after the rename, before the directory sync; and a rename or directory sync that fails | The old or the new version, each complete; a failed rename or directory sync of a manifest gives `LogFailed` |
 | C-19 | `deleteReplica`, a file that cannot be deleted | The replica gone at the next start; the file retried from `trash/` |
-| C-20 | A failed sync of the log | `LogFailed` for this and every later call; no sync tried again |
+| C-20 | A failed sync of the log, then `writeState`, which succeeds, or fails and is called again | `LogFailed` for this and every later call, except `writeState`; no sync of the log tried again. After a crash, `state` has the new content when `writeState` returned, and otherwise the old or the new one |
 
 For every case: each entry confirmed as durable is there, nothing is there in part, the report fits, and records and counts equal those of a replica that did not crash.
 
@@ -183,7 +183,7 @@ It replaces `Disk` with a model in memory that records every write, sync, creati
 
 | Case | Components or systems | Checks | Expected |
 |---|---|---|---|
-| I-1 | Failing disk | On a settable clock, `Disk` fails each read, write, sync, rename, deletion, link and opening once, then three times in a row | The table of Failure handling holds. A read is tried again after 100 ms, and a second failure is damage. A segment write is retried after 10 s and fails with `IOException` after three. A failed log write or sync gives `LogFailed` for good |
+| I-1 | Failing disk | On a settable clock, `Disk` fails each read, write, sync, rename, deletion, link and opening once, then three times in a row | The table of Failure handling holds. A read is tried again after 100 ms, and a second failure is damage. A segment write is retried after 10 s and fails with `IOException` after three. A failed log write or sync gives `LogFailed` for good, except from `writeState` |
 | I-2 | Too many open files or memory short | Opening fails for those reasons during `apply` | Not damage: `apply` stops before the entry, the applied position stays, `IOException`; `apply` repeated after 100 ms succeeds |
 | I-3 | Counts after a crash | Puts, replacements and deletes between any two steps of a compaction, flush and split, then a crash and the log applied again | Records and counts equal those of a replica that did not crash |
 | I-4 | Storage checker | `python tools/storage-model/storage_model.py`, every case one at a time, one core, about 2 GB | Exit code 0: no failure in `entries`, `views`, `split` and `refill`, and a failure found in each of the nine `broken-...` cases. Run by hand after every change to flush, compaction, split or refill, and in CI once it exists |

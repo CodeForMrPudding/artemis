@@ -2,7 +2,7 @@
 id: DES-005
 type: design
 title: Storage
-status: approved
+status: draft
 owner: smari
 created: 2026-12-17
 links:
@@ -116,19 +116,21 @@ flowchart LR
 
 | Operation | Input | Result | Errors |
 |---|---|---|---|
-| `append` | Entries with term and type, commit position, sync at once or not | Position of the last one | `DiskFull`, `LogFailed` |
-| `sync` | — | Position up to which the log is durable | `LogFailed` |
+| `append` | Position of the first entry, entries with term and type, commit position, sync at once or not | Position of the last one | `DiskFull`, `LogFailed`, `IOException` |
+| `sync` | — | Position up to which the log is durable | `LogFailed`, `IOException` |
 | `read` | First position, largest number of bytes | Entries with their terms | `Damaged`, `NoLongerKept` |
-| `startFileAt` | Position | — ; everything from this position on is cut off | `LogFailed` |
+| `startFileAt` | Position | — ; everything from this position on is cut off | `LogFailed`; `Damaged`, `NoLongerKept`, `IOException`, and then nothing is cut |
 | `notNeededBefore` | Position | — | — |
-| `readState`, `writeState` | —; the new content | The content of `state`; —, once it is synced | `Damaged`; `LogFailed` |
+| `readState`, `writeState` | —; the new content | The content of `state`; —, once it is synced | `Damaged`, `LogFailed`; `LogFailed` only when this write fails, `IOException` |
+| `close` | — | —, once everything is synced | `LogFailed`, also when a write or sync failed earlier |
 
 **`ShardStore`**
 
 | Operation | Input | Result | Errors |
 |---|---|---|---|
 | `check` | Bytes of an entry | Nothing. The entry follows DES-013, and its kind and dimension fit this shard | `CorruptRecordException` |
-| `apply` | Committed entries in order | New applied position | `Damaged`, `IOException` |
+| `start` | — | —; files left over from a crash are deleted | `IOException` |
+| `apply` | Committed entries in order, as `replication` read them | New applied position | `Damaged`, `IOException` |
 | `view` | — | `ShardView`, to be closed | `Damaged` |
 | `storedSize` | Hash and key | Size of the record that is there, or 0 | `Damaged` |
 | `usage` | Range of `order` | Records and bytes in it; for the whole shard also bytes on disk | `Damaged` |
@@ -158,6 +160,12 @@ The names without `Exception` in these tables are checked exceptions too, and ex
 
 **What `replication` provides:** when a manifest is written, the store asks for the replica's own state at the flushed position. This is the newest set of replicas, the epochs, the splits and the allowance (DES-007), and for the cluster records the records themselves (DES-009). The store keeps it as bytes it does not read, up to 64 MiB (proposed).
 
+**What `apply` takes:** for each entry its position, and one of three things: a record, a new lower end of the range, or nothing. The store does not know the types of entries, so `replication` reads the entries. After a start it also reads the log from the flushed position on.
+
+An entry that changes the state of `replication` brings a way to ask for that state. The store keeps it with the position, and asks when it writes the manifest. The state therefore always belongs to the flushed position, whichever thread runs the flush.
+
+**An `IOException` of the log that is not one of the named errors** means that a file could not be opened or made. Nothing was written, and the same call may be tried again.
+
 ## The log
 
 ### Log files
@@ -170,7 +178,7 @@ A log file has a fixed size. It is filled with zeros and synced before its first
 | Other pages | Groups |
 | Last page | Number of the next file, and a checksum, both in the first sector. Written once that file exists |
 
-A **group** holds all entries that one call to `append` writes. It starts at a new page, so no page is written again after its sync. It is at most 3 MiB in size (proposed). One batch of DES-007 and one largest entry need at most 2.2 MiB.
+A **group** holds all entries that one call to `append` writes. It starts at a new page, so no page is written again after its sync. It is at most 3 MiB on disk, with headers and tags (proposed). One batch of DES-007 and one largest entry need at most 2.2 MiB.
 
 | Part of a group | Bytes | Content |
 |---|---|---|
@@ -182,6 +190,8 @@ A **group** holds all entries that one call to `append` writes. It starts at a n
 - **Synced position:** the position up to which the log was already durable when the group was written.
 - **Commit position:** the last position the replica knew to be committed.
 - **Checksums** are CRC32C. The group header has one of its own, so its positions can be trusted also when the group is incomplete. Each entry has one too. They include the shard, the file number and the position, so a page that the disk put in the wrong place does not pass.
+- **Bytes without data** in the pages of a group are zeros, and they are checked. A tag must also fit its place.
+- **The checksum** of a first page, of `state`, of the manifest and of a block file's header stands at the same place in every version. A damaged version number is then damage, and not an unknown version.
 - **A closing group** has no entries. It is written and synced once, when nothing was appended for 1 s (proposed). It records the last synced and commit positions.
 
 **File sizes.** The first file of a replica has 256 KiB, and each next one twice as much, up to 64 MiB (proposed). When a group does not fit, the new file has at least twice the size of the group. A node with many shards that are hardly used therefore stays small. A start begins with 256 KiB again, and so does the first flush after 10 minutes without a full memtable. The old file can then be deleted, so a quiet shard keeps no large log. The next file is prepared in the background once half of the current one is used (proposed).
@@ -192,7 +202,7 @@ A **group** holds all entries that one call to `append` writes. It starts at a n
 2. Under `per-write`, `replication` calls `sync` before it confirms the entries. All entries written before the call are covered.
 3. Under `interval`, `append` is enough for a confirmation. The data is then in the memory of the operating system and survives the end of the process.
    - The log is synced in the background. The next sync starts half an interval after the last one began (proposed).
-   - While an earlier write has waited longer than the interval, `append` waits too. A power loss therefore loses at most one interval of confirmed writes (REQ-009 AC7).
+   - While an earlier write has waited longer than the interval, `append` waits too. It checks this again just before it returns. A power loss therefore loses at most one interval of confirmed writes (REQ-009 AC7).
 4. Entries that must be synced at once (DES-007) are synced before `append` returns, under both policies.
 
 **A new file** starts when the next group does not fit:
@@ -201,9 +211,11 @@ A **group** holds all entries that one call to `append` writes. It starts at a n
 2. The first page of the prepared file is written and synced. The file is renamed to its number, and the directory is synced.
 3. The last page of the old file gets the number of the new one and is synced. Only then is the first group in the new file confirmed.
 
-**Cutting the log.** After `startFileAt`, the next `append` starts a new file in the same way. Its first position is the one from which on the log is replaced. Nothing is overwritten. Older files still contain the replaced entries, and the rule in the next section ignores them. The cut takes effect with the rename, so a crash leaves the log either uncut or cut.
+**Cutting the log.** After `startFileAt`, the next `append` starts a new file in the same way. Its first position is the one from which on the log is replaced. Nothing is overwritten. Older files still contain the replaced entries, and the rule in the next section ignores them. The cut takes effect with the rename, so a crash leaves the log either uncut or cut. A file that the cut left without entries is deleted at once. The oldest file may then begin after a newer one.
 
 **A failed write or sync** ends the use of this log. Every later call fails with `LogFailed`, and `replication` follows step 3 of DES-007. The sync is never tried again, because the operating system may have dropped the data.
+
+**`writeState` is the exception.** DES-007 writes the mark of the replica at exactly that moment, so `writeState` still tries. It writes and syncs a whole new file, and reuses nothing of an earlier try. It fails with `LogFailed` only when its own write, sync, rename or directory sync does. The old or the new content is then on disk, and a later call may try again. A failed `writeState` ends the use of the log too, also when the disk is full.
 
 ### Telling an interrupted write from damage
 
@@ -233,9 +245,9 @@ If damage looks like an interruption, the replica still counts as incomplete (DE
 
 ### Keeping the log
 
-A log file is deleted when all its entries are at or before the flushed position, and `replication` no longer needs them. `notNeededBefore` tells the latter. When the kept files of a replica pass 1 GiB, the second condition no longer applies (ADR-016). The oldest file always goes first, and the newest is never deleted.
+A log file is deleted when all its entries are at or before the flushed position, and `replication` no longer needs them. `notNeededBefore` tells the latter. When the kept files of a replica pass 1 GiB, the second condition no longer applies (ADR-016). The oldest file always goes first, and the newest is never deleted. The directory is synced after each deletion. Otherwise a power loss could bring back an older file without the next one, which looks like a missing file.
 
-The last entries of each log also stay in memory, up to 8 MiB for each shard (proposed) and a limit for the node (see Memory). Followers that are nearly up to date get them from there.
+The last entries of each log also stay in memory, up to 8 MiB for each shard (proposed) and a limit for the node (see Memory). Followers that are nearly up to date get them from there. They lie off the Java heap (ADR-004), in pieces of 64 KiB (proposed). A shard that gets no piece drops its own oldest entries.
 
 ## Records in memory
 
@@ -243,9 +255,10 @@ A **memtable** holds the records of the newest entries. It is a skip list in off
 
 - Memory comes in pieces of 2 MiB (proposed) from a fixed supply for the node. A piece returns to the supply when the last reader of its memtable is done. That rule is the guard. Each piece also names its memtable, as a check for faults: a reader that reaches a piece of another memtable stops with an internal error, and the node logs it (ADR-004). Nothing is cleared, because a reader only reaches records that were written completely.
 - Each record lies so that its vector starts at a multiple of 64 bytes.
-- A memtable is closed for writing and flushed at 64 MiB (ADR-003), which is 32 pieces. Everything counts: records, the links of the skip list, and 24 bytes for each row that is marked as gone.
+- A memtable is closed for writing and flushed at 64 MiB (ADR-003), which is 32 pieces. Everything counts: records, the links of the skip list, and 24 bytes for each row that is marked as gone. The marks lie in the memtable that is the newest when they are made. The first mark also takes a table of 512 KiB.
 - It is also flushed 10 minutes after its first entry (proposed), and before a split or snapshot. A shard whose entries are not records, such as the cluster records, is flushed after 64 MiB of log (proposed).
-- When three quarters of the node's supply are used (proposed), the largest memtable of the node is flushed. When none is left, `apply` waits. Waiting writes then fill the queue of DES-007, whose limit refuses new ones.
+- When three quarters of the node's supply are used (proposed), the largest memtable of the node is flushed. When it cannot be flushed, the next largest one is, so one broken shard stops no other.
+- When none is left, `apply` waits for a flush, for at most 10 s. Then it stops before the entry with an `IOException`, and the applied position stays. `replication` repeats `apply`, as after every such error (Failure handling). Meanwhile, waiting writes fill the queue of DES-007, whose limit refuses new ones.
 
 ### Applying entries
 
@@ -259,7 +272,7 @@ Each record in a memtable or segment is visible from the position that wrote it.
    Then it tells `index` what the entry added and made gone (Work for the index), so the rows are there before readers see the position.
 6. It publishes the new applied position. Readers see the entry from then on. The position and the links of the skip list are written with release and read with acquire semantics. A reader therefore never reaches a record that is written only in part.
 
-Before a batch is applied, the blocks that its lookups need are read together. Replacing a record needs its key from `records`, and one read after the other would be too slow.
+Before a batch is applied, the blocks that its lookups need are read together. Replacing a record needs its key from `records`, and one read after the other would be too slow. At most 8 helpers of a shard do this (proposed), because each keeps the keys of its batch in memory.
 
 There are no markers for deleted keys on disk. The mark on the old row is enough, and it is written with the next manifest. Until then, the log repeats it after a crash.
 
@@ -278,6 +291,8 @@ Segment files are written once and never changed. All of them have the same form
 | List at the end | One CRC32C checksum for each block. It includes the file id and the number of the block, so a block of another file or place does not pass |
 
 Encryption at rest (REQ-023) will need more data for each block. It gets a new format version with room in the list at the end.
+
+A block file holds at most 1 TiB (proposed), so the list that opening it reads has a limit too.
 
 | File | Content |
 |---|---|
@@ -301,8 +316,8 @@ The manifest says which files belong to the replica. Everything else in `segment
 | Flushed position and its term | What the segments contain |
 | Records, bytes | The counts at the flushed position |
 | State of `replication` | Bytes that the store does not read |
-| For each segment | Its number, number of rows, the files with size and checksum, and one bit for each row that is gone |
-| Next segment number | Numbers are never used twice |
+| For each segment | Its number, number of rows, the files with size and the checksum of their header, and one bit for each row that is gone. The header covers the list of all other checksums |
+| Next segment number | Numbers are never used twice. Each try of a flush takes a new one |
 | First log file | Older log files do not belong to the replica any more. Only a snapshot or `clear` changes it |
 
 **A manifest always describes the shard at its flushed position F, whoever writes it.** Bits, counts and the state of `replication` are those at F. Marks with a later position stay in memory only, because the log repeats them after a crash.
@@ -311,7 +326,7 @@ The manifest says which files belong to the replica. Everything else in `segment
 - Compaction keeps F, the counts and the state of the manifest before. Compaction takes over that manifest's bits under the new row numbers.
 - Without this rule, a crash would apply an entry again whose mark is already on disk. The old size would not be subtracted, and this replica would count more than the others.
 
-All changes run one after another: flush, compaction, split, snapshot and `clear`. Before the last two, the background work of the replica stops. Each change writes a complete new manifest. With 10 million rows the bits take 1.25 MB.
+All changes run one after another: flush, compaction, split, snapshot and `clear`. Before the last two, the background work of the replica stops. Each change writes a complete new manifest. With 10 million rows the bits take 1.25 MB. A change whose manifest would pass a limit (Snapshots) fails before it is written, because the next start could not read it.
 
 ### Flush
 
@@ -353,6 +368,8 @@ The third rule is what meets REQ-002 AC11. Without it, a shard that lost half it
 | `applied` | Shard, position, each record the entry added as a `RecordView`, each key whose record it made gone | Nothing. It runs on the applying thread, before the position is published (step 6) |
 | `opened`, `closed` | Shard and its first view; shard | Nothing. `index` builds or drops the shard's index (DES-004) |
 | `checkpointFile` | Shard | A `BlockFileWriter` for a new checkpoint, and a way to replace the old one with it, synced and renamed |
+
+`index` is not told of audit events that leave by age, since it has no graph for them.
 
 `applied` must not fail: `index` handles its own errors and reports them. Its work is a few microseconds for each record, mostly the code (ADR-022). Segments hold no files of `index`; flush and compaction never wait for it (ADR-021).
 
@@ -404,13 +421,13 @@ Not included are the Java heap and the writes that wait, up to 64 MiB for each b
   2. It holds the block: it adds 1 to the holds by compare-and-set, which fails while the block is claimed. On failure it looks up again.
   3. It reads the block's name with acquire ordering. When the name is not the one it asked for, it lets go and looks up again.
   4. It reads the bytes, then lets go: it subtracts 1 with release ordering.
-- **Giving a block to another file.** The cache claims a block whose holds are 0, by compare-and-set, and removes it from the table. It reads the new data, checks its checksum and writes the new name. Then it sets the state to 0 with release ordering and puts it in the table. A read that fails, or a checksum that does not match, sets the name to none and the state to 0, and leaves the block out of the table. The readers that waited for it get the checked error after the one retry of "A read fails", and the cache counts it. A reader that held the block before the claim is done; one that holds it after sees the new name. So a block never hands an old reader another file's bytes (ADR-004). It holds at most 8 blocks at a time (proposed).
+- **Giving a block to another file.** The cache claims a block whose holds are 0, by compare-and-set, and removes it from the table. It reads the new data, checks its checksum and writes the new name. It then holds the block itself, until the table names it. So nobody can claim it in between. A read that fails, or a checksum that does not match, sets the name to none and the state to 0, and leaves the block out of the table. The readers that waited for it get the checked error after the one retry of "A read fails", and the cache counts it. A reader that held the block before the claim is done; one that holds it after sees the new name. So a block never hands an old reader another file's bytes (ADR-004). It holds at most 8 blocks at a time (proposed).
 - The key of a block is the file id and its number. After a split, both shards therefore share the blocks in memory.
 - A block that is not there is read and its checksum is verified. Others that want the same block wait for that one read.
 - When the cache is full, a block that was not used for the longest time gives way. This is approximate: each block has a "recently used" flag, and a pointer goes round and clears the flags. A block that is held never gives way. When all are held, a reader waits up to its deadline and then gets `Overloaded`.
 - A scan can ask for the next blocks in advance, up to 1 MiB in one read (proposed).
 
-**Open files:** at most 4,000 files are open at a time, log files included (proposed). The one not used for the longest time is closed, and opened again when needed.
+**Open files:** at most 4,000 files are open at a time, log files included (proposed). The one not used for the longest time is closed, and opened again when needed. A file that is being written stays open until its user closes it, because closing it could hide a failed write. When no file can be opened, the read fails with `NotOpened`, an `IOException` and not damage.
 
 **Cache hit rates** (REQ-015 AC1) exist for two caches: the block cache, by type of file, and the last log entries in memory. DES-011 names the metrics, `artemis_cache_requests_total` and `artemis_cache_bytes`.
 
@@ -430,7 +447,7 @@ Not included are the Java heap and the writes that wait, up to 64 MiB for each b
 | `Damaged` | File and offset, and whether the log, the segments or the manifest are affected |
 
 4. `replication` writes its mark, if one is needed. It calls `sync` for the whole log and records its sync policy. Then it calls `startFileAt` with the position after the last usable entry. Each start therefore uses a new log file, with a higher number than any file that is there. The file is made with the first `append`, so a shard without writes costs nothing at a start.
-5. The store deletes leftovers and applies the log from the flushed position to the recorded commit position.
+5. `start` deletes leftovers, and the log is applied from the flushed position to the recorded commit position. A leftover that cannot be deleted stays until the next start. Only a log file of a manifest that was never written stops the log, because the next manifest would bring it back.
 
 With damage, step 5 does not happen. `replication` calls `clear` only once a leader is ready to fill the replica again (DES-007 step 5). Without one nothing is deleted, so the files stay for a later attempt to rescue data by hand.
 
@@ -529,11 +546,11 @@ Each file is read completely and checked once in 7 days, at no more than 20 MiB 
 | A read fails | Tries once more after 100 ms (proposed). A second failure counts as damage of that file | `Damaged` |
 | A file cannot be opened because too many are open, or memory is short | Nothing is wrong with the data, so this is not damage. `apply` stops before the entry, and the applied position stays | `IOException`. `query` tries another replica, and `replication` repeats `apply` after 100 ms (proposed) |
 | Damaged manifest or log | Reports it at the start | `Damaged` in the report |
-| Write or sync of the log fails | Ends the use of this log | `LogFailed` |
+| Write or sync of the log fails | Ends the use of this log. Only `writeState` still tries | `LogFailed` |
 | Write or sync of a segment or a temporary file fails | Deletes the new files and tries again after 10 s (proposed). Nothing depends on them yet | Nothing. After three failures in a row (proposed), `IOException` |
 | Rename of a manifest, or the sync of its directory, fails | The state on disk is unknown, so this counts as a failed sync | `LogFailed` |
 | A file cannot be deleted | Moves it to `trash/`, and tries again each minute (proposed) and at the next start | Nothing |
-| No memory for memtables | `apply` waits for a flush | Nothing; writes slow down |
+| No memory for memtables | `apply` waits for a flush, for at most 10 s. Then it stops before the entry, and the applied position stays. The log of the node says so | Writes slow down; after 10 s `IOException`, and `replication` repeats `apply` after 100 ms (proposed) |
 | Another process uses the directory | The node does not start | `DataDirectoryInUse` |
 
 **A crash between two steps:**
