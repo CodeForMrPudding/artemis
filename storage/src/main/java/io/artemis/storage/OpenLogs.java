@@ -11,8 +11,8 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
  * The newest log of each replica on this node, which alone may write the replica's file {@code state}. It tells
- * {@code replication} of each one that failed or whose replica is damaged, and ends the calls that open or replace one when the storage closes.
- * Safe for any number of threads.
+ * {@code replication} of each one that failed or whose replica is damaged. When the storage closes, it ends the calls
+ * that open or replace one. Safe for any number of threads.
  */
 final class OpenLogs {
 

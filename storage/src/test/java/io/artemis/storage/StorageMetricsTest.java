@@ -16,7 +16,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** TST-013 U-1, REQ-013 AC1: the metrics of the storage have the names, labels and values of DES-011. */
+/**
+ * REQ-015 AC1, the part of TST-011 F-1 for this module: the metrics of the storage have the names, labels and values
+ * of DES-011.
+ */
 class StorageMetricsTest {
 
     private static final long SECOND_NANOS = 1_000_000_000L;

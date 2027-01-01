@@ -8,8 +8,8 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
  * Memory in which the logs of a node build their groups. A large group in new memory costs more time for that memory
- * than for its checksums, so a few pieces are used again. A small group, and one that finds no piece free or is too large
- * for it, takes memory of its own. Safe for several threads.
+ * than for its checksums, so a few pieces are used again. A group takes memory of its own when it is small, when it is
+ * too large for a piece, or when no piece is free. Safe for several threads.
  */
 final class GroupMemory {
 
