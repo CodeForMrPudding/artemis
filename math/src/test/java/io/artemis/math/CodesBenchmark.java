@@ -21,7 +21,7 @@ class CodesBenchmark {
 
     @Test
     void codesThePlainVersionAndTheFallback() {
-        // TST-003 P-2
+        // TST-003 P-2, REQ-021 AC2
         Random random = new Random(2);
         float[] q = TestData.vector(0, N, random);
         float[] stored = new float[N * CACHED];

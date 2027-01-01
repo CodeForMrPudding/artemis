@@ -88,6 +88,9 @@ class SmallSquaresTest {
             float[] one = new float[n];
             one[n - 1] = Math.nextUp(0x1p-50f);
             check(one, new float[n], "one difference just above the limit");
+            Kernels kernels = TestData.kernelsWith(new Kernel256());
+            kernels.score(PreparedQuery.of(Metric.L2, one), TestData.segment(new float[n]), 0, 0.0);
+            assertEquals(0, kernels.fallbacks(), "it stays in float32, n=" + n);
         }
         // 4,096 squares of 2⁻¹¹² add up to 2⁻¹⁰⁰: each difference is a little over 2⁻⁵⁶.
         float[] many = new float[4_096];

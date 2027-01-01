@@ -52,7 +52,6 @@ class ScaledQueryTest {
             assertEquals(Float.floatToRawIntBits(expected[i]), Float.floatToRawIntBits(query.scaled()[i]), "component " + i);
             assertEquals(q[i], query.values()[i], "the query itself stays");
         }
-        assertTrue(0x1p24f * Float.MIN_VALUE >= Float.MIN_NORMAL, "no product is too small");
         // The smallest float32 as stored component counts, and the dropped components add nothing.
         float[] stored = {0f, Float.MIN_VALUE, 0f, 1f, 0f, 1f, 1f, 1f};
         for (Kernel kernel : new Kernel[]{Kernel.PLAIN, new Kernel512(), new Kernel256(), new Kernel128()}) {
@@ -95,6 +94,10 @@ class ScaledQueryTest {
                     : TestData.extremePair(random, n);
             if (Magnitude.of(v[0]) == 0 || Magnitude.of(v[1]) == 0) {
                 continue;
+            }
+            for (float c : PreparedQuery.of(Metric.DOT, v[0]).scaled()) {
+                // So no product with a stored component is below the smallest normal float32, except 0.
+                assertTrue(c == 0 || Math.abs(c) >= 0x1p24f, "scaled component " + c);
             }
             double dot = score(Kernel.PLAIN, Metric.DOT, v[0], v[1]);
             for (Kernel kernel : kernels) {

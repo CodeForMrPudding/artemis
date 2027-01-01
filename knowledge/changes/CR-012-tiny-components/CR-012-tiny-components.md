@@ -181,11 +181,13 @@ S-2 needs exact searches and a deadline, so it runs with `index`, step 5 of PLAN
 | 4 | pre-development | requirement-fit, reliability | D4-1, D4-2: no case showed that `l2` is fused, and none had many small terms near the limit | ADR-014; DES-003 | advisory | Fixed after the round: U-22 has a pair worked out by hand, and 4,096 equal differences |
 | 4 | pre-development | architecture-standards, reliability | D4-3, D4-4: the float64 fallback could be read as fused too; `KnownAnswersTest` was missing in the plan | ADR-014; DES-003 | advisory | Fixed after the round |
 | 4 | pre-development | requirement-fit, reliability, architecture-standards | D4-5 to D4-10: when the subtraction is exact; what the warning rests on; the figures at 10⁻³⁰, in two places; three texts that did not know the warning or the new section; the date of older errors | lens checklist; DES-003 | advisory | Fixed after the round |
-
 | 1 | development | requirement-fit | E1-1: the question about P-5 named a quiet machine of CR-014, which does not exist | CR-014; lens checklist, invented facts | blocking | Fixed: the question offers only choices that exist |
 | 1 | development | requirement-fit | E1-2 to E1-5: no hand-off for P-5; its cause stated as a fact; no figures for slow cores; differences from DES-003 not named | AGENTS.md; STD-001; DES-003 | advisory | Fixed |
 | 1 | development | architecture-standards | E1-6, E1-7, E1-10: `Scratch` in no `links.code`; tests that did not cite their case; a comment without P-5 | AGENTS.md; STD-003 | advisory | Fixed: `Scratch` is in REQ-005 |
 | 1 | development | security, reliability | E1-8, E1-9: nothing checked for other warnings beside the new one; no short vector after a long one | TST-003 S-3, U-1 | advisory | Fixed |
+| 2 | development | all | Passed, no blocking finding. E1-1 to E1-10 verified; E1-2 and E1-5 in part, see E2-1 | | | |
+| 2 | development | requirement-fit, architecture-standards | E2-1 to E2-4: the hand-off without its branch; the division of `cosine` missing for DES-003; a split table; a sentence on the budgets wider than the evidence | STD-001; DES-003, The scaled query | advisory | Fixed after the round |
+| 2 | development | architecture-standards, reliability | E2-5 to E2-7: a criterion not cited; a pair of U-22 that could pass in float64; a check of U-21 that could not fail | STD-003; TST-003 U-21, U-22 | advisory | Fixed after the round |
 
 ## Approvals
 
@@ -203,7 +205,7 @@ Round 4 passed on 2026-12-31.
 
 smari approved the four items on 2026-12-31 and merged pull request #17, so development has started.
 
-Handed to smari on 2026-12-31 for one decision: P-5 does not pass in every run, and two remedies did not help (Outcome). The question is under Open questions.
+Handed to smari on 2026-12-31 for one decision: P-5 does not pass in every run, and two remedies did not help (Outcome). The question is under Open questions. The branch is `cr-012-tiny-components-development`, and no review finding is open.
 
 ## Outcome
 
@@ -249,7 +251,7 @@ P-3 passes too: the start took 41 to 42 ms of 100, and the check 17 to 18 µs of
 - The cause is probably not the code. That is inferred, not shown. In three processes with 20 rounds for each row, the median of a round was 50 to 65 ns in most rounds, and the compiler had finished before. The slowest 5% rose in bursts of three to five rounds in a row. One round takes only about 8 ms, so one burst covers most of the five.
 - Two remedies were tried and dropped. Keeping to one thread of each core did not prevent misses. A pause of 100 ms between the rounds made them more frequent: 38 of 50 rows, against 18 of 50.
 
-Before this CR these rows took 2,400 to 4,900 ns on a fast core. So the aim of 2 µs is reached with a wide margin, except in the accepted case. Only the budget of 80 ns is not met in every run.
+Before this CR these rows took 2,400 to 4,900 ns on a fast core. So the aim of 2 µs is reached with a wide margin, except in the accepted case. In the three runs of the final code only P-5 missed a budget, in one of them.
 
 **On slow cores,** the final code, three processes, the median of the medians of five rounds:
 
@@ -264,4 +266,5 @@ At p95 they took 116 to 271 ns, `l2` in float32 up to 531, and in float64 up to 
 
 - The fallback is faster than its tables say.
 - The accepted case took 2,544 to 2,782 ns at p95 in the three final runs, and up to 4,977 ns in earlier ones. DES-003 says 2.4 to 2.6 µs, from medians.
+- Under `cosine` the sum is divided by the magnitude of the scaled query, and not multiplied by 2⁻ᵏ first. The bits are the same.
 - Each thread keeps two more arrays for the fallback, 4 KiB together.
