@@ -190,6 +190,7 @@ class StorageTest {
         assertThrows(IllegalStateException.class, () -> whole.store().split(2, AppliedEntry.nothing(1, 10), 5,
                 new SecondReplica(9, 1, new byte[]{2}, new byte[0], ShardIndex.NONE)));
         assertThrows(IllegalStateException.class, target::finish);
+        target.close(); // It leaves what arrived to the next start.
         assertEquals(steps, node.model().steps().size(), "nothing was written");
         assertEquals(0, node.model().openFiles());
     }
