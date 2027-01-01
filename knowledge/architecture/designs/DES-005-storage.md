@@ -2,7 +2,7 @@
 id: DES-005
 type: design
 title: Storage
-status: draft
+status: proposed
 owner: smari
 created: 2026-12-17
 links:
@@ -168,7 +168,7 @@ The names without `Exception` in these tables are checked exceptions too, and ex
 
 **What `apply` takes:** for each entry its position, its term and its size in the log. With them comes one of three things: a record, a new lower end of the range, or nothing.
 
- The store does not know the types of entries, so `replication` reads the entries. After a start it also reads the log from the flushed position on.
+The store does not know the types of entries, so `replication` reads the entries. After a start it also reads the log from the flushed position on.
 
 An entry that changes the state of `replication` brings a way to ask for that state. The store keeps it with the position, and asks when it writes the manifest.
 
@@ -178,9 +178,11 @@ It may ask from any thread and more than once. The answer must be the same each 
 
 `close` is the exception, because it closes the files whatever happens. After any error from it, the log is not known to be synced, and a second call does nothing.
 
-**After `close`,** `readState` and `writeState` can still be used, because they need no file of the log. `replication` can therefore write its mark also when `close` failed.
+**After `close`,** `readState` and `writeState` can still be used, because they need no file of the log. On a failed log, `readState` gives `LogFailed` as before, and `writeState` still tries. `replication` can therefore write its mark also when `close` failed.
 
-**A clean stop** has this order (DES-001, DES-007 step 2): `sync`, then `writeState` with the end of the run, then `close`. Nothing is left to sync then. If `close` fails all the same, the mark that `replication` writes takes the clean stop back. For a damaged log no clean stop is recorded, and its `close` syncs nothing.
+**A clean stop** has this order (DES-001, DES-007 step 2): `sync`, then `writeState` with the end of the run, then `close`. Nothing is left to sync then. For a damaged log no clean stop is recorded, and its `close` syncs nothing.
+
+If that `close` gives `LogFailed` all the same, `replication` marks the replica `damaged`, as after every failed sync. This takes the clean stop back. Another `IOException` from it needs no mark, because the `sync` before it succeeded.
 
 ## The log
 
@@ -233,7 +235,7 @@ Older files still contain the replaced entries, and the rule in the next section
 
 A cut can leave a file without any entry that still counts. Such a file is not kept for `replication`. It is deleted when it is the oldest one and the flushed position has reached the last position before the cut.
 
-**A failed write or sync** ends the use of this log. Every later call of `append`, `sync`, `read`, `startFileAt`, `readState` and `close` fails with `LogFailed`, and `replication` follows step 3 of DES-007. The sync is never tried again, because the operating system may have dropped the data.
+**A failed write or sync** ends the use of this log. Every later call of `append`, `sync`, `read`, `startFileAt` and `readState` fails with `LogFailed`, and so does the first `close`. `replication` follows step 3 of DES-007. The sync is never tried again, because the operating system may have dropped the data.
 
 **`writeState` is the exception.** DES-007 writes the mark of the replica at exactly that moment, so `writeState` still tries. It writes and syncs a whole new file, and reuses nothing of an earlier try.
 
@@ -375,7 +377,9 @@ All changes run one after another: flush, compaction, split, snapshot and `clear
 5. The store changes over to the new segment between two applied entries. Marks made since step 1 have later positions than P. They move to the new in-memory tables.
 6. The memtable is released after its last reader. Log files that are no longer needed are deleted.
 
-One memtable can be flushed while the next one fills. When that is full too, `apply` waits for the flush. The limit of 10 s without memory does not apply here. This wait ends with the flush, or with an `IOException` after three failed ones (Failure handling).
+One memtable can be flushed while the next one fills. When that is full too, `apply` waits for the flush.
+
+The limit of 10 s without memory does not apply here. This wait ends with the flush, or with an `IOException` after three failed ones (Failure handling).
 
 ### Compaction
 
@@ -472,7 +476,9 @@ Not included are the Java heap and the writes that wait, up to 64 MiB for each b
 
 ## Opening a shard
 
-`openReplica` changes nothing on disk. It reads and reports, and `replication` then decides (DES-007 steps 1 and 2). When it ends with an error, it closes the log without a sync, because it wrote nothing. The next start syncs it.
+`openReplica` changes nothing on disk. It reads and reports, and `replication` then decides (DES-007 steps 1 and 2).
+
+When it ends with an error, it closes the log without a sync, because it wrote nothing. The next start syncs it.
 
 1. It reads the manifest, and checks the header and the size of each file it names.
 2. It reads the log from the flushed position, and checks it as described above.
@@ -485,7 +491,11 @@ Not included are the Java heap and the writes that wait, up to 64 MiB for each b
 | `Interrupted` | Position and term of the last usable entry |
 | `Damaged` | File and offset, and whether the log, the segments or the manifest are affected |
 
-4. `replication` writes its mark, if one is needed. With damage, it stops here: a damaged log refuses `append`, `sync`, `read` and `startFileAt` with `LogFailed`. Otherwise it calls `sync` for the whole log and records its sync policy. Then it calls `startFileAt` with the position after the last usable entry. Each start therefore uses a new log file, with a higher number than any file that is there. The file is made with the first `append`, so a shard without writes costs nothing at a start.
+4. `replication` writes its mark, if one is needed. With damage, it stops here: a damaged log refuses `append`, `sync`, `read` and `startFileAt` with `LogFailed`.
+
+   Otherwise it calls `sync` for the whole log and records its sync policy. Then it calls `startFileAt` with the position after the last usable entry.
+
+   Each start therefore uses a new log file, with a higher number than any file that is there. The file is made with the first `append`, so a shard without writes costs nothing at a start.
 5. `start` deletes `manifest.tmp`, and everything in `segments/` that the manifest does not name. The log is applied from the flushed position to the recorded commit position.
    - Leftover log files are deleted with the first new log file, and `state.tmp` by the next `writeState`.
    - For one that cannot be deleted, see Failure handling.

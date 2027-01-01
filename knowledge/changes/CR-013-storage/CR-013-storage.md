@@ -32,7 +32,7 @@ smari, 2026-12-31: "I want you to publish all the PRs till tokens run out. I wan
 
 ## Impact assessment
 
-Step 4 builds DES-005, which is approved, and implements the cases of TST-005. No requirement changes. At the start, DES-005 was to get one addition only, the position that `append` takes (Choices). If the code shows that DES-005 cannot work as written, the work stops there and goes back to pre-development (PIPE-002).
+Step 4 builds DES-005, which was approved at the start, and implements the cases of TST-005. No requirement changes. At the start, DES-005 was to get one addition only, the position that `append` takes (Choices). If the code shows that DES-005 cannot work as written, the work stops there and goes back to pre-development (PIPE-002).
 
 | Item | What changes |
 |---|---|
@@ -171,6 +171,7 @@ Those of part 3:
 - (smari) F-1 with a power cut and S-4 need a Linux machine. Which one can be used?
 - (smari) Confirm the choices of parts 1 and 2 (proposed). They are in DES-005 now, so its approval covers them.
 - (smari) Confirm the notice to `replication` when a log fails, `writeState` after `close`, and the closing of an opening that failed (proposed). They came out of the reviews of the design change, and DES-005 contains them.
+- (smari) The notice is an interface that `storage` declares and `replication` implements. ARCH-001 lists such interfaces. Should its table get the row at its next change (proposed)?
 - Settled on 2026-12-31 (Approvals): the choices of part 3; `apply` gives up after 10 s without memory; `writeState` still tries after the log failed. The texts are in DES-005 and TST-005, which are drafts until smari approves them. The code follows with part 4.
 
 ## Reviews
@@ -272,6 +273,9 @@ Those of part 3:
 | 3 | pre-development, change of the design | reliability, requirement-fit | D3-1: after a failed `close`, `replication` could not write its mark, because `writeState` was refused; the order of a clean stop was unclear | DES-007 steps 2 and 3; DES-001; ADR-016 | blocking | Fixed: `writeState` works after `close`; the order is named; TST-005 C-20b |
 | 3 | pre-development, change of the design | reliability, requirement-fit | D3-2: the second replica of a split had no notice | ADR-016 statement 3; DES-007 | blocking | Fixed: `Storage.open` gets one notice for all replicas |
 | 3 | pre-development, change of the design | reliability, requirement-fit, architecture-standards | D3-3 to D3-11: the notice is under Open questions; an opening that fails; more failures in the background; calls after a failure; what `apply` takes; a flush that `apply` runs itself; stale text in this CR; two long paragraphs | DES-005; TST-005; STD-001 | advisory | Fixed |
+| 4 | pre-development, change of the design | all | Passed, no blocking finding. D1-1 to D3-11 verified, but for long paragraphs and one stale sentence, see D4-6 and D4-7 | | | |
+| 4 | pre-development, change of the design | reliability, requirement-fit | D4-1 to D4-4: `readState` after `close`; a second `close`; a case for the slow flush of another thread; which mark a failed `close` needs | DES-007 steps 1 to 3; TST-005 | advisory | Fixed after the round |
+| 4 | pre-development, change of the design | architecture-standards | D4-5 to D4-7: the notice is not in the table of ARCH-001; long paragraphs; a stale sentence in this CR | ARCH-001; STD-001 | advisory | The first is an open question for smari. The others were fixed after the round |
 
 Rounds 2 and 3 ended with blocking findings, which would hand the stage to smari. smari's standing instruction of 2026-12-31 covers it: "If something fails fix it and run a review round on the proposed fix."
 
