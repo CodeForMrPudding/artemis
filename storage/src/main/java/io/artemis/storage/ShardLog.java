@@ -1,5 +1,7 @@
 package io.artemis.storage;
 
+import io.artemis.observability.RareLog;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -8,11 +10,13 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.LongSupplier;
 
@@ -53,6 +57,8 @@ public final class ShardLog implements AutoCloseable {
 
     private static final long NONE = Long.MIN_VALUE;
     private static final int READ_AHEAD = 64 << 10;
+    /** Each request may meet the same damage again. */
+    private static final Duration DAMAGE_LINES = Duration.ofMinutes(1);
 
     /** The last position written, and the open file it was written to; null until the first append. */
     private record Written(long position, Disk.File file) {
@@ -122,6 +128,10 @@ public final class ShardLog implements AutoCloseable {
     private volatile Throwable failure;
     /** Whether {@code replication} was told of the failure. */
     private final AtomicBoolean told = new AtomicBoolean();
+    /** The first damage that was met, and whether {@code replication} was told of it. */
+    private final AtomicReference<Damaged> damage = new AtomicReference<>();
+    private final AtomicBoolean toldOfDamage = new AtomicBoolean();
+    private final RareLog damageLines;
     private volatile boolean closed;
     /** Whether another log took its place, see {@link #replaceBy}. Set under all four locks. */
     private boolean replaced;
@@ -150,6 +160,7 @@ public final class ShardLog implements AutoCloseable {
         this.flushed = new AtomicLong(manifest.flushed());
         this.nextNumber = files.isEmpty() ? 0 : files.getLast().number() + 1;
         this.nextSize = settings.smallestFile();
+        this.damageLines = RareLog.every(DAMAGE_LINES, background::nanoTime);
     }
 
     // ---- Making and opening ----
@@ -346,10 +357,10 @@ public final class ShardLog implements AutoCloseable {
         Written before = written;
         long first = before.position() + 1;
         long last = before.position() + entries.size();
-        try (Arena arena = Arena.ofConfined()) {
+        try (GroupMemory.Lease memory = shared.memory().groups().take(size)) {
             LogFormat.GroupHeader header = new LogFormat.GroupHeader(type, entries.size(), first, durable, commit,
                     Math.toIntExact(size));
-            before.file().write(LogFormat.encodeGroup(arena, id, file.number(), group, header, entries), offset);
+            before.file().write(LogFormat.encodeGroup(memory, id, file.number(), group, header, entries), offset);
             for (int i = 0; i < entries.size(); i++) {
                 lastEntries.add(first + i, entries.get(i));
             }
@@ -862,6 +873,9 @@ public final class ShardLog implements AutoCloseable {
                 }
             } catch (Damaged | NoLongerKept e) {
                 if (cuts == before) {
+                    if (e instanceof Damaged damaged) {
+                        damageFound(damaged);
+                    }
                     throw e;
                 }
             }
@@ -932,6 +946,105 @@ public final class ShardLog implements AutoCloseable {
             end = Math.min(end, files.get(i).first() - 1);
         }
         return end;
+    }
+
+    // ---- Checking in the background ----
+
+    /** The bytes that the log files take on disk, without the empty file that is made ready for later entries. */
+    long diskBytes() {
+        return files.stream().mapToLong(LogFile::size).sum();
+    }
+
+    /**
+     * Reads the file {@code state} again and checks it. It waits for a write of that file, and a write waits for it:
+     * on Windows a file that is open could not be replaced.
+     *
+     * @return the bytes it read
+     */
+    long checkState() throws IOException {
+        syncing.lock();
+        try {
+            return closed || failure != null ? 0 : VersionedFile.HEADER + readStateFile().length;
+        } finally {
+            syncing.unlock();
+        }
+    }
+
+    /** What to read to check each log file again. The newest one is checked up to the last entry of this moment. */
+    List<BackgroundCheck.Part> checksOfFiles() {
+        writing.lock(); // Nobody is writing the last page of a file before the newest then.
+        try {
+            List<LogFile> now = files;
+            List<BackgroundCheck.Part> checks = new ArrayList<>();
+            for (LogFile file : now) {
+                checks.add(new CheckOfFile(file, file == now.getLast() ? written.position() : Long.MAX_VALUE));
+            }
+            return checks;
+        } finally {
+            writing.unlock();
+        }
+    }
+
+    /** Reads one log file again, group after group. What a cut left behind its last group is not looked at. */
+    private final class CheckOfFile implements BackgroundCheck.Part {
+
+        private final LogFile file;
+        /** The last position to check, or the largest number for a file that is full. */
+        private final long last;
+        private int group;
+        private long at;
+        private long position;
+        private boolean done;
+
+        CheckOfFile(LogFile file, long last) {
+            this.file = file;
+            this.last = last;
+            this.position = file.first();
+        }
+
+        @Override
+        public long readMore(int bytes) throws IOException {
+            List<LogFile> now = files;
+            int index = now.indexOf(file);
+            if (done || index < 0 || closed || failure != null) {
+                return 0; // It is through, or the file was deleted.
+            }
+            long read = 0;
+            try (LogFileReader reader = new LogFileReader(disk, background, file.path(), id, file.number(), bytes)) {
+                if (group == 0) {
+                    reader.firstPage();
+                    group = 1;
+                    at = LogFormat.PAGE;
+                    read = LogFormat.PAGE;
+                }
+                long end = Math.min(last, endOf(now, index));
+                for (; read < bytes && position <= end; group++) {
+                    LogFormat.GroupHeader header = reader.group(at, group, position);
+                    if (header == null) {
+                        throw reader.damaged(at, "group " + group + " is missing or changed");
+                    }
+                    long size = LogFormat.upToPage((long) header.sectors() * LogFormat.SECTOR);
+                    position += header.count();
+                    at += size;
+                    read += size;
+                }
+                if (position > end) {
+                    done = true;
+                    if (last == Long.MAX_VALUE) {
+                        reader.next();
+                    }
+                }
+                return reader.bytesRead();
+            } catch (Damaged | NoSuchFileException e) {
+                if (!files.contains(file)) {
+                    return 0;
+                }
+                Damaged found = e instanceof Damaged damaged ? damaged
+                        : new Damaged(file.path(), 0, "the file is missing", e);
+                damageFound(found);
+                throw found;
+            }
+        }
     }
 
     // ---- Keeping ----
@@ -1161,7 +1274,16 @@ public final class ShardLog implements AutoCloseable {
      */
     public byte[] readState() throws IOException {
         checkNotFailed();
-        return VersionedFile.read(disk, background, replica.resolve(STATE_FILE), STATE);
+        return readStateFile();
+    }
+
+    private byte[] readStateFile() throws IOException {
+        try {
+            return VersionedFile.read(disk, background, replica.resolve(STATE_FILE), STATE);
+        } catch (Damaged e) {
+            damageFound(e);
+            throw e;
+        }
     }
 
     /**
@@ -1228,7 +1350,7 @@ public final class ShardLog implements AutoCloseable {
     synchronized LogFailed fail(Throwable cause) {
         if (failure == null) {
             failure = cause;
-            shared.open().failed();
+            shared.open().tellSoon();
         }
         return cause instanceof LogFailed failed ? failed
                 : new LogFailed("a write or sync of the log in " + directory + " failed", cause);
@@ -1240,9 +1362,31 @@ public final class ShardLog implements AutoCloseable {
         return cause != null && told.compareAndSet(false, true) ? cause : null;
     }
 
-    /** Whether {@code replication} must still be told of a failure. */
+    /**
+     * Notes that a file of this replica is damaged, in the log of the node and for {@code replication}. Never fails,
+     * because the caller has an error to pass on already.
+     */
+    void damageFound(Damaged found) {
+        try {
+            damageLines.log(heldBack -> LOG.error("Shard {}, replica {}: {}{}", id.shard(), id.replica(),
+                    found.getMessage(), heldBack == 0 ? "" : " (and " + heldBack + " more since the last line)"));
+        } catch (RuntimeException | Error e) {
+            // There is no memory for a line.
+        }
+        if (damage.compareAndSet(null, found)) {
+            shared.open().tellSoon();
+        }
+    }
+
+    /** The first damage, once, for {@code replication}; null when there is none or it was told already. */
+    Damaged untoldDamage() {
+        Damaged found = damage.get();
+        return found != null && toldOfDamage.compareAndSet(false, true) ? found : null;
+    }
+
+    /** Whether {@code replication} must still be told of a failure or of damage. */
     boolean isUntold() {
-        return failure != null && !told.get();
+        return failure != null && !told.get() || damage.get() != null && !toldOfDamage.get();
     }
 
     /** Waits for a call of {@link #writeState} that runs now. */

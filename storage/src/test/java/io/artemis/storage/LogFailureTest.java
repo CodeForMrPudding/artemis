@@ -428,10 +428,10 @@ class LogFailureTest {
         NodeFixture node = new NodeFixture(NodeFixture.emptyDisk(), poor);
         List<ReplicaId> told = new ArrayList<>();
         Storage storage = Storage.open(node.disk, poor, node.data, node.memory, java.lang.foreign.Arena.ofAuto(),
-                node.policy, node.settings, (id, cause) -> {
+                node.policy, node.settings, NodeFixture.onFailure((id, cause) -> {
                     told.add(id);
                     throw new IllegalStateException("a listener that fails");
-                });
+                }), StorageMetrics.NONE);
         node.storage = storage;
         node.create(FIRST, SECOND);
         for (ReplicaId id : List.of(FIRST, SECOND)) {
@@ -461,7 +461,7 @@ class LogFailureTest {
         NodeFixture node = new NodeFixture(NodeFixture.emptyDisk(), threads);
         Replica[] replica = {null};
         node.storage = Storage.open(node.disk, threads, node.data, node.memory, java.lang.foreign.Arena.ofAuto(),
-                node.policy, node.settings, (id, cause) -> {
+                node.policy, node.settings, NodeFixture.onFailure((id, cause) -> {
                     thread.set(Thread.currentThread().getName());
                     try { // What `replication` does (DES-007, step 3 of the recovery).
                         replica[0].log().writeState(MARK);
@@ -471,7 +471,7 @@ class LogFailureTest {
                         error.set(e);
                     }
                     told.countDown();
-                });
+                }), StorageMetrics.NONE);
         node.create(FIRST);
         replica[0] = node.start(FIRST);
         threads.execute(() -> {

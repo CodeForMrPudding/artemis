@@ -2,6 +2,7 @@ package io.artemis.storage;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.lang.foreign.SegmentAllocator;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -212,10 +213,14 @@ final class LogFormat {
         return Integer.toUnsignedLong(group) | (long) sector << 32;
     }
 
-    /** The sectors of a group, ready to be written at the start of a page. */
-    static MemorySegment encodeGroup(Arena arena, ReplicaId id, long fileNumber, int group, GroupHeader header,
-                                     List<LogEntry> entries) {
-        MemorySegment data = arena.allocate(GROUP_HEADER + (long) header.size(), Long.BYTES);
+    /**
+     * The sectors of a group, ready to be written at the start of a page.
+     *
+     * @param memory gives zeros
+     */
+    static MemorySegment encodeGroup(SegmentAllocator memory, ReplicaId id, long fileNumber, int group,
+                                     GroupHeader header, List<LogEntry> entries) {
+        MemorySegment data = memory.allocate(GROUP_HEADER + (long) header.size(), Long.BYTES);
         Checksum checksum = new Checksum();
         data.set(RecordCodec.U32, 0, header.type());
         data.set(RecordCodec.U32, 4, header.count());
@@ -238,7 +243,7 @@ final class LogFormat {
             position++;
         }
         int sectors = header.sectors();
-        MemorySegment bytes = arena.allocate((long) sectors * SECTOR, Long.BYTES);
+        MemorySegment bytes = memory.allocate((long) sectors * SECTOR, Long.BYTES);
         for (int sector = 0; sector < sectors; sector++) {
             long to = (long) sector * SECTOR;
             long from = (long) sector * DATA;

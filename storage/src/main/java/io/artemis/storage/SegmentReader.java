@@ -134,8 +134,8 @@ final class SegmentReader {
         long start = keys.number(SegmentLayout.startAt(rows, row));
         long end = records.file().contentSize();
         if (start < 0 || start % Long.BYTES != 0 || start > end - RecordCodec.HEADER_SIZE) {
-            throw new Damaged(keys.file().path(), BlockFormat.HEADER + SegmentLayout.startAt(rows, row),
-                    "row " + row + " starts outside its file");
+            throw keys.file().damaged(BlockFormat.HEADER + SegmentLayout.startAt(rows, row),
+                    "row " + row + " starts outside its file", null);
         }
         records.copy(start, scratch, 0, RecordCodec.HEADER_SIZE);
         int dimension = scratch.get(RecordCodec.U16, RecordCodec.OFFSET_DIMENSION) & 0xFFFF;
@@ -145,8 +145,7 @@ final class SegmentReader {
                 Integer.toUnsignedLong(scratch.get(RecordCodec.U32, RecordCodec.OFFSET_PAYLOAD_SIZE)));
         if (dimension != segment.dimension() || keySize < 1 || keySize > Key.MAX_LENGTH
                 || size > RecordCodec.MAX_ENTRY_SIZE || start + size - RecordCodec.up8(4L * dimension) > end) {
-            throw new Damaged(records.file().path(), BlockFormat.HEADER + start, "row " + row
-                    + " has sizes that do not fit");
+            throw records.file().damaged(BlockFormat.HEADER + start, "row " + row + " has sizes that do not fit", null);
         }
         records.copy(start + RecordCodec.HEADER_SIZE, scratch, RecordCodec.HEADER_SIZE, keySize);
         return new RecordHeader(start, keySize, size);
@@ -158,8 +157,8 @@ final class SegmentReader {
         long start = keys.number(SegmentLayout.startAt(rows, row));
         long end = row + 1 < rows ? keys.number(SegmentLayout.startAt(rows, row + 1)) : records.file().contentSize();
         if (start < 0 || end <= start || end > records.file().contentSize()) {
-            throw new Damaged(keys.file().path(), BlockFormat.HEADER + SegmentLayout.startAt(rows, row),
-                    "row " + row + " has no place in its file");
+            throw keys.file().damaged(BlockFormat.HEADER + SegmentLayout.startAt(rows, row),
+                    "row " + row + " has no place in its file", null);
         }
         return end - start + RecordCodec.up8(4L * segment.dimension());
     }
@@ -195,7 +194,7 @@ final class SegmentReader {
         try {
             return RecordCodec.open(entry, 0, header.entrySize());
         } catch (CorruptRecordException e) {
-            throw new Damaged(records.file().path(), BlockFormat.HEADER + header.start(), e.getMessage(), e);
+            throw records.file().damaged(BlockFormat.HEADER + header.start(), e.getMessage(), e);
         }
     }
 

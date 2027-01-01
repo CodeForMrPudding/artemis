@@ -145,7 +145,7 @@ class CompactionTest {
         fixture.write(true, puts(0, 200, 1));
         fixture.store.flush();
         fixture.clock().run();
-        long full = fixture.store.diskBytes();
+        long full = fixture.store.segmentBytes();
         for (int id = 0; id < 55; id++) {
             fixture.write(delete(id));
         }
@@ -158,7 +158,7 @@ class CompactionTest {
         fixture.store.flush();
         fixture.clock().run();
         assertEquals(80, manifest(fixture).segments().getFirst().rows());
-        assertTrue(fixture.store.diskBytes() < full);
+        assertTrue(fixture.store.segmentBytes() < full);
         assertNull(fixture.difference());
         for (int id = 120; id < 200; id++) {
             fixture.write(delete(id));
@@ -883,8 +883,10 @@ class CompactionTest {
             fixture.clock().run();
             assertEquals(before, segments(fixture), type.toString());
             assertEquals(number, manifest(fixture).number());
-            assertEquals(1, RecordingLogs.lines().size());
+            assertEquals(2, RecordingLogs.lines().size(), "one of the damage, and one of the end of compaction");
             assertTrue(RecordingLogs.lines().getFirst().message().contains(type.fileName()));
+            assertEquals(file, fixture.logs.damages.getFirst().file(), "`replication` was told");
+            assertEquals(1, fixture.logs.damages.size());
             fixture.write(true, puts(300, 350, 1));
             fixture.store.flush();
             fixture.clock().advance(700 * SECOND);

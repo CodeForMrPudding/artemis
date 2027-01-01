@@ -16,16 +16,18 @@ import java.util.function.UnaryOperator;
  * @param lookupNanos how long an entry waits for blocks before it is given up
  * @param segmentDisk what a segment is written through; only tests of the simulator change it
  * @param compaction how much compaction may do at a time
+ * @param check how fast and how often the files are read again
  * @param mistakes empty, except in tests of the crash simulator
  */
 record StoreSettings(long flushAfterNanos, long quietNanos, long flushAfterLogBytes, long retryNanos,
                      long memoryNanos, int failuresTold, long oldViewNanos, long lookupNanos, UnaryOperator<Disk> segmentDisk,
-                     CompactionQueue.Limits compaction, Set<Mistake> mistakes) {
+                     CompactionQueue.Limits compaction, BackgroundCheck.Limits check, Set<Mistake> mistakes) {
 
     private static final long SECOND = 1_000_000_000L;
 
     static final StoreSettings DEFAULT = new StoreSettings(600 * SECOND, 600 * SECOND, 64L << 20, 10 * SECOND,
-            10 * SECOND, 3, 60 * SECOND, SECOND, UnaryOperator.identity(), CompactionQueue.Limits.DEFAULT, Set.of());
+            10 * SECOND, 3, 60 * SECOND, SECOND, UnaryOperator.identity(), CompactionQueue.Limits.DEFAULT,
+            BackgroundCheck.Limits.DEFAULT, Set.of());
 
     StoreSettings {
         mistakes = Set.copyOf(mistakes);
@@ -33,7 +35,7 @@ record StoreSettings(long flushAfterNanos, long quietNanos, long flushAfterLogBy
 
     StoreSettings withCompaction(CompactionQueue.Limits limits) {
         return new StoreSettings(flushAfterNanos, quietNanos, flushAfterLogBytes, retryNanos, memoryNanos,
-                failuresTold, oldViewNanos, lookupNanos, segmentDisk, limits, mistakes);
+                failuresTold, oldViewNanos, lookupNanos, segmentDisk, limits, check, mistakes);
     }
 
     boolean has(Mistake mistake) {

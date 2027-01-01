@@ -30,6 +30,8 @@ final class LogFixture {
     /** Who was told of a failed log, with the cause. */
     final List<ReplicaId> told = java.util.Collections.synchronizedList(new ArrayList<>());
     final List<Throwable> causes = java.util.Collections.synchronizedList(new ArrayList<>());
+    /** What was found damaged. */
+    final List<Damaged> damages = java.util.Collections.synchronizedList(new ArrayList<>());
     final OpenLogs open;
     final AtomicBoolean full = new AtomicBoolean();
     final AtomicLong syncs = new AtomicLong();
@@ -45,9 +47,17 @@ final class LogFixture {
     LogFixture(Disk disk, Background background) {
         this.disk = disk;
         this.background = background;
-        this.open = new OpenLogs(background, (id, cause) -> {
-            told.add(id);
-            causes.add(cause);
+        this.open = new OpenLogs(background, new ReplicaListener() {
+            @Override
+            public void logFailed(ReplicaId id, Throwable cause) {
+                told.add(id);
+                causes.add(cause);
+            }
+
+            @Override
+            public void damageFound(ReplicaId id, Damaged damage) {
+                damages.add(damage);
+            }
         });
     }
 

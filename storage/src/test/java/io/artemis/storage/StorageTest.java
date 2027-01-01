@@ -251,6 +251,82 @@ class StorageTest {
         assertEquals(2, after.start(SECOND).store().position());
     }
 
+    @Test
+    void closingWaitsForAReplicaThatIsBeingStarted() throws Exception {
+        // TST-005 U-36: a start deletes files, and another process may use the directory after `close`
+        NodeFixture node = NodeFixture.inMemory().open().create(FIRST);
+        Replica replica = node.openReplica(FIRST);
+        replica.log().sync();
+        replica.log().startFileAt(1);
+        Path left = NodeFixture.directory(FIRST).resolve("segments").resolve("99");
+        node.model().createDirectory(left);
+        node.model().put(left.resolve("keys"), new byte[]{1});
+        int[] steps = {0};
+        Replica started = closingDuring(node, ModelDisk.Op.SYNC_DIRECTORY, () -> {
+            replica.store().start();
+            steps[0] = node.model().steps().size();
+            return replica;
+        });
+        assertFalse(started.store().isOpen());
+        assertTrue(steps[0] > 0);
+        assertEquals(0, node.model().openFiles());
+        assertFalse(node.model().exists(left), "the start went on to its end");
+        assertThrows(IllegalStateException.class, () -> replica.store().start());
+    }
+
+    @Test
+    void anOpeningThatRunsOutOfMemoryLeavesNothingOpen() throws Exception {
+        // TST-005 U-36, REQ-009 AC9: the store was made already, and it holds the segments
+        for (boolean isDamaged : new boolean[]{false, true}) {
+            NodeFixture before = NodeFixture.inMemory().open().create(FIRST);
+            Replica replica = before.start(FIRST);
+            NodeFixture.write(replica, 1);
+            replica.store().flush();
+            before.storage.close();
+            NodeFixture node = NodeFixture.on(before.model());
+            node.with(Mistake.NO_MEMORY_AFTER_OPENING_STORE);
+            node.open();
+            int open = node.model().openFiles();
+            if (isDamaged) { // Its log is, so no store is made, and the segments are let go once.
+                Path log = NodeFixture.directory(FIRST).resolve("log");
+                for (String name : node.model().list(log)) {
+                    node.model().remove(log.resolve(name));
+                }
+                assertEquals(ReplicaReport.State.DAMAGED, node.openReplica(FIRST).report().state());
+            } else {
+                assertThrows(OutOfMemoryError.class, () -> node.openReplica(FIRST));
+            }
+            node.clock().run();
+            assertEquals(open, node.model().openFiles());
+            node.storage.close();
+            assertEquals(0, node.model().openFiles());
+            if (!isDamaged) {
+                NodeFixture.check(NodeFixture.on(node.model()).open().start(FIRST), 1);
+            }
+        }
+    }
+
+    @Test
+    void aStoreThatCannotLeaveTheListCountsAsClosed() throws Exception {
+        // TST-005 U-36: without memory for a shorter list the replica can still be closed, opened and deleted
+        NodeFixture node = NodeFixture.inMemory();
+        node.with(Mistake.NO_MEMORY_WHILE_CLOSING_STORE);
+        node.open().create(FIRST, SECOND);
+        for (int i = 1; i <= 3; i++) {
+            Replica replica = node.start(FIRST);
+            NodeFixture.write(replica, i);
+            replica.store().flush();
+            NodeFixture.close(replica);
+        }
+        NodeFixture.check(node.start(FIRST), 3);
+        NodeFixture.close(node.open.get(FIRST));
+        node.storage.deleteReplica(FIRST);
+        NodeFixture.write(node.start(SECOND), 1);
+        node.clock().advance(3_600 * SECOND_NANOS);
+        node.storage.close();
+        assertEquals(0, node.model().openFiles());
+    }
+
     /** Runs a call, and closes the storage from another thread at its first operation of this kind. */
     private static Replica closingDuring(NodeFixture node, ModelDisk.Op when, java.util.concurrent.Callable<Replica> call)
             throws Exception {

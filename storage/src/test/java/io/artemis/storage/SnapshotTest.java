@@ -108,7 +108,7 @@ class SnapshotTest {
                 follower.goOnWith(filled);
                 assertNull(follower.difference());
                 assertEquals(leader.store.usage(), follower.store.usage());
-                assertEquals(leader.store.diskBytes(), follower.store.diskBytes());
+                assertEquals(leader.store.segmentBytes(), follower.store.segmentBytes());
                 assertTrue(nothingArrived(follower));
                 assertArrayEquals(new byte[]{1}, follower.log.readState(), "`state` stays");
                 assertThrows(IllegalStateException.class, old::flush);

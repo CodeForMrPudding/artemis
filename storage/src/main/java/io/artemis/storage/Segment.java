@@ -3,6 +3,7 @@ package io.artemis.storage;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * One segment on disk: its three files, open and checked but for their blocks. The files stay open until the
@@ -116,6 +117,13 @@ final class Segment extends Counted {
     /** A reader of one file, for one user who holds the segment. */
     BlockReader reader(BlockFileType type, long deadline) {
         return new BlockReader(cache, tables[type.ordinal()], files[type.ordinal()], background, deadline);
+    }
+
+    /** Tells this of damage that anybody meets in its files from now on. */
+    void tellOfDamage(Consumer<Damaged> listener) {
+        for (BlockFile file : files) {
+            file.tellOfDamage(listener);
+        }
     }
 
     /** What to do once the last user is done and the files are closed. The caller holds the segment. */

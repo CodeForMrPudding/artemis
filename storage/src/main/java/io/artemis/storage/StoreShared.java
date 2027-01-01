@@ -29,15 +29,18 @@ final class StoreShared {
     private final MemtableMemory memory;
     private final StoreSettings settings;
     private final CompactionQueue compactions;
+    private final BackgroundCheck check;
     private final Space space;
     private final Trash trash;
+    private final StorageMetrics metrics;
     private final List<ShardStore> stores = new CopyOnWriteArrayList<>();
     /** These and the ones that were opened and not started yet. They keep files open too. */
     private final List<ShardStore> openStores = new CopyOnWriteArrayList<>();
     private final AtomicBoolean reliefPlanned = new AtomicBoolean();
 
     StoreShared(Disk disk, Background background, BlockCache cache, MemtableMemory memory, StoreSettings settings,
-                Space space, Trash trash) {
+                Space space, Trash trash, StorageMetrics metrics) {
+        this.metrics = metrics;
         this.space = space;
         this.trash = trash;
         this.disk = disk;
@@ -46,6 +49,7 @@ final class StoreShared {
         this.memory = memory;
         this.settings = settings;
         this.compactions = new CompactionQueue(background, settings.compaction());
+        this.check = new BackgroundCheck(background, settings.check());
     }
 
     Disk disk() {
@@ -76,9 +80,13 @@ final class StoreShared {
         return trash;
     }
 
+    StorageMetrics metrics() {
+        return metrics;
+    }
+
     /** The stores that were opened and not closed, started or not. */
     List<ShardStore> openStores() {
-        return List.copyOf(openStores);
+        return openStores.stream().filter(ShardStore::isOpen).toList(); // One may still be there, see `remove`.
     }
 
     /** The level of the disk changed, so other compactions may start now. */
@@ -90,6 +98,10 @@ final class StoreShared {
         return compactions;
     }
 
+    BackgroundCheck check() {
+        return check;
+    }
+
     void opened(ShardStore store) {
         openStores.add(store);
     }
@@ -98,7 +110,11 @@ final class StoreShared {
         stores.add(store);
     }
 
+    /** Forgets a closed store. Without memory for a shorter list it fails, and the store stays there, closed. */
     void remove(ShardStore store) {
+        if (settings.has(Mistake.NO_MEMORY_WHILE_CLOSING_STORE)) {
+            throw new OutOfMemoryError("for a test");
+        }
         stores.remove(store);
         openStores.remove(store);
     }
