@@ -54,6 +54,8 @@ Step 4 builds DES-005, which was approved at the start, and implements the cases
 
 None: steps 1 and 3 of PLAN-001 are merged. CR-012 was to come first by smari's choice of order. Its design waits for approval as pull request #17, and nothing here depends on it.
 
+The first merge request of part 4 branches from `cr-013-storage-design` (#22), because both change this CR. Its code follows the text on compaction, which that change leaves as it was approved.
+
 ## Implementation plan
 
 The step is built in four parts, each a merge request of its own (proposed), so that each can be reviewed closely. A part that needs an unmerged one branches from it, and names it here.
@@ -96,6 +98,23 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 | 4 | Views | `ShardView.java`, `SegmentReader.java`, `Segment.java` | U-24 to U-26, TST-013 I-3 | as above |
 | 5 | Opening a replica, and what was found | `Replica.java`, `ReplicaReport.java`, `ShardLog.java` | U-12b; the process kill of F-1 | as above |
 | 6 | Crashes, failing disks and the mistakes that must be found | `Mistake.java`; `StoreCrashRun.java` and `StoreFixture.java` in the tests | C-1 to C-10, C-18, C-20; I-1, I-3, I-6; M-1 to M-4, M-9 | as above |
+
+**Part 4** comes as three merge requests (proposed), because it is larger than the others:
+
+| Request | What it builds | Cases |
+|---|---|---|
+| 4a | Compaction | U-21, U-22, C-11, M-6, M-10, F-4; compactions in U-13, U-15, U-16, U-24, U-25, I-1 and I-3; I-4; P-3 |
+| 4b | Split, snapshots, `clear` | U-19, U-20, U-32; C-12 to C-15, C-17; M-7; S-2, S-3; P-4 |
+| 4c | `Storage`, disk space, the check in the background, metrics, `checkpointFile`, and the code for the change of the design | All others |
+
+**Part 4a,** on branch `cr-013-storage-node`:
+
+| Step | What changes | Files in `storage/src/main/java/io/artemis/storage/` | Test cases | How to verify locally |
+|---|---|---|---|---|
+| 1 | Which segments are written again, and the limits of the node | `CompactionRules.java`, `CompactionQueue.java` | U-21, U-22 | `gradlew.bat :storage:test` |
+| 2 | Copying rows past the cache | `Compactor.java`, `Blocks.java`, `DirectBlocks.java`, `BlockReader.java`, `SegmentReader.java` | U-22 | as above |
+| 3 | The new manifest, and the change between two entries | `ShardStore.java`, `StoreParts.java`, `RowMarks.java`, `Segment.java` | U-13, U-15, U-16, U-24, U-25, I-1, I-3, C-11, M-6, M-10 | as above |
+| 4 | Space and pauses on a real disk | `CompactionBenchmark.java` in the tests; `BlockCache.java` | F-4, P-3 | `gradlew.bat :storage:performanceTest` |
 
 **A change of the design** between parts 3 and 4, on branch `cr-013-storage-design`. It is at the level of Design, as AGENTS.md asks for a protected area. It changes DES-005 and TST-005 only:
 
@@ -154,6 +173,17 @@ Those of part 3:
 - When the largest memtable of the node cannot be flushed, the next largest one is. One broken shard then stops no other.
 - A view that a caller asks for has a time limit for its reads, because they may wait for memory.
 
+Those of part 4a:
+
+- A shard looks for a job after its start, after each flush and each job, and every 10 minutes. Segments without any row left go first. Then comes the one with the most waste above 30%, then four similar ones, the smallest first, and then the waste of the whole shard.
+- Waste is what the manifest marks as gone or leaves out of the range. What only memory knows does not count yet.
+- Marks that no manifest has yet are kept beside the new segment until the next flush. They are collected while entries go on, so the change itself takes well under 1 ms.
+- The manifest names segments in the order of their numbers, whichever of a flush and a compaction ends first.
+- After damage is found, the shard is not compacted again until it is opened again. Other failures are tried again after 10 s.
+- Old files are deleted in the background, not on the thread of the last reader.
+- The rate of 200 MiB per second counts the bytes of records.
+- The block cache takes each step of 64 MiB but the first in the background, once three quarters of the one before are used. Until it is there, old blocks give way.
+
 **Not run in this step:**
 
 - F-1 needs a Linux disk and a virtual machine whose power can be cut. U-3 in part 1 and F-1 in part 3 kill the process on Windows, and the simulator stands for the power loss. The rest waits for a Linux machine.
@@ -161,7 +191,7 @@ Those of part 3:
 - U-26 and U-27b on ARM go to CR-014.
 - P-1 to P-7 name the reference machine of REQ-021, which does not exist yet. Part 4 runs them here, and the report says so.
 
-**Traces to:** the criteria in the coverage table of TST-005; part 1 to REQ-009 AC1 to AC5 and AC7 to AC9, and REQ-015 AC1 for the cache of log entries; part 2 to REQ-002 AC1 to AC3 and REQ-003 AC1, AC2 for records in memory and in segments, REQ-009 AC3 and AC8 for damage in block files, and REQ-015 AC1 for the block cache; part 3 to the same criteria through the store, REQ-001 AC10, REQ-002 AC9, REQ-004 AC7, REQ-009 AC1, AC2, AC5, AC9, REQ-013 AC2 and REQ-020 AC3.
+**Traces to:** the criteria in the coverage table of TST-005; part 1 to REQ-009 AC1 to AC5 and AC7 to AC9, and REQ-015 AC1 for the cache of log entries; part 2 to REQ-002 AC1 to AC3 and REQ-003 AC1, AC2 for records in memory and in segments, REQ-009 AC3 and AC8 for damage in block files, and REQ-015 AC1 for the block cache; part 3 to the same criteria through the store, REQ-001 AC10, REQ-002 AC9, REQ-004 AC7, REQ-009 AC1, AC2, AC5, AC9, REQ-013 AC2 and REQ-020 AC3; part 4a to REQ-001 AC10, REQ-002 AC1 to AC3 and AC11, and REQ-009 AC1, AC2, AC4 and AC9.
 
 **Risk and rollback.** No other module uses the log yet, so nothing else changes. Rolling back removes the new classes.
 
