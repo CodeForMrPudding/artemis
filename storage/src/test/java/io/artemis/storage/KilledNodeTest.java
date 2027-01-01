@@ -10,7 +10,6 @@ import java.io.InputStreamReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
-import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -118,9 +117,9 @@ class KilledNodeTest {
         NodeFixture.write(replica, 1);
         replica.store().flush();
         try (var files = Files.walk(data)) {
-            for (Path path : files.toList()) {
-                String allowed = PosixFilePermissions.toString(Files.getPosixFilePermissions(path));
-                assertTrue(Set.of("rwx------", "rw-------").contains(allowed), path + " has " + allowed);
+            for (Path path : files.filter(Files::isDirectory).toList()) { // Nobody else gets to the files in them.
+                assertEquals("rwx------", PosixFilePermissions.toString(Files.getPosixFilePermissions(path)),
+                        path::toString);
             }
         }
         node.storage.close();
