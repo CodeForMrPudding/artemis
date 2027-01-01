@@ -448,6 +448,8 @@ class LogFaultTest {
         LogFixture fixture = before.on(before.model().afterKill());
         fixture.flushed = 2; // The first file held these two.
         ShardLog log = fixture.start();
+        log.sync(); // Nothing is deleted before it.
+        int synced = fixture.model().steps().size();
         log.notNeededBefore(13);
         log.flushedTo(11);
         fixture.clock().run();
@@ -457,7 +459,7 @@ class LogFaultTest {
             assertEquals(LogReport.State.INTACT, after.report().state(), kept::toString);
         }
         assertEquals(List.of(ModelDisk.Op.SYNC_DIRECTORY, ModelDisk.Op.DELETE, ModelDisk.Op.SYNC_DIRECTORY),
-                fixture.model().steps().stream().map(ModelDisk.Step::op).limit(3).toList());
+                fixture.model().steps().stream().skip(synced).map(ModelDisk.Step::op).limit(3).toList());
         log.close();
     }
 

@@ -618,7 +618,7 @@ class ShardStoreTest {
             writer.join();
             assertNull(failed.get());
             assertEquals(first + 9, fixture.store.position());
-            assertEquals(1, asked[0]);
+            assertTrue(asked[0] >= 1, "the slow flush ran; the background may have begun another one since");
             fixture.store.close();
         }
     }
