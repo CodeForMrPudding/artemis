@@ -229,6 +229,12 @@ Those of part 3:
 | 1 | development, part 3 | security | T1-8: the largest valid manifest was not tried | TST-005 S-1 | blocking | Fixed |
 | 1 | development, part 3 | requirement-fit | T1-9: not every bit of a manifest on disk was flipped, and no cut was tried | TST-005 U-7 | blocking | Fixed |
 | 1 | development, part 3 | reliability, requirement-fit | T1-10 to T1-12: one broken shard stopped the relief of memory; helpers used a batch after `apply` returned; a missing link and a wrong case number | DES-005; STD-002, STD-003 | advisory | Fixed |
+| 2 | development, part 3 | reliability | T2-1: a flush that failed was tried again only when the background had started it | DES-005 Failure handling | blocking | Fixed: every failed flush plans the next try. A test moves only the clock |
+| 2 | development, part 3 | reliability | T2-2: after a manifest that nobody can know, `apply` could wait for memory without end | DES-005 Failure handling; TST-005 C-18 | blocking | Fixed: `LogFailed` at once |
+| 2 | development, part 3 | requirement-fit, reliability | T2-3: the simulator's entries ran out before the later steps of a flush, against T1-7 and the text of this CR | TST-005 I-3 | blocking | Fixed: an entry at every step, however many there are |
+| 2 | development, part 3 | requirement-fit, architecture-standards | T2-4: the process kill of F-1 ran under neither of its two policies | TST-005 F-1 | blocking | Fixed: three kills with a sync per write, three with one every 10 ms |
+| 2 | development, part 3 | requirement-fit, architecture-standards, reliability | T2-5 to T2-7: events in I-8 and a second time in U-16 were missing; the text of `apply` promised an error that never comes; a deadline that could overflow | TST-005 I-8, U-16; DES-005; STD-003 | advisory | Fixed |
+| 2 | development, part 3 | all | T1-1 to T1-6 and T1-8 to T1-12 verified; T1-7 in part, see T2-3 | | | |
 
 ## Approvals
 
@@ -312,15 +318,15 @@ To run a failed crash case again, use the command that the failure prints. It se
 
 **Checks of part 3, 2026-12-31,** on the same machine, with six cores:
 
-- `gradlew.bat build --rerun-tasks`: 360 tests passed, none skipped; 45 of them are new in part 3.
-- Crash simulator with stores: 4 programs, 476 stops, 22,250 disks. One program applies entries before each step of two flushes. After each stop, records and counts equalled those of a plain map, and the store went on. It found M-1 to M-4 and M-9.
-- U-26: 16 threads read 259 million records and 13,705 whole views while 10 million entries were applied and 247 flushes ran. None saw a part of a record. This ran on x86; ARM is CR-014.
-- F-1 without the power cut: a real process was killed six times during flushes. No confirmed record was lost.
+- `gradlew.bat build --rerun-tasks`: 363 tests passed, none skipped; 48 of them are new in part 3.
+- Crash simulator with stores: 4 programs, 589 stops, 29,922 disks. One program applies an entry before every step of two flushes. After each stop, records and counts equalled those of a plain map, and the store went on. It found M-1 to M-4 and M-9.
+- U-26: 16 threads read 353 million records and 14,861 whole views while 10 million entries were applied and 247 flushes ran. None saw a part of a record. This ran on x86; ARM is CR-014.
+- F-1 without the power cut: a real process was killed six times during flushes, three times with a sync per write and three with one every 10 ms. No confirmed record was lost.
 - I-1: each of 114 disk operations of three flushes, reads included, failed once, and then three times in a row. Six left a manifest that nobody can know, and ended the log. The others were tried again and succeeded.
 - I-6: the disk filled up at 87 places of a flush. Each flush succeeded once there was space.
 - U-7: every bit of a small manifest on disk was flipped, and it was cut at each byte. Each case was reported as damage of the manifest.
 - S-1: the largest valid numbers of rows, segments and bytes of state were accepted, and one more was refused. 300,000 random or changed manifests gave a manifest or `Damaged`, and took less than 1 MiB of memory each.
-- 36 defects were put back one at a time. Tests found 29 at first. Four cases were made stronger and two were added, and they found the other seven. After review round 1, 11 more were put back, and all were found.
+- 36 defects were put back one at a time. Tests found 29 at first. Four cases were made stronger and two were added, and they found the other seven. After review round 1, 11 more were put back, and after round 2 another two. All were found.
 
 **Defects that these tests found in part 3 itself,** before the first review, all fixed:
 

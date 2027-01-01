@@ -100,18 +100,22 @@ class SystemDiskTest {
                 : StoreFixture.record(SegmentFixture.put(id % 9, "key-" + id, 16, i));
     }
 
-    private static StoreFixture storeOn(Path replica, Background background) {
+    /** @param interval the milliseconds between two syncs, 0 for a sync per write */
+    private static StoreFixture storeOn(Path replica, Background background, int interval) {
         StoreFixture fixture = new StoreFixture(new SystemDisk(), background, 16);
         fixture.directory = replica;
         fixture.logs.settings = LogSettings.DEFAULT;
-        fixture.logs.every(1_000);
+        if (interval > 0) {
+            fixture.logs.every(interval);
+        }
         return fixture;
     }
 
     /** Writes and flushes until it is killed, and prints each position once it is applied. */
     static final class StoreWriter {
         public static void main(String[] args) throws Exception {
-            StoreFixture fixture = storeOn(Path.of(args[0]), new BackgroundThreads(2));
+            int interval = Integer.parseInt(args[2]);
+            StoreFixture fixture = storeOn(Path.of(args[0]), new BackgroundThreads(2), interval);
             for (long i = 1; i <= Long.parseLong(args[1]); i++) {
                 fixture.entries.add(storeEntry(i));
             }
@@ -126,7 +130,7 @@ class SystemDiskTest {
                 }
             });
             for (long i = fixture.store.position() + 1; ; i++) {
-                fixture.write(storeEntry(i));
+                fixture.write(interval == 0, List.of(storeEntry(i)));
                 System.out.println(i);
                 System.out.flush();
             }
@@ -136,16 +140,18 @@ class SystemDiskTest {
     @Test
     @Timeout(120)
     void aProcessThatIsKilledDuringFlushesLosesNoRecord(@TempDir Path above) throws Exception {
-        // TST-005 F-1 without the power cut, U-15, REQ-009 AC1, AC9: six times on the same replica
+        // TST-005 F-1 without the power cut, U-15, REQ-009 AC1, AC9: six times on the same replica,
+        // in turn with a sync per write and with one every 10 ms
         Path replica = java.nio.file.Files.createDirectory(above.resolve("3"));
         try (BackgroundThreads threads = new BackgroundThreads(2)) {
-            storeOn(replica, threads).create();
+            storeOn(replica, threads, 0).create();
             MemtableMemory memory = new MemtableMemory(java.lang.foreign.Arena.ofAuto(), 160L << 20);
             long before = 0;
             for (int round = 1; round <= 6; round++) {
+                int interval = round % 2 == 0 ? 10 : 0;
                 Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                         "-Xmx256m", "-cp", System.getProperty("java.class.path"), StoreWriter.class.getName(),
-                        replica.toString(), Long.toString(before)).redirectError(ProcessBuilder.Redirect.DISCARD)
+                        replica.toString(), Long.toString(before), Integer.toString(interval)).redirectError(ProcessBuilder.Redirect.DISCARD)
                         .start();
                 long confirmed = 0;
                 try (BufferedReader output = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
@@ -159,7 +165,7 @@ class SystemDiskTest {
                 }
                 process.waitFor();
                 assertTrue(confirmed > before, "round " + round + " confirmed nothing");
-                StoreFixture fixture = storeOn(replica, threads);
+                StoreFixture fixture = storeOn(replica, threads, interval);
                 fixture.memory = memory;
                 for (long i = 1; i <= confirmed + 1; i++) { // One more may be there that was not printed.
                     fixture.entries.add(storeEntry(i));
@@ -169,7 +175,7 @@ class SystemDiskTest {
                 before = fixture.store.position();
                 assertTrue(before >= confirmed, confirmed + " confirmed, " + before + " found");
                 assertNull(fixture.difference());
-                System.out.println("F-1: killed after " + confirmed + " confirmed, " + before + " found, flushed up to "
+                System.out.println("F-1: " + (interval == 0 ? "per write" : "every 10 ms") + ", killed after " + confirmed + " confirmed, " + before + " found, flushed up to "
                         + flushed);
                 assertTrue(flushed > 0);
                 fixture.close();

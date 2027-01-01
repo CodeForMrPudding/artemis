@@ -43,6 +43,8 @@ public final class ShardStore implements AutoCloseable {
     static final String MANIFEST_FILE = "manifest";
 
     private static final long NONE = Long.MIN_VALUE;
+    /** A year: as good as no limit, and far from an overflow. */
+    private static final long PATIENT = 365L * 24 * 3_600 * 1_000_000_000;
     /** How many entries of a batch look for their old records at the same time. */
     private static final int LOOKUPS = 8;
     private static final int SMALLEST_BATCH = 4;
@@ -167,7 +169,7 @@ public final class ShardStore implements AutoCloseable {
             changing.unlock();
         }
         shared.add(this);
-        index.opened(view(Long.MAX_VALUE));
+        index.opened(view(background.nanoTime() + PATIENT));
     }
 
     private void deleteLeftovers() throws IOException {
@@ -233,14 +235,16 @@ public final class ShardStore implements AutoCloseable {
     // ---- Applying ----
 
     /**
-     * Applies committed entries in their order. Entries that were applied before change nothing.
+     * Applies committed entries in their order. Entries that were applied before change nothing. While there is
+     * no memory for memtables it waits, without a limit, and a warning goes to the log every 10 s.
      *
      * @param first the position of the first entry, at most one after the applied position
      * @return the applied position
      * @throws Damaged when a segment that had to be read is damaged
-     * @throws IOException when a file could not be opened, no memory came free in time, or the memtables could
-     *     not be flushed three times in a row. The entry had no effect, those before it had theirs, and the
-     *     same call may be made again
+     * @throws LogFailed when the log failed, or nobody knows which manifest is on disk. It stays that way
+     * @throws IOException when a file could not be opened, no block of the cache came free in time, or the
+     *     memtables could not be flushed three times in a row. The entry had no effect, those before it had
+     *     theirs, and the same call may be made again
      */
     public long apply(long first, List<AppliedEntry> entries) throws IOException {
         readTogether(first, entries);
@@ -514,10 +518,10 @@ public final class ShardStore implements AutoCloseable {
 
     private void throwAfterFailures() throws IOException {
         Exception last = lastFailure;
+        if (last instanceof LogFailed failed) {
+            throw failed; // No later flush can succeed, so waiting for one would never end.
+        }
         if (failures.get() >= settings.failuresTold() && last != null) {
-            if (last instanceof LogFailed failed) {
-                throw failed;
-            }
             throw new IOException("the memtable of " + replica + " could not be flushed", last);
         }
     }
@@ -576,12 +580,16 @@ public final class ShardStore implements AutoCloseable {
             LOG.error("The log of {} failed during a flush.", replica, e);
         } catch (IOException | RuntimeException e) {
             LOG.warn("A flush of {} failed. It is tried again.", replica, e);
-            if (retryPlanned.compareAndSet(false, true)) {
-                background.schedule(() -> {
-                    retryPlanned.set(false);
-                    flushInBackground();
-                }, settings.retryNanos());
-            }
+        }
+    }
+
+    /** Whoever started the flush that failed, the background tries it again (DES-005, Failure handling). */
+    private void planRetry() {
+        if (retryPlanned.compareAndSet(false, true)) {
+            background.schedule(() -> {
+                retryPlanned.set(false);
+                flushInBackground();
+            }, settings.retryNanos());
         }
     }
 
@@ -621,6 +629,9 @@ public final class ShardStore implements AutoCloseable {
             } catch (IOException | RuntimeException e) {
                 lastFailure = e;
                 failures.incrementAndGet();
+                if (!(e instanceof LogFailed)) {
+                    planRetry();
+                }
                 throw e;
             }
         } finally {

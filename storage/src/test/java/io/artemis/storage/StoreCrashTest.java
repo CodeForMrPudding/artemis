@@ -57,18 +57,21 @@ class StoreCrashTest {
         session.flush();
     };
 
-    /** Entries between the steps of two flushes: every kind of change to rows that are being written. */
+    /** Replacements, deletes and new keys, among rows of older segments, of the flush, and of neither. */
+    private static LogEntry change(int step, long seed) {
+        int id = new int[]{6, 7, 2, 3, 10, 6, 10, 7, 1, 8, 9, 11}[step % 12];
+        return step % 3 == 1 ? StoreFixture.delete(id % 4, "key-" + id) : put(id, seed + step);
+    }
+
+    /** An entry before every step of two flushes. */
     private static final StoreCrashRun.Program DURING = session -> {
         session.start();
         session.write(true, put(1, 1), put(2, 2), put(3, 3), put(4, 4), put(5, 5));
         session.flush();
         session.write(true, put(1, 6), put(6, 7), put(7, 8), put(8, 9), put(9, 10));
-        session.flushWhile(put(6, 11), StoreFixture.delete(7 % 4, "key-7"), put(2, 12), StoreFixture.delete(3, "key-3"),
-                put(10, 13), put(6, 14), StoreFixture.delete(10 % 4, "key-10"), put(7, 15), StoreFixture.raiseLow(1),
-                put(1, 16), put(8, 17));
+        session.flushWhile(25, step -> step == 12 ? StoreFixture.raiseLow(1) : change(step, 100));
         session.write(false, put(9, 18), put(11, 19));
-        session.flushWhile(StoreFixture.delete(9 % 4, "key-9"), put(11, 20), StoreFixture.raiseLow(2), put(6, 21),
-                StoreFixture.delete(2, "key-6"), put(2, 22));
+        session.flushWhile(25, step -> step == 20 ? StoreFixture.raiseLow(2) : change(step + 3, 200));
         session.write(true, put(3, 23));
     };
 

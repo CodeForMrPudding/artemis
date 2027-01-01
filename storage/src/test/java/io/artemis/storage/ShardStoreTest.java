@@ -131,6 +131,14 @@ class ShardStoreTest {
             assertTrue(view.get(99, SegmentFixture.key("a"), Arena.ofAuto()).isEmpty());
             assertTrue(view.get(100, SegmentFixture.key("a"), Arena.ofAuto()).isPresent());
         }
+        // Applied twice: the same positions again, and the same entries under new positions.
+        ShardStore.Usage usage = fixture.store.usage();
+        List<LogEntry> all = List.copyOf(fixture.entries);
+        fixture.store.apply(1, StoreFixture.applied(1, all));
+        assertEquals(usage, fixture.store.usage());
+        fixture.write(false, all);
+        assertEquals(usage, fixture.store.usage());
+        assertNull(fixture.difference());
         fixture.close();
     }
 
@@ -510,6 +518,45 @@ class ShardStoreTest {
     }
 
     @Test
+    void aFlushThatFailedIsTriedAgainWhoeverStartedIt() throws Exception {
+        // DES-005, Failure handling: after 10 s, also when no entry follows
+        for (boolean ofManifest : new boolean[]{false, true}) {
+            StoreFixture fixture = StoreFixture.inMemory(5).start();
+            fixture.write(true, List.of(StoreFixture.record(SegmentFixture.put(1, "a", 5, 1))));
+            fixture.model().failNext(2, (op, path) -> op == (ofManifest ? ModelDisk.Op.CREATE
+                    : ModelDisk.Op.CREATE_DIRECTORY) && path.toString().contains(ofManifest ? "manifest" : "segments"));
+            assertThrows(IOException.class, fixture.store::flush);
+            fixture.clock().advance(9 * SECOND);
+            assertEquals(0, fixture.store.flushedPosition());
+            fixture.clock().advance(2 * SECOND); // Fails again, and plans the next try.
+            assertEquals(0, fixture.store.flushedPosition());
+            fixture.clock().advance(10 * SECOND);
+            assertEquals(1, fixture.store.flushedPosition());
+            assertNull(fixture.difference());
+            fixture.close();
+        }
+    }
+
+    @Test
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void aWriterDoesNotWaitForAFlushThatCannotCome() throws Exception {
+        // TST-005 C-18, U-28: nobody knows the manifest, and the memtable that waits for it holds the supply
+        StoreFixture fixture = StoreFixture.inMemory(0);
+        fixture.memory = new MemtableMemory(Arena.ofAuto(), 4L << 20);
+        fixture.start();
+        AppliedEntry large = AppliedEntry.record(1, SegmentFixture.event(1, "event", 1 << 20).entry());
+        fixture.store.apply(1, List.of(large));
+        fixture.model().failNext(1, (op, path) -> op == ModelDisk.Op.RENAME && path.equals(StoreFixture.MANIFEST));
+        assertThrows(LogFailed.class, fixture.store::flush);
+        assertEquals(2, fixture.store.apply(2, List.of(large)), "the last piece");
+        fixture.clock().mostPaused = 20 * SECOND;
+        assertThrows(LogFailed.class, () -> fixture.store.apply(3, List.of(large)));
+        assertEquals(2, fixture.store.position());
+        assertEquals(0, fixture.clock().paused(), "at once");
+        fixture.store.close();
+    }
+
+    @Test
     void aShardThatCannotFlushDoesNotStopTheRelief() throws Exception {
         // DES-005, Records in memory: the next largest one makes room
         ModelDisk disk = new ModelDisk().with(StoreFixture.REPLICA).with(java.nio.file.Path.of("shards", "8", "3"));
@@ -762,6 +809,35 @@ class ShardStoreTest {
             assertNull(fixture.difference());
             fixture.close();
         }
+    }
+
+    @Test
+    void theIndexHearsOfEvents() throws Exception {
+        // TST-005 I-8: each new event, and none that leaves by age
+        List<String> heard = new ArrayList<>();
+        StoreFixture fixture = StoreFixture.inMemory(0);
+        fixture.index = new ShardIndex() {
+            @Override
+            public void opened(ShardView view) {
+                view.close();
+            }
+
+            @Override
+            public void applied(long position, RecordView added, MemorySegment goneKey) {
+                assertEquals(position - 1, fixture.store.position());
+                heard.add(position + " " + StoreFixture.nameOf(added) + " " + goneKey);
+            }
+
+            @Override
+            public void closed() {
+            }
+        };
+        fixture.start();
+        fixture.write(StoreFixture.record(SegmentFixture.event(5, "a", 10)),
+                StoreFixture.record(SegmentFixture.event(6, "b", 10)), StoreFixture.raiseLow(6),
+                StoreFixture.record(SegmentFixture.event(5, "late", 10)));
+        assertEquals(List.of("1 Name[order=5, key=a] null", "2 Name[order=6, key=b] null"), heard);
+        fixture.close();
     }
 
     @Test

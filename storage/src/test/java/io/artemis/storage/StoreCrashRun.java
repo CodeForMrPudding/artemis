@@ -47,18 +47,17 @@ final class StoreCrashRun {
             fixture.clock().run();
         }
 
-        /** A flush, with one of these entries applied before each step it takes on the disk. */
-        void flushWhile(LogEntry... during) throws IOException {
-            int[] next = {0};
+        /** A flush, with the entry for step n applied before the n-th step it takes on the disk, from 0. */
+        void flushWhile(int leastSteps, java.util.function.IntFunction<LogEntry> during) throws IOException {
+            int[] steps = {0};
             Runnable end = StoreFixture.atEachStepOfAFlush(fixture.model(), () -> {
-                if (next[0] < during.length) {
-                    write(next[0] % 2 == 0, during[next[0]++]);
-                }
+                int step = steps[0]++;
+                write(step % 2 == 0, during.apply(step));
             });
             flush();
             end.run();
-            if (next[0] < during.length) {
-                throw new IllegalStateException("only " + next[0] + " entries came during the flush");
+            if (steps[0] < leastSteps) {
+                throw new IllegalStateException("the flush took only " + steps[0] + " steps");
             }
         }
 
