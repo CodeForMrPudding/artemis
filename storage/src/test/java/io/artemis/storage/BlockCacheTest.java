@@ -57,6 +57,34 @@ class BlockCacheTest {
         return BlockFile.open(disk, background, path, type);
     }
 
+    @Test
+    void anotherFileWithTheSameIdIsRefused() throws Exception {
+        // DES-005 Security: two files under one id would share blocks. A link to the same file may
+        BlockCache cache = cache(8);
+        FileId id = FileId.random();
+        List<BlockFile> files = new ArrayList<>();
+        for (int number = 1; number <= 3; number++) { // The third has as many blocks as the first, the second more.
+            Path path = DIRECTORY.resolve("same-" + number);
+            try (BlockFileWriter writer = new BlockFileWriter(disk, path, BlockFileType.RECORDS, id)) {
+                for (int i = 0; i < (number == 2 ? 2 : 1) * BlockFormat.BLOCK; i += 8) {
+                    writer.append(word(number, i));
+                }
+                writer.finish();
+            }
+            files.add(BlockFile.open(disk, background, path, BlockFileType.RECORDS));
+        }
+        BlockCache.Table first = cache.add(files.getFirst());
+        assertThrows(Damaged.class, () -> cache.add(files.get(1)));
+        assertThrows(Damaged.class, () -> cache.add(files.get(2)));
+        assertEquals(first, cache.add(files.getFirst()), "the same file once more");
+        cache.remove(first);
+        cache.remove(first);
+        cache.remove(cache.add(files.get(1))); // Nobody has the first one any more.
+        for (BlockFile file : files) {
+            file.close();
+        }
+    }
+
     private BlockReader reader(BlockCache cache, BlockFile file, long waitNanos) throws Damaged {
         return new BlockReader(cache, cache.add(file), file, background, background.nanoTime() + waitNanos);
     }

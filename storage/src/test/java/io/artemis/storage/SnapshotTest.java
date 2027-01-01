@@ -776,6 +776,7 @@ class SnapshotTest {
         for (boolean clears : new boolean[]{true, false}) {
             StoreFixture fixture = follower();
             fixture.with(Mistake.NO_MEMORY_AFTER_MANIFEST_OF_REPLACEMENT);
+            fixture.logs.with(Mistake.NO_MEMORY_AFTER_MANIFEST_OF_REPLACEMENT);
             fixture.start();
             fixture.write(true, COMMON);
             fixture.store.flush();

@@ -187,7 +187,13 @@ class SplitTest {
             lower.store.flush();
         }
         boolean[] done = {false};
+        boolean[] looked = {false, false}; // Whether it looks now, and whether the new segment was seen.
         lower.model().failNext(1, (op, path) -> {
+            if (done[0] && !looked[0]) {
+                looked[0] = true; // Its own reads come here too.
+                looked[1] |= endsBelowTheMiddle(lower);
+                looked[0] = false;
+            }
             if (!done[0] && op == ModelDisk.Op.SYNC && path.startsWith(StoreFixture.SEGMENTS.resolve("5"))) {
                 done[0] = true;
                 try {
@@ -201,21 +207,34 @@ class SplitTest {
             return false;
         });
         lower.clock().run();
-        assertTrue(done[0]);
+        assertTrue(done[0] && looked[1]);
         assertNull(lower.difference());
         assertFalse(lower.disk.list(StoreFixture.SEGMENTS).contains("1"), "the compaction took effect");
         StoreFixture upper = lower.secondHalf(MIDDLE, -1L, lower.second.store().position());
         upper.goOnWith(lower.second);
         assertNull(upper.difference());
         upper.close();
-        // The next split counts the rows of the new segment up to the end of the range.
-        lower.store.flush();
-        lower.write(true, List.of(StoreFixture.split(MIDDLE / 2)));
-        assertNull(lower.difference());
         lower.close();
         StoreFixture after = lower.on(lower.model().afterPowerLoss(new BitSet())).start();
         assertNull(after.difference());
         after.close();
+    }
+
+    /** Checks the range of segment 5, if the store has it. The next split and the next compaction count by it. */
+    private static boolean endsBelowTheMiddle(StoreFixture lower) {
+        try (ShardView view = lower.store.view(Long.MAX_VALUE)) {
+            for (StoreParts.Part part : view.parts().segments) {
+                if (part.number() == 5) {
+                    long end = new SegmentReader(part.segment(), Long.MAX_VALUE).firstFrom(MIDDLE);
+                    assertTrue(end < part.segment().rows());
+                    assertEquals(end, part.endRow());
+                    return true;
+                }
+            }
+            return false;
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
     }
 
     @Test
