@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.file.Path;
@@ -11,8 +12,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
@@ -42,6 +45,10 @@ public final class ShardStore implements AutoCloseable {
 
     static final String SEGMENTS_DIRECTORY = "segments";
     static final String MANIFEST_FILE = "manifest";
+    /** No shard gets so many entries or terms. A larger number from another node leaves no room to go on. */
+    private static final long MOST_POSITION = 1L << 62;
+    /** Where a snapshot arrives. */
+    static final String INCOMING_DIRECTORY = "incoming";
 
     private static final long NONE = Long.MIN_VALUE;
     /** A year: as good as no limit, and far from an overflow. */
@@ -80,6 +87,7 @@ public final class ShardStore implements AutoCloseable {
     public record Usage(long records, long bytes) {
     }
 
+    private final ReplicaPlace place;
     private final StoreShared shared;
     private final Disk disk;
     private final Background background;
@@ -92,6 +100,11 @@ public final class ShardStore implements AutoCloseable {
     private final int dimension;
     private final Compactor compactor;
     private final AtomicLong nextSegment;
+    /**
+     * Segments that belong to the shard no more, and whose files stay until their last view is closed. Some
+     * are of the stores before this one, which delete them.
+     */
+    private final Set<Long> leaving = ConcurrentHashMap.newKeySet();
 
     private final ReentrantLock changing = new ReentrantLock();
     private final ReentrantLock applying = new ReentrantLock();
@@ -117,6 +130,10 @@ public final class ShardStore implements AutoCloseable {
     /** The failure of the last try to flush, with its time. A flush that succeeds takes it away. Set under `changing`. */
     private volatile Failure lastFailure;
     private volatile boolean closed;
+    /** Whether the index was told of this store. */
+    private volatile boolean started;
+    /** Whether a {@link SnapshotTarget} uses the directory of arriving files. */
+    private final AtomicBoolean receiving = new AtomicBoolean();
     private final AtomicInteger failures = new AtomicInteger();
     private final AtomicBoolean retryPlanned = new AtomicBoolean();
     private final AtomicInteger helpers = new AtomicInteger();
@@ -127,18 +144,21 @@ public final class ShardStore implements AutoCloseable {
     /**
      * @param opened the segments that the manifest names, in its order. The store takes them over
      * @param manifestNumber gets the number of each manifest once it is on disk; the log uses it
+     * @param inUse the numbers of older segments that {@link #start} does not delete
      */
-    ShardStore(StoreShared shared, Path replica, Manifest manifest, List<Segment> opened, ShardLog log,
-               AtomicLong manifestNumber, ShardIndex index) throws IOException {
-        this.shared = shared;
+    ShardStore(ReplicaPlace place, Manifest manifest, List<Segment> opened, ShardLog log,
+               AtomicLong manifestNumber, Set<Long> inUse) throws IOException {
+        this.place = place;
+        this.shared = place.stores();
         this.disk = shared.disk();
         this.background = shared.background();
         this.settings = shared.settings();
-        this.replica = replica;
-        this.segments = replica.resolve(SEGMENTS_DIRECTORY);
+        this.replica = place.directory();
+        this.segments = place.segments();
         this.log = log;
         this.manifestNumber = manifestNumber;
-        this.index = index;
+        this.index = place.index();
+        this.leaving.addAll(inUse);
         this.dimension = manifest.dimension();
         this.flushedPosition = manifest.flushed();
         this.manifest = manifest;
@@ -166,8 +186,12 @@ public final class ShardStore implements AutoCloseable {
     /**
      * Deletes what a crash left in the directory, and tells the index that the shard is ready. Called once,
      * before the first entry is applied. The caller then applies the log from the flushed position on.
+     *
+     * @throws IOException when a log file of a manifest that was never written could not be deleted. The next
+     *     flush would use its number, so nothing goes on before it is gone. The same call may be made again
      */
     public void start() throws IOException {
+        log.deleteLeftovers();
         changing.lock();
         try {
             deleteLeftovers();
@@ -175,12 +199,14 @@ public final class ShardStore implements AutoCloseable {
             changing.unlock();
         }
         shared.add(this);
+        started = true;
         index.opened(view(background.nanoTime() + PATIENT));
         compactor.start();
     }
 
     private void deleteLeftovers() throws IOException {
         Leftover.delete(disk, replica.resolve(MANIFEST_FILE + LogFormat.UNFINISHED));
+        Leftover.deleteTree(disk, replica.resolve(INCOMING_DIRECTORY));
         Map<String, Manifest.Segment> named = new HashMap<>();
         for (Manifest.Segment segment : manifest.segments()) {
             named.put(Long.toString(segment.number()), segment);
@@ -192,6 +218,9 @@ public final class ShardStore implements AutoCloseable {
             if (segment == null) {
                 if (LogFormat.isNumber(name)) {
                     nextSegment.accumulateAndGet(Long.parseLong(name) + 1, Math::max); // No number is used twice.
+                    if (leaving.contains(Long.parseLong(name))) {
+                        continue;
+                    }
                 }
                 deleteDirectory(directory);
                 deleted = true;
@@ -847,7 +876,7 @@ public final class ShardStore implements AutoCloseable {
             // Opened before the manifest names it, so nothing can fail after that.
             segment = Segment.open(disk, background, shared.cache(), directory, dimension, deadline());
             List<Manifest.File> files = new ArrayList<>();
-            for (BlockFileType type : List.of(BlockFileType.KEYS, BlockFileType.RECORDS, BlockFileType.VECTORS)) {
+            for (BlockFileType type : Segment.TYPES) {
                 BlockFile file = segment.file(type);
                 files.add(new Manifest.File(type, file.fileSize(), file.checksum()));
             }
@@ -1101,7 +1130,7 @@ public final class ShardStore implements AutoCloseable {
 
     /** What readers are shown after a compaction. {@code low} is the range for which {@code first} holds. */
     private record Moving(Map<Long, Integer> places, NewSegment made, long[] gone, List<Compactor.NewRows> numbers,
-                          RowMarks moved, long low, long first) {
+                          RowMarks moved, long low, long first, long end) {
     }
 
     /**
@@ -1125,7 +1154,8 @@ public final class ShardStore implements AutoCloseable {
         }
         try {
             RowMarks moved = made == null ? RowMarks.NONE : marksUpTo(position, before, places, gone, numbers);
-            return new Moving(places, made, gone, numbers, moved, before.low, firstRow(made, before, places, numbers));
+            return new Moving(places, made, gone, numbers, moved, before.low, firstRow(made, before, places, numbers),
+                    endRow(made, before, places, numbers));
         } finally {
             before.release();
         }
@@ -1166,6 +1196,21 @@ public final class ShardStore implements AutoCloseable {
         return first;
     }
 
+    /**
+     * The row after the last one of the new segment that is inside the range. A split may have lowered that end
+     * since the old segments were read. It stays meanwhile, because a split needs {@code changing} too.
+     */
+    private static long endRow(NewSegment made, StoreParts parts, Map<Long, Integer> places,
+                               List<Compactor.NewRows> numbers) {
+        long end = 0;
+        for (StoreParts.Part part : parts.segments) {
+            if (made != null && places.containsKey(part.number())) {
+                end = Math.max(end, numbers.get(places.get(part.number())).endBefore(part.endRow(), (int) end));
+            }
+        }
+        return end;
+    }
+
     /** Needs {@code applying}. */
     private void change(Moving moving) {
         Map<Long, Integer> places = moving.places();
@@ -1174,12 +1219,10 @@ public final class ShardStore implements AutoCloseable {
         Shown now = shown;
         StoreParts parts = now.parts();
         List<StoreParts.Part> next = new ArrayList<>();
-        List<Segment> replaced = new ArrayList<>();
-        List<Runnable> deletions = new ArrayList<>();
+        List<StoreParts.Part> replaced = new ArrayList<>();
         for (StoreParts.Part part : parts.segments) {
             if (places.containsKey(part.number())) {
-                replaced.add(part.segment());
-                deletions.add(() -> background.execute(() -> deleteDirectory(directoryOf(part))));
+                replaced.add(part);
             } else {
                 next.add(part);
             }
@@ -1197,14 +1240,21 @@ public final class ShardStore implements AutoCloseable {
             next.add(new StoreParts.Part(made.number(), made.segment(), made.files(), moving.gone(),
                     moving.moved().and(late.build()),
                     parts.low == moving.low() ? moving.first() : firstRow(made, parts, places, numbers),
-                    made.segment().rows()));
+                    moving.end()));
             next.sort(Comparator.comparingLong(StoreParts.Part::number));
         }
         shown = now.with(new StoreParts(parts.memtables, next, parts.low, parts.high));
-        for (int i = 0; i < replaced.size(); i++) {
-            replaced.get(i).afterUse(deletions.get(i));
-        }
+        replaced.forEach(this::deleteAfterUse);
         parts.release();
+    }
+
+    /** Views may still read its files. */
+    private void deleteAfterUse(StoreParts.Part part) {
+        leaving.add(part.number());
+        part.segment().afterUse(() -> background.execute(() -> {
+            deleteDirectory(directoryOf(part));
+            leaving.remove(part.number());
+        }));
     }
 
     /** The marks up to this position that are not among the bits of the new segment, under its row numbers. */
@@ -1227,6 +1277,428 @@ public final class ShardStore implements AutoCloseable {
             }
         }
         return marks.build();
+    }
+
+    // ---- Splitting ----
+
+    /**
+     * The {@code order} with half the bytes of the shard on each side, which goes to the upper half. None when
+     * a single one holds more than half of them, or the shard is empty.
+     */
+    public OptionalLong splitPoint() throws IOException {
+        try (ShardView view = view(background.nanoTime() + PATIENT)) {
+            return SplitPoint.of(view);
+        }
+    }
+
+    /**
+     * Applies the entry that splits the shard. This store keeps what lies below {@code from}, and a second
+     * replica on this node gets the rest (DES-005, Split). Both use the same files through names of their own.
+     *
+     * <p>{@code replication} calls it on the applying thread, in the place of {@link #apply}. It waits for a
+     * flush, so {@code replication} starts one with {@link #flush} when the entry enters the log.
+     *
+     * @param position the position of the entry, one after the applied position
+     * @param entry its term, its size in the log, and the state of {@code replication} after it
+     * @param from the smallest {@code order} of the second half
+     * @return the second replica, opened but not started; its log begins after this position. Null when its
+     *     directory was there already, from an earlier try or from before this replica was filled again. It
+     *     stays as it is then, and the caller opens it unless it is open
+     * @throws LogFailed when nobody knows which manifest, or which directory, is on disk. It stays that way
+     * @throws IOException when it failed for another reason. The entry had no effect, and the same call may be
+     *     made again
+     */
+    public Replica split(long position, AppliedEntry entry, long from, SecondReplica second) throws IOException {
+        flush(); // Hardly anything is left, and nothing more is applied meanwhile.
+        ReplicaPlace there = place.other(new ReplicaId(second.shard(), second.number()), second.index());
+        Replica opened = null;
+        changing.lock();
+        try {
+            checkOpen();
+            log.checkNotFailed();
+            Shown before = shown;
+            if (position != before.position() + 1 || flushedPosition != before.position()) {
+                throw new IllegalArgumentException("position is " + position + ", must be " + (flushedPosition + 1));
+            }
+            if (Long.compareUnsigned(from, manifest.low()) <= 0 || Long.compareUnsigned(from, manifest.high()) > 0) {
+                throw new IllegalArgumentException("the order " + Long.toUnsignedString(from)
+                        + " leaves one half without a range");
+            }
+            if (log.sync() < position) { // The manifest says that the log is on disk up to there.
+                throw new IllegalArgumentException("the log ends before position " + position);
+            }
+            long[] firstRows = firstRowsFrom(before.parts(), from);
+            Usage upper = countFrom(before.parts(), firstRows);
+            if (!disk.exists(there.directory())) {
+                Manifest theirs = manifest.half(1, there.id(), from, manifest.high(), position, entry.term(), upper,
+                        second.state(), 1);
+                new SecondDirectory(place, there).write(theirs, second.stateFile());
+                opened = Replica.open(there);
+                if (opened.store() == null) {
+                    throw opened.report().damage();
+                }
+            }
+            syncNames(there.directory());
+            Shown after = before.after(position, entry, before.records() - upper.records(),
+                    before.bytes() - upper.bytes(), before.parts());
+            Manifest next = manifest.half(manifest.number() + 1, manifest.id(), manifest.low(), from - 1, position,
+                    entry.term(), new Usage(after.records(), after.bytes()), after.state().get(),
+                    manifest.firstLogFile());
+            try {
+                VersionedFile.replace(disk, place.manifest(), Manifest.KIND, next.encode(), settings.mistakes());
+            } catch (VersionedFile.NameUnsure e) {
+                dead = e;
+                throw log.fail(e);
+            }
+            manifest = next;
+            manifestNumber.set(next.number());
+            try {
+                keepBelow(from, after, firstRows);
+                flushedPosition = position;
+                log.flushedTo(position);
+                compactor.request();
+            } catch (RuntimeException | Error e) {
+                throw readersAreBehind(e);
+            }
+        } catch (IOException | RuntimeException | Error e) {
+            if (opened != null) {
+                opened.abandon();
+            }
+            throw e;
+        } finally {
+            changing.unlock();
+        }
+        return opened;
+    }
+
+    /** For each segment, the first row of the upper half that is in the range. */
+    private long[] firstRowsFrom(StoreParts parts, long from) throws IOException {
+        long[] rows = new long[parts.segments.size()];
+        for (int i = 0; i < rows.length; i++) {
+            StoreParts.Part part = parts.segments.get(i);
+            long first = new SegmentReader(part.segment(), background.nanoTime() + PATIENT).firstFrom(from);
+            rows[i] = Math.clamp(first, Math.min(part.firstRow(), part.endRow()), part.endRow());
+        }
+        return rows;
+    }
+
+    /**
+     * Counts the records from these rows on. After a flush, every row that is gone has its bit. Only those are
+     * looked at one by one, because entries wait for this.
+     */
+    private Usage countFrom(StoreParts parts, long[] firstRows) throws IOException {
+        long records = 0;
+        long bytes = 0;
+        for (int i = 0; i < firstRows.length; i++) {
+            StoreParts.Part part = parts.segments.get(i);
+            SegmentReader reader = new SegmentReader(part.segment(), background.nanoTime() + PATIENT);
+            long first = firstRows[i];
+            long end = part.endRow();
+            records += end - first;
+            bytes += reader.sizeOfRows(first, end);
+            for (long row = nextGone(part.gone(), first); row < end; row = nextGone(part.gone(), row + 1)) {
+                records--;
+                bytes -= reader.sizeFromKeys(row);
+            }
+        }
+        return new Usage(records, bytes);
+    }
+
+    /** The first row from this one on that has its bit, or a very large number. */
+    private static long nextGone(long[] gone, long row) {
+        int word = (int) (row >>> 6);
+        if (word >= gone.length) {
+            return Long.MAX_VALUE;
+        }
+        long bits = gone[word] & -1L << row;
+        while (bits == 0) {
+            if (++word == gone.length) {
+                return Long.MAX_VALUE;
+            }
+            bits = gone[word];
+        }
+        return (long) word << 6 | Long.numberOfTrailingZeros(bits);
+    }
+
+    /**
+     * Makes the name of the second replica survive a power loss, also when a run before this one gave it. The
+     * manifest of this half counts on it. Which names are on disk after a failed sync is not known, as for the
+     * rename of a manifest.
+     */
+    private void syncNames(Path second) throws IOException {
+        for (Path directory : List.of(second.getParent().getParent(), second.getParent())) {
+            try {
+                disk.syncDirectory(directory);
+            } catch (NotOpened e) {
+                throw e;
+            } catch (IOException | RuntimeException e) {
+                throw log.fail(e);
+            }
+        }
+    }
+
+    /** Shows readers the lower half. Nothing here reads a file. */
+    private void keepBelow(long from, Shown after, long[] firstRows) {
+        applying.lock();
+        try {
+            StoreParts parts = shown.parts();
+            List<StoreParts.Part> lower = new ArrayList<>();
+            for (int i = 0; i < firstRows.length; i++) {
+                StoreParts.Part part = parts.segments.get(i);
+                lower.add(part.withRange(Math.min(part.firstRow(), firstRows[i]), firstRows[i]));
+            }
+            if (settings.has(Mistake.NO_MEMORY_AFTER_MANIFEST_OF_SPLIT)) {
+                throw new OutOfMemoryError("for a test");
+            }
+            shown = after.with(new StoreParts(parts.memtables, lower, parts.low, from - 1));
+            logBytes = 0;
+            firstEntry = NONE;
+            parts.release();
+        } finally {
+            applying.unlock();
+        }
+    }
+
+    // ---- Snapshots and starting over ----
+
+    /**
+     * The shard as it is now, for a replica on another node. It flushes first. The snapshot keeps the files
+     * that it names until it is closed, so the caller closes it also when a transfer breaks off.
+     */
+    public Snapshot openSnapshot() throws IOException {
+        flush();
+        changing.lock();
+        try {
+            log.checkNotFailed();
+            Base base = compactionBase();
+            try {
+                return new Snapshot(manifest, base);
+            } catch (IOException | RuntimeException | Error e) {
+                base.close();
+                throw e;
+            }
+        } finally {
+            changing.unlock();
+        }
+    }
+
+    /**
+     * Gets ready for the files of a snapshot. The replica stays as it is until {@link SnapshotTarget#finish}.
+     *
+     * @param manifest what {@link Snapshot#manifest} gave on the node of the leader
+     * @throws CorruptRecordException when the manifest breaks a rule, belongs to another shard, or is older than
+     *     the applied position
+     * @throws DiskFull when the disk is {@code LOW} or has no room for the files
+     */
+    public SnapshotTarget receiveSnapshot(byte[] manifest) throws IOException {
+        checkOpen();
+        Manifest theirs = checkedManifest(manifest);
+        long size = manifest.length + log.shared().settings().smallestFile();
+        for (Manifest.Segment segment : theirs.segments()) {
+            size += segment.files().stream().mapToLong(Manifest.File::size).sum();
+        }
+        if (shared.isLow() || disk.freeBytes(replica) < size) {
+            throw new DiskFull("the disk of " + replica + " has no room for a snapshot of " + size + " bytes");
+        }
+        if (!receiving.compareAndSet(false, true)) {
+            throw new IllegalStateException("a snapshot arrives already");
+        }
+        try {
+            Path incoming = replica.resolve(INCOMING_DIRECTORY);
+            Leftover.deleteTree(disk, incoming);
+            return new SnapshotTarget(this, disk, incoming, theirs);
+        } catch (IOException | RuntimeException | Error e) {
+            receiving.set(false);
+            throw e;
+        }
+    }
+
+    private Manifest checkedManifest(byte[] content) throws CorruptRecordException {
+        if (content.length > Manifest.KIND.largest()) {
+            throw new CorruptRecordException("the manifest has " + content.length + " bytes, max is "
+                    + Manifest.KIND.largest());
+        }
+        Manifest theirs;
+        try {
+            theirs = Manifest.decode(content, Path.of(INCOMING_DIRECTORY, MANIFEST_FILE));
+        } catch (Damaged e) {
+            throw new CorruptRecordException("the manifest of the snapshot is wrong: " + e.getMessage(), e);
+        }
+        if (theirs.id().shard() != place.id().shard() || theirs.collection() != manifest.collection()
+                || theirs.dimension() != dimension) {
+            throw new CorruptRecordException("the snapshot is of shard " + theirs.id().shard() + " in collection "
+                    + theirs.collection() + " with " + theirs.dimension() + " dimensions, and this is " + replica);
+        }
+        if (Long.compareUnsigned(theirs.low(), theirs.high()) > 0) {
+            throw new CorruptRecordException("the range of the snapshot ends before it starts");
+        }
+        if (theirs.flushed() > MOST_POSITION || theirs.term() > MOST_POSITION
+                || theirs.flushed() == 0 != (theirs.term() == 0)) {
+            throw new CorruptRecordException("the snapshot ends at position " + theirs.flushed() + " in term "
+                    + theirs.term() + ", which cannot be");
+        }
+        checkNewer(theirs);
+        for (Manifest.Segment segment : theirs.segments()) {
+            long keys = BlockFormat.fileSize(SegmentLayout.startAt(segment.rows(), segment.rows()));
+            long vectors = BlockFormat.fileSize(SegmentLayout.magnitudeAt(dimension, segment.rows(), segment.rows()));
+            if (segment.files().size() != Segment.TYPES.size()
+                    || segment.files().stream().anyMatch(file -> !Segment.TYPES.contains(file.type())
+                    || file.type() == BlockFileType.KEYS && file.size() != keys
+                    || file.type() == BlockFileType.VECTORS && file.size() != vectors)) {
+                throw new CorruptRecordException("the files of segment " + segment.number() + " do not fit its "
+                        + segment.rows() + " rows");
+            }
+        }
+        return theirs;
+    }
+
+    /** An older one would take back entries that were applied here. */
+    private void checkNewer(Manifest theirs) throws CorruptRecordException {
+        if (theirs.flushed() < shown.position()) {
+            throw new CorruptRecordException("the snapshot ends at position " + theirs.flushed() + ", and "
+                    + shown.position() + " was applied here");
+        }
+    }
+
+    /** Checks the files of one segment that arrived, and counts what it holds of the shard. */
+    Usage checkArrived(Path directory, Manifest theirs, Manifest.Segment described) throws IOException {
+        try (Arena arena = disk.memory()) {
+            Segment segment = Replica.openSegment(shared, directory, theirs.dimension(), described);
+            try {
+                return new SegmentCheck(segment, arena).run(described.gone(), theirs.low(), theirs.high());
+            } finally {
+                segment.release();
+            }
+        } catch (Damaged | UnknownFormat e) {
+            throw new CorruptRecordException("segment " + described.number() + " of the snapshot is wrong: "
+                    + e.getMessage(), e);
+        }
+    }
+
+    void transferEnded() {
+        receiving.set(false);
+    }
+
+    boolean isOpen() {
+        return !closed;
+    }
+
+    /** Puts a snapshot that arrived in the place of this store and its log, see {@link SnapshotTarget#finish}. */
+    Replica replaceBy(SnapshotTarget target) throws IOException {
+        checkOpen();
+        target.check();
+        Manifest theirs = target.manifest();
+        List<Path> moved = new ArrayList<>();
+        Replica filled;
+        changing.lock();
+        try {
+            checkOpen();
+            checkNewer(theirs);
+            List<Manifest.Segment> here = new ArrayList<>();
+            for (int i = 0; i < theirs.segments().size(); i++) {
+                Manifest.Segment segment = theirs.segments().get(i);
+                long number = nextSegment.getAndIncrement();
+                Path to = segments.resolve(Long.toString(number));
+                disk.syncDirectory(target.directory(i));
+                moved.add(to);
+                disk.rename(target.directory(i), to);
+                here.add(new Manifest.Segment(number, segment.rows(), segment.files(), segment.gone()));
+            }
+            disk.syncDirectory(segments);
+            filled = replaceHeld(new Manifest(0, place.id(), theirs.collection(), dimension, theirs.low(),
+                    theirs.high(), theirs.flushed(), theirs.term(), theirs.records(), theirs.bytes(), theirs.state(),
+                    here, nextSegment.get(), 0));
+        } catch (LogFailed e) {
+            throw e; // Either manifest may count, so the files of both stay.
+        } catch (IOException | RuntimeException | Error e) {
+            moved.forEach(directory -> Leftover.deleteTree(disk, directory));
+            throw e;
+        } finally {
+            changing.unlock();
+        }
+        endAfterReplacing();
+        return filled;
+    }
+
+    /** Puts an empty store and log in the place of these, see {@link Replica#clear}. */
+    Replica clear(Manifest empty) throws IOException {
+        boolean wasOpen;
+        Replica cleared;
+        changing.lock();
+        try {
+            wasOpen = !closed;
+            long next = nextSegment.accumulateAndGet(Replica.unusedNumber(place), Math::max);
+            cleared = replaceHeld(new Manifest(0, empty.id(), empty.collection(), empty.dimension(), empty.low(),
+                    empty.high(), 0, 0, 0, 0, empty.state(), List.of(), next, 0));
+        } finally {
+            changing.unlock();
+        }
+        if (wasOpen) {
+            endAfterReplacing();
+        }
+        return cleared;
+    }
+
+    /** Needs {@code changing}, so no flush or compaction writes a manifest over the new one. */
+    private Replica replaceHeld(Manifest content) throws IOException {
+        StoreParts parts = null;
+        applying.lock();
+        try {
+            if (shown.parts().hold()) { // Not when the store was closed, and its last view too.
+                parts = shown.parts();
+            }
+        } finally {
+            applying.unlock();
+        }
+        try {
+            List<StoreParts.Part> old = parts == null ? List.of() : parts.segments;
+            Set<Long> inUse = new HashSet<>(leaving);
+            old.forEach(part -> inUse.add(part.number()));
+            Replica next = Replica.replace(place, log, manifest.number(), content, inUse);
+            applying.lock();
+            try {
+                closed = true;
+            } finally {
+                applying.unlock();
+            }
+            compactor.stopSoon();
+            giveUp(old, parts);
+            parts = null;
+            return next;
+        } finally {
+            if (parts != null) {
+                parts.release();
+            }
+        }
+    }
+
+    /** The new manifest counts, so nothing here may fail. The files of parts it misses stay until a start. */
+    private void giveUp(List<StoreParts.Part> old, StoreParts parts) {
+        try {
+            if (settings.has(Mistake.NO_MEMORY_AFTER_MANIFEST_OF_REPLACEMENT)) {
+                throw new OutOfMemoryError("for a test");
+            }
+            old.forEach(this::deleteAfterUse);
+        } catch (RuntimeException | Error e) {
+            Leftover.leave(replica, e);
+        }
+        try {
+            if (parts != null) {
+                parts.release();
+            }
+        } catch (RuntimeException | Error e) {
+            Leftover.leave(replica, e);
+        }
+    }
+
+    /** A compaction that runs ends without an effect, because the store is closed now. */
+    private void endAfterReplacing() {
+        try {
+            compactor.stop();
+            end();
+        } catch (RuntimeException | Error e) { // The caller needs the new replica all the same.
+            Leftover.leave(replica, e);
+        }
     }
 
     // ---- Reading ----
@@ -1338,9 +1810,15 @@ public final class ShardStore implements AutoCloseable {
             applying.unlock();
             changing.unlock();
         }
+        end();
+    }
+
+    private void end() {
         shared.remove(this);
         shown.parts().release();
-        index.closed();
+        if (started) {
+            index.closed();
+        }
     }
 
     @Override

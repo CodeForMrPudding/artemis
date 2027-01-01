@@ -71,6 +71,38 @@ class SystemDiskTest {
     }
 
     @Test
+    void aLinkIsASecondNameAndADirectoryMovesWhole(@TempDir Path directory) throws Exception {
+        // DES-005 Files, Split and Snapshots
+        for (Disk disk : new Disk[]{new SystemDisk(), new OpenFiles(new SystemDisk(), 10),
+                new ModelDisk().with(directory)}) {
+            Path from = directory.resolve("from");
+            disk.createDirectory(from);
+            try (Disk.File file = disk.create(from.resolve("a")); java.lang.foreign.Arena arena =
+                    java.lang.foreign.Arena.ofConfined()) {
+                file.write(arena.allocateFrom("text"), 0);
+                file.sync();
+                disk.link(from.resolve("a"), from.resolve("b")); // While it is open.
+            }
+            assertThrows(java.nio.file.FileAlreadyExistsException.class,
+                    () -> disk.link(from.resolve("a"), from.resolve("b")));
+            assertThrows(java.nio.file.NoSuchFileException.class,
+                    () -> disk.link(from.resolve("none"), from.resolve("c")));
+            Path to = directory.resolve("above").resolve("to");
+            disk.createDirectory(to.getParent());
+            disk.rename(from, to);
+            assertEquals(java.util.Set.of("a", "b"), java.util.Set.copyOf(disk.list(to)));
+            assertTrue(!disk.exists(from) && !disk.exists(from.resolve("a")));
+            disk.delete(to.resolve("a"));
+            try (Disk.File file = disk.open(to.resolve("b"))) {
+                assertEquals(5, file.size());
+            }
+            Leftover.deleteTree(disk, to.getParent());
+            Leftover.deleteTree(disk, to.getParent()); // What is gone is gone.
+            assertTrue(!disk.exists(to.getParent()));
+        }
+    }
+
+    @Test
     void aLogOnTheRealDiskComesBack(@TempDir Path replica) throws Exception {
         // TST-005 U-12, REQ-009 AC2
         try (BackgroundThreads threads = new BackgroundThreads(2)) {

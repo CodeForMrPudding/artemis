@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: pre-development
 entry_step: architecture
-stage: testing
+stage: done
 handoff:
 links:
   requirements: [REQ-004, REQ-005, REQ-021]
@@ -208,6 +208,8 @@ smari approved the four items on 2026-12-31 and merged pull request #17, so deve
 Handed to smari on 2026-12-31 for one decision: P-5 does not pass in every run, and two remedies did not help (Outcome). The question is under Open questions. The branch is `cr-012-tiny-components-development`, and no review finding is open.
 
 smari answered on 2026-12-31: "I accept all four recs, merged 20." The first of the four is the one on P-5, so the hand-off has ended.
+
+smari merged pull request #21 on 2026-12-31, so this CR is done.
 
 ## Outcome
 

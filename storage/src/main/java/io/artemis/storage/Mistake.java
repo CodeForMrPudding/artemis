@@ -21,8 +21,14 @@ enum Mistake {
     OLD_FILES_BEFORE_MANIFEST,
     /** M-10: the manifest of a compaction takes the applied position, not the flushed one. */
     COMPACTION_TAKES_APPLIED_POSITION,
+    /** M-7: the directory of a split's second replica gets its name before it is synced. */
+    SPLIT_RENAMED_BEFORE_SYNC,
     /** A fault: memory runs out after the manifest of a flush is on disk, and before readers see it. */
     NO_MEMORY_AFTER_MANIFEST_OF_FLUSH,
     /** The same fault after the manifest of a compaction. */
-    NO_MEMORY_AFTER_MANIFEST_OF_COMPACTION
+    NO_MEMORY_AFTER_MANIFEST_OF_COMPACTION,
+    /** The same fault after the manifest that a split gives the first shard. */
+    NO_MEMORY_AFTER_MANIFEST_OF_SPLIT,
+    /** The same fault after the manifest of a snapshot or of {@code clear}. */
+    NO_MEMORY_AFTER_MANIFEST_OF_REPLACEMENT
 }

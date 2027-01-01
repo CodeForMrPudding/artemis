@@ -18,8 +18,8 @@ links:
   plans: []
   pipelines: []
   changes: [CR-002, CR-004, CR-006, CR-013]
-  code: []
-  tests: []
+  code: [storage/src/main/java/io/artemis/storage/ShardStore.java, storage/src/main/java/io/artemis/storage/SplitPoint.java, storage/src/main/java/io/artemis/storage/SecondReplica.java, storage/src/main/java/io/artemis/storage/SecondDirectory.java]
+  tests: [storage/src/test/java/io/artemis/storage/SplitTest.java, storage/src/test/java/io/artemis/storage/SplitBenchmark.java]
 acceptance:
   - AC1: In a cluster with more members than configured replicas, a collection larger than the split threshold (AC3) is split across shards placed on several nodes, so no single node needs to hold all of it
   - AC2: With N nodes of equal capacity, and no failure domains or the same number of nodes in each, the cluster stores at least 0.8 (proposed) times N times one node's capacity, divided by the replication factor; one node's capacity is the amount of data a one-node cluster on the same machine stores before its disk is full

@@ -27,6 +27,11 @@ final class StoreFixture {
     private static final int RECORD = 1;
     private static final int RAISE_LOW = 2;
     private static final int NOTHING = 3;
+    private static final int SPLIT = 4;
+
+    /** The second replica of a split. */
+    static final ReplicaId SECOND = new ReplicaId(8, 1);
+    static final Path SECOND_REPLICA = Path.of("shards", "8", "1");
 
     final Disk disk;
     final Background background;
@@ -34,6 +39,12 @@ final class StoreFixture {
     /** Another one on a real disk. */
     Path directory = REPLICA;
     int dimension;
+    ReplicaId id = LogFixture.ID;
+    /** The other half, once the shard was split and its directory was made by this run. */
+    Replica second;
+    ShardIndex secondIndex = ShardIndex.NONE;
+    /** Whether the disk is {@code LOW}. */
+    final java.util.concurrent.atomic.AtomicBoolean diskLow = new java.util.concurrent.atomic.AtomicBoolean();
     long low = 0;
     long high = -1L;
     /** Without compaction, so that other tests see the segments as they were flushed. */
@@ -70,7 +81,7 @@ final class StoreFixture {
     }
 
     void create() throws IOException {
-        Replica.create(logs.shared(), directory, LogFixture.ID, 77, dimension, low, high, new byte[]{1});
+        Replica.create(logs.shared(), directory, id, 77, dimension, low, high, new byte[]{1});
     }
 
     /** The same replica on another disk, with a clock and memory of its own. */
@@ -78,6 +89,8 @@ final class StoreFixture {
         StoreFixture fixture = new StoreFixture(other, new ManualBackground(), dimension);
         fixture.low = low;
         fixture.high = high;
+        fixture.id = id;
+        fixture.directory = directory;
         fixture.settings = settings;
         fixture.logs.settings = logs.settings;
         fixture.logs.memory = logs.memory;
@@ -120,8 +133,8 @@ final class StoreFixture {
     // ---- Opening ----
 
     Replica open() throws IOException {
-        shared = new StoreShared(disk, background, cache, memory, settings);
-        replica = Replica.open(logs.shared(), shared, directory, LogFixture.ID, false, index);
+        shared = new StoreShared(disk, background, cache, memory, settings, diskLow::get);
+        replica = Replica.open(logs.shared(), shared, directory, id, false, index);
         store = replica.store();
         log = replica.log();
         return replica;
@@ -145,6 +158,18 @@ final class StoreFixture {
     /** Opens the replica and applies the log up to its last usable entry, as a start does. */
     StoreFixture start() throws IOException {
         open();
+        return begin();
+    }
+
+    /** Goes on with a replica that a snapshot filled or that was cleared, as after an opening. */
+    StoreFixture goOnWith(Replica other) throws IOException {
+        replica = other;
+        store = other.store();
+        log = other.log();
+        return begin();
+    }
+
+    private StoreFixture begin() throws IOException {
         assertTrue(replica.report().state() == ReplicaReport.State.INTACT
                 || replica.report().state() == ReplicaReport.State.INTERRUPTED, replica.report()::toString);
         assertEquals(new String(stateAt(store.position()), StandardCharsets.UTF_8),
@@ -152,9 +177,12 @@ final class StoreFixture {
         log.sync();
         log.startFileAt(replica.report().position() + 1);
         store.start();
+        for (LogEntry entry : entries.subList(0, (int) Math.min(store.position(), entries.size()))) {
+            noteSplit(entry); // The manifest has the lower half already.
+        }
         long first = store.position() + 1;
         List<LogEntry> kept = LogFixture.readAll(log, first);
-        store.apply(first, applied(first, kept));
+        applyAll(first, kept);
         assertEquals(replica.report().position(), store.position());
         return this;
     }
@@ -187,6 +215,78 @@ final class StoreFixture {
         return new LogEntry(1, RAISE_LOW, body);
     }
 
+    /** The entry that gives all records from this order on to a second shard. */
+    static LogEntry split(long from) {
+        return new LogEntry(1, SPLIT, raiseLow(from).body());
+    }
+
+    /**
+     * Lets one operation fail, and then the next ones of the same kind on a file with the same name.
+     *
+     * @param n the number of the operation from now on
+     * @param on no operation fails while this is false
+     * @return gets the step that failed first
+     */
+    ModelDisk.Step[] failAt(int n, int times, boolean[] on) {
+        ModelDisk.Step[] failed = {null};
+        int[] left = {n};
+        model().failNext(times, (op, path) -> {
+            if (!on[0]) {
+                return false;
+            }
+            if (failed[0] != null) {
+                return op == failed[0].op() && path.getFileName().equals(failed[0].path().getFileName());
+            }
+            if (--left[0] == 0) {
+                failed[0] = new ModelDisk.Step(op, path);
+            }
+            return left[0] == 0;
+        });
+        return failed;
+    }
+
+    private void noteSplit(LogEntry entry) {
+        if (entry.type() == SPLIT && !id.equals(SECOND)) {
+            high = entry.body().get(ValueLayout.JAVA_LONG_UNALIGNED, 0) - 1;
+        }
+    }
+
+    /** Applies entries, and splits the shard where one of them says so. */
+    void applyAll(long first, List<LogEntry> more) throws IOException {
+        int done = 0;
+        for (int i = 0; i < more.size(); i++) {
+            LogEntry entry = more.get(i);
+            long position = first + i;
+            if (entry.type() == SPLIT && position > store.position()) {
+                store.apply(first + done, applied(first + done, more.subList(done, i)));
+                AppliedEntry split = applied(position, List.of(entry)).getFirst();
+                second = store.split(position, split, entry.body().get(ValueLayout.JAVA_LONG_UNALIGNED, 0),
+                        new SecondReplica(SECOND.shard(), SECOND.replica(), new byte[]{2}, stateAt(position),
+                                secondIndex));
+                noteSplit(entry);
+                done = i + 1;
+            }
+        }
+        store.apply(first + done, applied(first + done, more.subList(done, more.size())));
+    }
+
+    /** The other half of the shard, which is not opened yet. */
+    StoreFixture secondHalf(long from, long itsHigh, long position) {
+        StoreFixture half = new StoreFixture(disk, background, dimension);
+        half.id = SECOND;
+        half.directory = SECOND_REPLICA;
+        half.low = from;
+        half.high = itsHigh;
+        half.settings = settings;
+        half.logs.settings = logs.settings;
+        half.logs.memory = logs.memory;
+        half.memory = memory;
+        half.cache = cache;
+        half.shared = shared;
+        half.entries.addAll(entries.subList(0, (int) position));
+        return half;
+    }
+
     static LogEntry nothing(int size) {
         return new LogEntry(1, NOTHING, MemorySegment.ofArray(new byte[size]));
     }
@@ -196,7 +296,7 @@ final class StoreFixture {
         long first = entries.size() + 1L;
         entries.addAll(more);
         log.append(first, more, first - 1, syncNow);
-        store.apply(first, applied(first, more));
+        applyAll(first, more);
     }
 
     void write(LogEntry... more) throws IOException {

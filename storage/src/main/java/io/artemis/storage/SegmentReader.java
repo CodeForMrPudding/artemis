@@ -169,7 +169,8 @@ final class SegmentReader {
         return startOf(end) - startOf(first) + (end - first) * RecordCodec.up8(4L * segment.dimension());
     }
 
-    private long startOf(long row) throws IOException {
+    /** Where the part of a row begins in {@code records}, or the end of that file for the row after the last one. */
+    long startOf(long row) throws IOException {
         return row < rows ? keys.number(SegmentLayout.startAt(rows, row)) : records.file().contentSize();
     }
 

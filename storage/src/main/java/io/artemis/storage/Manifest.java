@@ -63,6 +63,19 @@ record Manifest(long number, ReplicaId id, long collection, int dimension, long 
         segments = List.copyOf(segments);
     }
 
+    /** The same content under another number, with a log that begins with another file. */
+    Manifest with(long otherNumber, long otherFirstLogFile) {
+        return new Manifest(otherNumber, id, collection, dimension, low, high, flushed, term, records, bytes, state,
+                segments, nextSegment, otherFirstLogFile);
+    }
+
+    /** What the store writes after {@code split} for one half of the range, at the position of that entry. */
+    Manifest half(long otherNumber, ReplicaId of, long from, long to, long position, long ofEntry,
+                  ShardStore.Usage inside, byte[] otherState, long otherFirstLogFile) {
+        return new Manifest(otherNumber, of, collection, dimension, from, to, position, ofEntry, inside.records(),
+                inside.bytes(), otherState, segments, nextSegment, otherFirstLogFile);
+    }
+
     /**
      * The content of the file.
      *

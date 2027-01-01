@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 
 /**
  * What the stores of one node share: the disk, the block cache, and the supply of memory for memtables. When
@@ -29,10 +30,14 @@ final class StoreShared {
     private final MemtableMemory memory;
     private final StoreSettings settings;
     private final CompactionQueue compactions;
+    private final BooleanSupplier isLow;
     private final List<ShardStore> stores = new CopyOnWriteArrayList<>();
     private final AtomicBoolean reliefPlanned = new AtomicBoolean();
 
-    StoreShared(Disk disk, Background background, BlockCache cache, MemtableMemory memory, StoreSettings settings) {
+    /** @param isLow whether the disk is {@code LOW}, so no snapshot is accepted (DES-005, Disk space) */
+    StoreShared(Disk disk, Background background, BlockCache cache, MemtableMemory memory, StoreSettings settings,
+                BooleanSupplier isLow) {
+        this.isLow = isLow;
         this.disk = disk;
         this.background = background;
         this.cache = cache;
@@ -59,6 +64,10 @@ final class StoreShared {
 
     StoreSettings settings() {
         return settings;
+    }
+
+    boolean isLow() {
+        return isLow.getAsBoolean();
     }
 
     CompactionQueue compactions() {

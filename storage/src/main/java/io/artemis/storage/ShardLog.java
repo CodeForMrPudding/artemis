@@ -1,5 +1,8 @@
 package io.artemis.storage;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.io.IOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
@@ -36,6 +39,8 @@ import java.util.function.LongSupplier;
  * </ul>
  */
 public final class ShardLog implements AutoCloseable {
+
+    private static final Logger LOG = LoggerFactory.getLogger(ShardLog.class);
 
     /** The most bytes one {@link #append} may write, counted on disk with headers and tags. */
     public static final int LARGEST_APPEND = LogFormat.LARGEST_GROUP;
@@ -116,6 +121,8 @@ public final class ShardLog implements AutoCloseable {
     private final AtomicLong notNeededBefore = new AtomicLong();
     private volatile Throwable failure;
     private volatile boolean closed;
+    /** Whether another log took its place, see {@link #replaceBy}. Guarded by `writing`. */
+    private boolean replaced;
     private final AtomicBoolean syncPlanned = new AtomicBoolean();
     private final AtomicBoolean closingPlanned = new AtomicBoolean();
     private final AtomicBoolean deletePlanned = new AtomicBoolean();
@@ -187,6 +194,11 @@ public final class ShardLog implements AutoCloseable {
     static ShardLog unusable(LogShared shared, Path replica, ReplicaId id, Damaged damage) {
         LogScan scan = new LogScan(LogReport.damaged(damage), List.of(), List.of());
         return new ShardLog(shared, replica, id, scan, new LogScan.Manifest(0, 0, 0), () -> 0, false);
+    }
+
+    /** What the logs of the node share. */
+    LogShared shared() {
+        return shared;
     }
 
     /** What {@link #open} found. */
@@ -982,6 +994,132 @@ public final class ShardLog implements AutoCloseable {
         return end <= flushed.get() && !needed ? now.getFirst() : null;
     }
 
+    // ---- Starting over ----
+
+    /** Puts a manifest in force that names a new first log file. */
+    interface Successor {
+
+        /**
+         * @param manifest the number of that manifest
+         * @param logFile the number of the file, which is on disk
+         * @throws VersionedFile.NameUnsure when nobody knows which manifest is on disk. Whatever else is thrown,
+         *     the one before is still there
+         */
+        void takeOver(long manifest, long logFile) throws IOException;
+    }
+
+    /**
+     * Puts an empty log that begins after {@code position} in the place of this one (DES-005, Snapshots). This
+     * one need not be usable for that, or open. When it throws something other than {@link LogFailed}, nothing
+     * has changed.
+     *
+     * <p>The new file names a manifest that does not exist yet, so it counts for nothing until the successor
+     * returns. Its number and that of the manifest are above every one on disk, whatever is damaged there.
+     *
+     * @param term the term of the entry at {@code position}, 0 when there is none
+     * @param lastManifest the highest number of a manifest that the caller knows, 0 for none
+     * @throws LogFailed when nobody knows which log counts after the next start, or the new file could not be
+     *     deleted after a failure. A later manifest would bring that one to life
+     */
+    void replaceBy(long position, long term, long lastManifest, Successor successor) throws IOException {
+        writing.lock();
+        syncing.lock();
+        preparing.lock();
+        deleting.lock();
+        try {
+            if (replaced) {
+                throw new IllegalStateException("another log took the place of the one in " + directory);
+            }
+            if (unfinished != null) {
+                Unfinished unneeded = unfinished;
+                unfinished = null;
+                unneeded.file().close();
+            }
+            if (!disk.exists(directory)) {
+                disk.createDirectory(directory);
+                disk.syncDirectory(replica);
+            }
+            long number = 0;
+            // One more than needed: after a failed rename, a manifest one higher than known may be on disk.
+            long manifest = lastManifest + 1;
+            for (String name : disk.list(directory)) {
+                String digits = name.endsWith(LogFormat.UNFINISHED)
+                        ? name.substring(0, name.length() - LogFormat.UNFINISHED.length()) : name;
+                if (LogFormat.isNumber(digits)) {
+                    number = Math.max(number, Long.parseLong(digits));
+                    manifest = Math.max(manifest, digits.equals(name) ? manifestNamedBy(Long.parseLong(name)) : 0);
+                }
+            }
+            number++;
+            manifest++;
+            try {
+                create(shared, replica, id, number, position + 1, term, manifest);
+                successor.takeOver(manifest, number);
+            } catch (VersionedFile.NameUnsure e) {
+                throw fail(e); // Either log may count, so the files of both stay.
+            } catch (IOException | RuntimeException | Error e) {
+                deleteNewFile(number, e);
+                throw e;
+            }
+            replaced = true; // From here on nothing may fail, because the new manifest counts.
+            try {
+                closeFiles();
+                if (settings.has(Mistake.NO_MEMORY_AFTER_MANIFEST_OF_REPLACEMENT)) {
+                    throw new OutOfMemoryError("for a test");
+                }
+            } catch (IOException | RuntimeException | Error e) {
+                Leftover.leave(replica, e);
+            }
+        } finally {
+            deleting.unlock();
+            preparing.unlock();
+            syncing.unlock();
+            writing.unlock();
+        }
+    }
+
+    /** The manifest that a log file names, or 0 when it does not say. */
+    private long manifestNamedBy(long number) throws IOException {
+        try (LogFileReader reader = new LogFileReader(disk, background, LogFormat.file(directory, number), id, number,
+                LogFormat.PAGE)) {
+            return reader.firstPage().manifest();
+        } catch (Damaged | NoSuchFileException e) {
+            return 0;
+        }
+    }
+
+    private void deleteNewFile(long number, Throwable cause) throws LogFailed {
+        try {
+            for (Path path : List.of(LogFormat.unfinished(directory, number), LogFormat.file(directory, number))) {
+                if (disk.exists(path)) {
+                    disk.delete(path);
+                }
+            }
+            disk.syncDirectory(directory);
+        } catch (IOException | RuntimeException e) {
+            e.addSuppressed(cause);
+            throw fail(e);
+        }
+    }
+
+    /** Ends the use of a log that was opened and not used. It writes and syncs nothing. */
+    void abandon() {
+        writing.lock();
+        syncing.lock();
+        preparing.lock();
+        deleting.lock();
+        try {
+            closeFiles();
+        } catch (IOException e) {
+            LOG.warn("A file of the log in {} could not be closed.", directory, e);
+        } finally {
+            deleting.unlock();
+            preparing.unlock();
+            syncing.unlock();
+            writing.unlock();
+        }
+    }
+
     // ---- State ----
 
     /**
@@ -1054,6 +1192,18 @@ public final class ShardLog implements AutoCloseable {
                 : new LogFailed("a write or sync of the log in " + directory + " failed", cause);
     }
 
+    /** Needs all four locks. A second call does nothing. */
+    private void closeFiles() throws IOException {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        lastEntries.close();
+        try (Disk.File current = written.file(); Disk.File next = unfinished == null ? null : unfinished.file()) {
+            unfinished = null; // Its file is left over, and the next start deletes it.
+        }
+    }
+
     /**
      * Syncs the log, and closes its files. A second call does nothing. When the first call throws nothing, all
      * entries survive a power loss, also those of a log that was opened and not used (DES-007, step 2). A
@@ -1079,11 +1229,7 @@ public final class ShardLog implements AutoCloseable {
                     syncHeld();
                 }
             } finally {
-                closed = true;
-                lastEntries.close();
-                try (Disk.File current = written.file(); Disk.File next = unfinished == null ? null : unfinished.file()) {
-                    unfinished = null; // Its file is left over, and the next start deletes it.
-                }
+                closeFiles();
             }
         } finally {
             deleting.unlock();
