@@ -115,6 +115,9 @@ class StorageMetricsTest {
         assertEquals(0, after.get("artemis_disk_state{state=\"ok\"}"));
         assertEquals(0, after.get("artemis_disk_state{state=\"low\"}"));
 
+        node.model().free(1L << 40);
+        node.clock().advance(2 * SECOND_NANOS);
+
         // A replica that leaves takes its series along, and one that comes back has them again.
         NodeFixture.close(other);
         assertFalse(scrape().keySet().stream().anyMatch(name -> name.contains("shard=\"8\"")));
