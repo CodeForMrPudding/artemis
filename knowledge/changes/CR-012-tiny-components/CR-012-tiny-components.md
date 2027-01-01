@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: pre-development
 entry_step: architecture
-stage: pre-development
+stage: development
 handoff:
 links:
   requirements: [REQ-004, REQ-005, REQ-021]
@@ -155,9 +155,7 @@ S-2 needs exact searches and a deadline, so it runs with `index`, step 5 of PLAN
 
 ## Open questions
 
-- (smari) Confirm the aim of 2 µs on a fast core, the one accepted case that misses it, and no budget on slow cores (proposed).
-- (smari) Confirm the two numbers of the scaled query: 2⁶⁴ and 2⁻⁴⁰ (proposed).
-- (smari) Confirm the start of 2⁻¹²⁰ under `l2`, and a warning at start on a processor without fused multiply-add (proposed).
+- Settled by the approval of 2026-12-31: the aim of 2 µs on a fast core, the one case that misses it, no budget on slow cores, 2⁶⁴ and 2⁻⁴⁰ for the scaled query, 2⁻¹²⁰ under `l2`, and the warning at start.
 - Processors with only slow cores, or of other makers, are not measured. The figures hold for one processor.
 
 ## Reviews
@@ -187,6 +185,7 @@ S-2 needs exact searches and a deadline, so it runs with `index`, step 5 of PLAN
 
 | Stage | Items | Approved by | Date | How |
 |---|---|---|---|---|
+| pre-development | ADR-014, DES-003, TST-003, DES-011, with the numbers under Open questions | smari | 2026-12-31 | in conversation: "I approve all four, merged 17 and 19, continue", answering the request that named the four. Pull request #17 listed the numbers |
 
 ## Hand-off
 
@@ -196,7 +195,7 @@ smari approved the faster `l2` as a change of the design on 2026-12-31, which st
 
 Round 4 passed on 2026-12-31.
 
-**Waits on smari:** approval of ADR-014, DES-003, TST-003 and DES-011, by name. Development starts after it (PIPE-001).
+smari approved the four items on 2026-12-31 and merged pull request #17, so development has started.
 
 ## Outcome
 

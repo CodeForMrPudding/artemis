@@ -2,7 +2,7 @@
 id: DES-003
 type: design
 title: Distances and exact top-k
-status: proposed
+status: approved
 owner: smari
 created: 2026-12-17
 links:
