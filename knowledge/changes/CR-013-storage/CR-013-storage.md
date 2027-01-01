@@ -106,7 +106,7 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 | 4a | Compaction | U-21, U-22, C-11, M-6, M-10, F-4; compactions in U-13, U-15, U-16, U-24, U-25, I-1 and I-3; I-4; P-3 |
 | 4b | Split, snapshots, `clear` | U-19, U-20, U-32; C-12 to C-15, C-17; M-7; S-2, S-3; P-4 |
 | 4c | `Storage` with its directories and its lock, disk space, the shares of memory, and the code for the change of the design. Also the memory of a store whose log ended (P4-3) | U-28, U-31, U-34 to U-37, C-16, C-18 to C-20c, I-1 and I-6 for these, UC-1 |
-| 4d | The check in the background, metrics, `checkpointFile`, the log line for damage, and `StorageEngine` removed | U-30, F-2, F-3, I-8, S-5, P-1, P-2, P-5 to P-7, and all others |
+| 4d | First the findings R5-1 to R5-3. Then the check in the background, metrics, `checkpointFile`, the log line for damage, and `StorageEngine` removed | U-30, F-2, F-3, I-8, S-5, P-1, P-2, P-5 to P-7, and all others |
 
 **Part 4a,** on branch `cr-013-storage-node`:
 
@@ -271,6 +271,7 @@ Those of part 4c:
 
 - (smari) Confirm the choices of part 4c, listed under "Those of part 4c".
 - (smari) Should DES-005 say at its next change what the first sync of a start covers, and get the two inputs of `openReplica`, the margin for small disks, and that log files which cannot be deleted stay in place (proposed)?
+- (smari) Should TST-005 get a case for closing the storage while a replica is opened, cleared, filled, split or started (proposed)?
 
 - (smari) F-1 with a power cut and S-4 need a Linux machine. Which one can be used?
 - (smari) The notice is an interface that `storage` declares and `replication` implements. ARCH-001 lists such interfaces. Should its table get the row at its next change (proposed)?
@@ -425,6 +426,9 @@ Those of part 4c:
 | 4 | development, part 4c | all | Passed. R3-1 to R3-5 verified. smari allowed rounds 3 and later on 2026-12-31 | | | |
 | 4 | development, part 4c | reliability | R4-1: no test closed the storage while a snapshot took effect or a split ran. The new test found a fault: closing left the files of a replica open that was opened and not started | DES-005 Operations; TST-005 U-36 | advisory | Fixed: `StoreShared` also knows the stores that were not started |
 | 4 | development, part 4c | reliability, requirement-fit | R4-2: a failure to take back a new data directory hid the first one. R4-3: the version check runs for 16 replicas at a time, not for 16 files | DES-005 Files; STD-001 | advisory | Fixed |
+| 5 | development, part 4c, the last change | reliability | Passed. R5-1: closing the storage does not wait for a `start` that runs, which could then still delete leftover files. `replication` closes its replicas first, so this needs a fault there | DES-005 Operations; TST-005 U-36 | advisory | Part 4d, first step |
+| 5 | development, part 4c, the last change | reliability | R5-2, R5-3: when memory runs out just after a store was made, or while one is closed, its segments are released twice or it still counts as open | ADR-004; AGENTS.md reliability lens | advisory | Part 4d, first step |
+| 5 | development, part 4c, the last change | requirement-fit | R5-4: U-36 does not name the case of closing the storage during another call, which the tests run | AGENTS.md Code rules | advisory | Asked under Open questions |
 
 Rounds 2 and 3 of part 4a also ended with blocking findings, and the same instruction of smari covers rounds 3 and 4.
 
@@ -582,3 +586,38 @@ To run a failed crash case again, use the command that the failure prints. It se
 - The end of an old transfer deleted the files of a new one, when the replica had been opened again in between.
 - A failed sync of one arriving file could be forgotten when the caller went on with the next.
 - The crash simulator took two directories for one when they had the same name one after the other. Each directory now has an identity of its own.
+
+**Part 4c, the storage of a node,** on branch `cr-013-storage-whole`.
+
+| Path in `storage/src/main/java/io/artemis/storage/` | What it is |
+|---|---|
+| `Storage` | The data directory of a node: its lock, its start, and the replicas that come and go |
+| `FormatCheck` | Looks at the version of every file before a start changes anything |
+| `OpenLogs`, `ReplicaListener` | The newest log of each replica, and the notice when one fails |
+| `Trash` | What could not be deleted yet, and replicas that were deleted |
+| `DiskSpace`, `DiskState`, `Space` | The free space, and what it allows |
+| `MemoryShares` | How the memory is divided between blocks, memtables and logs |
+| `DataDirectoryInUse`, `HardLinksMissing` | Why a start was refused |
+
+**Checks of part 4c, 2026-12-31,** on the same machine:
+
+- `gradlew.bat build --rerun-tasks`: 504 tests ran and none failed. One was skipped, S-4, because it needs Linux or macOS. 378 of them are in `storage`, 57 more than after part 4b. This was on the final code.
+- Making and deleting a replica was stopped at each of 44 steps, which gave 2,394 disks. The replica was there complete or gone.
+- A kill and then a power loss: making and deleting a replica was stopped at 168 steps, which gave 5,463 disks. No confirmed write was lost.
+- I-1: each of 50 operations of a start, and each of 57 of making, opening and deleting a replica, failed once and then three times in a row. Each time the next start had every confirmed write.
+- I-6: 33 sizes of free space were too small for a new replica, and none left a part of one. 18 starts with at most 4 KiB free all worked.
+- UC-1: a process with three replicas was killed four times while it wrote. No confirmed write was lost.
+- Defects were put back one at a time, 88 in all. Tests found 85 of them, some only after tests were added or made stronger.
+
+The three defects that no test finds:
+
+- The sync of the directory above is left out after a replica was deleted. The simulator takes a rename for one step, so it cannot show this.
+- A failed opening forgets its files. That log holds no file at that time.
+- The notice comes for a log that was replaced a moment before. The time between the two steps is too short for a test.
+
+**Defects found in this part,** all fixed, each with a test:
+
+- **A confirmed write could be lost,** also in the code that part 3 merged. A process was killed between a rename and its sync, the next run confirmed writes, and then the power failed. The new name was gone, and with it the writes. A start now syncs these names first.
+- Shard 0, the one of the cluster records, was not found again after a restart.
+- A new replica that failed and could not be taken back stayed usable.
+- Closing the storage did not wait for a replica that was being opened. It also left the files of one open that was not started.
