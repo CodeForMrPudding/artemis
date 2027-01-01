@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.function.IntPredicate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Space that comes back, and writes that go on meanwhile, on a real disk with a shard of 1 GiB (TST-005 F-4, P-3). */
@@ -136,6 +137,7 @@ class CompactionBenchmark {
     private void steadyPuts(StoreFixture fixture) throws Exception {
         int puts = 100_000;
         long changes = manifestNumber(fixture);
+        List<String> segments = segments(fixture);
         long[] nanos = new long[puts];
         long first = 0;
         List<List<AppliedEntry>> applied = List.of();
@@ -158,6 +160,7 @@ class CompactionBenchmark {
             nanos[i] = System.nanoTime() - before;
         }
         changes = manifestNumber(fixture) - changes;
+        assertFalse(new java.util.HashSet<>(segments(fixture)).containsAll(segments), "no compaction ran");
         Arrays.sort(nanos);
         // Each flush or compaction holds up one put or few, so the slowest puts are their pauses and more.
         long pause = nanos[puts - 1 - (int) (changes / 100)];
@@ -166,6 +169,39 @@ class CompactionBenchmark {
                 nanos[puts / 2] / 1_000, nanos[puts * 99 / 100] / 1_000, nanos[(int) (puts * 0.9999)] / 1_000,
                 nanos[puts - 1] / 1e6);
         assertTrue(pause <= 5_000_000, "a pause of " + pause / 1e6 + " ms, budget 5 ms");
+    }
+
+    private static List<String> segments(StoreFixture fixture) throws IOException {
+        return fixture.disk.list(fixture.directory.resolve("segments"));
+    }
+
+    @Test
+    void aFullMemtableIsFlushedInTwoSeconds(@TempDir Path directory) throws Exception {
+        // TST-005 P-3: 15,400 records take nearly the 64 MiB of a memtable
+        try (BackgroundThreads threads = new BackgroundThreads(4); Arena cache = Arena.ofShared()) {
+            StoreFixture fixture = open(directory, threads, cache);
+            long[] nanos = new long[5];
+            long most = 0;
+            for (int round = 0; round < nanos.length; round++) {
+                for (int id = 0; id < 15_400; id += BATCH) {
+                    List<LogEntry> batch = new ArrayList<>();
+                    for (int i = id; i < id + BATCH; i++) {
+                        batch.add(put(i + round * 15_400, i));
+                    }
+                    write(fixture, batch);
+                }
+                most = Math.max(most, fixture.store.memtableBytes());
+                long start = System.nanoTime();
+                fixture.store.flush();
+                nanos[round] = System.nanoTime() - start;
+            }
+            Arrays.sort(nanos);
+            System.out.printf("P-3: a memtable of %d MiB was flushed in %.0f ms at the median, %.0f ms at most%n",
+                    most >> 20, nanos[2] / 1e6, nanos[4] / 1e6);
+            assertEquals(64 << 20, most, 2 << 20);
+            assertTrue(nanos[4] <= 2 * SECOND);
+            fixture.close();
+        }
     }
 
     private static long manifestNumber(StoreFixture fixture) throws IOException {

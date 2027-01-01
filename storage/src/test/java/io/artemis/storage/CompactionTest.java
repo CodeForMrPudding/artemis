@@ -335,11 +335,85 @@ class CompactionTest {
                 fixture.store.flush();
             }
         }
-        fixture.write(StoreFixture.raiseLow(125));
+        StoreFixture now = fixture;
+        int[] steps = {0};
+        Runnable end = StoreFixture.atEachStepOfAFlush(fixture.model(), () -> {
+            if (++steps[0] == 5) {
+                now.write(StoreFixture.raiseLow(125));
+            }
+        });
         fixture.clock().run();
+        end.run();
+        assertTrue(steps[0] > 5);
         assertEquals(80, mostRows(fixture), "the manifest does not know the new range");
         assertNull(fixture.difference());
         fixture.close();
+    }
+
+    @Test
+    void aCompactionKeepsNoMemoryOfMemtables() throws Exception {
+        // TST-005 U-25, U-28
+        StoreFixture fixture = StoreFixture.inMemory(7).compacting().start();
+        for (int i = 0; i < 4; i++) {
+            fixture.write(true, puts(i * 50, i * 50 + 60, i));
+            fixture.store.flush();
+        }
+        fixture.write(put(1, 9));
+        int[] steps = {0};
+        Runnable end = StoreFixture.atEachStepOfAFlush(fixture.model(), () -> {
+            if (++steps[0] == 3) { // The job has begun, with a memtable that holds memory.
+                assertTrue(fixture.memory.usedBytes() > 0);
+                fixture.store.flush();
+                assertEquals(0, fixture.memory.usedBytes());
+            }
+        });
+        fixture.clock().run();
+        end.run();
+        assertTrue(steps[0] > 3);
+        assertNull(fixture.difference());
+        fixture.close();
+    }
+
+    @Test
+    void memoryThatRunsOutAfterTheManifestDoublesNoRow() throws Exception {
+        // TST-005 U-13, I-1, C-11, REQ-009 AC2
+        for (int then = 0; then < 4; then++) {
+            StoreFixture fixture = StoreFixture.inMemory(7).compacting().with(Mistake.NO_MEMORY_AFTER_MANIFEST).start();
+            for (int i = 0; i < 4; i++) {
+                fixture.write(true, puts(i * 50, i * 50 + 60, i));
+                fixture.store.flush();
+            }
+            fixture.write(true, List.of(delete(2)));
+            fixture.clock().run();
+            assertEquals(1, manifest(fixture).segments().size(), "the manifest is there, and readers do not know");
+            assertEquals(5, segments(fixture).size());
+            assertFalse(fixture.store.isMovingMarks());
+            assertNull(fixture.difference());
+            if (then == 1) {
+                fixture.write(true, List.of(delete(1), put(3, 9)));
+                fixture.store.flush();
+                assertEquals(5, manifest(fixture).segments().size());
+                assertNull(fixture.difference());
+            } else if (then == 2) {
+                fixture.clock().advance(9 * SECOND);
+                assertEquals(5, segments(fixture).size(), "it is tried again after 10 s");
+            }
+            if (then > 1) {
+                fixture.clock().advance(11 * SECOND);
+                assertEquals(210, manifest(fixture).segments().stream().mapToLong(Manifest.Segment::rows).sum());
+                assertNull(fixture.difference());
+            }
+            fixture.close();
+            assertEquals(0, fixture.model().openFiles());
+            fixture = fixture.on(fixture.model().afterKill()).start();
+            fixture.write(true, List.of(delete(4)));
+            assertNull(fixture.difference(), "case " + then);
+            fixture.store.flush();
+            fixture.close();
+            fixture = fixture.on(fixture.model().afterKill()).start();
+            assertNull(fixture.difference(), "case " + then);
+            fixture.close();
+        }
     }
 
     @Test

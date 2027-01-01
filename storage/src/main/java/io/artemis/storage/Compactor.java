@@ -43,6 +43,8 @@ final class Compactor {
     private final long retryNanos;
     private volatile boolean stopped;
     private volatile boolean checkShard;
+    /** After a failure, nothing is tried before this time. */
+    private volatile long notBefore;
 
     // Only the thread of a job uses these, and there is one job at a time.
     private Map<Long, Known> known = new HashMap<>();
@@ -54,6 +56,7 @@ final class Compactor {
         this.background = shared.background();
         this.queue = shared.compactions();
         this.retryNanos = shared.settings().retryNanos();
+        this.notBefore = background.nanoTime();
     }
 
     /** Begins to look for jobs: now, when {@link #request} asks for it, and for the whole shard every 10 minutes. */
@@ -88,15 +91,15 @@ final class Compactor {
 
     /** Looks for a job and does it. Whether there may be another one. */
     boolean runOne() {
-        if (stopped) {
-            return false;
+        if (stopped || background.nanoTime() - notBefore < 0) {
+            return false; // After a failure, a later try is planned.
         }
         try {
             return work();
         } catch (Stopped e) {
             return false;
         } catch (Damaged e) {
-            stopped = true; // The replica is filled again, which starts with a new store.
+            stopped = true; // A new store may compact again, once the replica was filled again.
             LOG.error("Damage was found in {} during a compaction. It is not compacted any more: {}", store,
                     e.getMessage());
             return false;
@@ -109,6 +112,7 @@ final class Compactor {
                 return false;
             }
             LOG.warn("A compaction of {} failed. It is tried again.", store, e);
+            notBefore = background.nanoTime() + retryNanos;
             background.schedule(this::request, retryNanos);
             return false;
         }
@@ -118,7 +122,7 @@ final class Compactor {
         try (ShardStore.Base base = store.compactionBase(); Arena arena = disk.memory()) {
             List<CompactionRules.Facts> facts = new ArrayList<>();
             Map<Long, Known> counted = new HashMap<>();
-            for (StoreParts.Part part : base.parts().segments) {
+            for (StoreParts.Part part : base.segments()) {
                 facts.add(count(part, base, arena, counted));
             }
             known = counted; // What is no longer there is forgotten.
@@ -131,7 +135,7 @@ final class Compactor {
                 reducing = false;
                 return false;
             }
-            List<StoreParts.Part> inputs = base.parts().segments.stream()
+            List<StoreParts.Part> inputs = base.segments().stream()
                     .filter(part -> job.segments().contains(part.number())).toList();
             if (job.reason() == CompactionRules.Reason.EMPTY) {
                 store.replaceSegments(inputs, null, null);

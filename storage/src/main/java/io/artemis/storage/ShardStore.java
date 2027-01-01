@@ -928,12 +928,15 @@ public final class ShardStore implements AutoCloseable {
 
     // ---- Compacting ----
 
-    /** The segments as the manifest describes them, held, and its range. */
-    record Base(StoreParts parts, long low, long high) implements AutoCloseable {
+    /**
+     * The segments as the manifest describes them, held, and its range. It holds no memtable, because a job may
+     * take minutes, and the memory of memtables must come back after their flush.
+     */
+    record Base(List<StoreParts.Part> segments, long low, long high) implements AutoCloseable {
 
         @Override
         public void close() {
-            parts.release();
+            segments.forEach(part -> part.segment().release());
         }
     }
 
@@ -947,7 +950,12 @@ public final class ShardStore implements AutoCloseable {
             while (true) {
                 StoreParts parts = shown.parts(); // Its segments and their bits change only with the manifest.
                 if (parts.hold()) {
-                    return new Base(parts, manifest.low(), manifest.high());
+                    try {
+                        parts.segments.forEach(part -> part.segment().hold()); // The parts hold them too.
+                        return new Base(parts.segments, manifest.low(), manifest.high());
+                    } finally {
+                        parts.release();
+                    }
                 }
                 checkOpen();
             }
@@ -998,7 +1006,13 @@ public final class ShardStore implements AutoCloseable {
             }
             manifest = next;
             manifestNumber.set(next.number());
-            changeOver(old, made, gone, numbers);
+            try {
+                changeOver(old, made, gone, numbers);
+            } finally {
+                if (made != null) {
+                    made.segment().release(); // The parts hold it now. If that failed, its files are left over.
+                }
+            }
         } finally {
             changing.unlock();
         }
@@ -1008,15 +1022,20 @@ public final class ShardStore implements AutoCloseable {
         return segments.resolve(Long.toString(part.number()));
     }
 
-    /** The manifest after a compaction. Sets the bits of rows that a flush marked since the old ones were read. */
+    /**
+     * The manifest after a compaction. Sets the bits of rows that a flush marked since the old ones were read.
+     *
+     * <p>It takes the segments that readers see now. They are those of the last manifest, unless the memory ran
+     * out between that manifest and the change for readers. Then this one puts it right.
+     */
     private Manifest describeReplaced(List<StoreParts.Part> old, NewSegment made, long[] gone,
                                       List<Compactor.NewRows> numbers) {
         Map<Long, Integer> places = placesOf(old);
         List<Manifest.Segment> described = new ArrayList<>();
-        for (Manifest.Segment now : manifest.segments()) {
+        for (StoreParts.Part now : shown.parts().segments) {
             Integer place = places.get(now.number());
             if (place == null) {
-                described.add(now);
+                described.add(new Manifest.Segment(now.number(), now.segment().rows(), now.files(), now.gone()));
                 continue;
             }
             if (made != null) {
@@ -1058,8 +1077,7 @@ public final class ShardStore implements AutoCloseable {
     private void changeOver(List<StoreParts.Part> old, NewSegment made, long[] gone,
                             List<Compactor.NewRows> numbers) {
         Map<Long, Integer> places = placesOf(old);
-        RowMarks moved = RowMarks.NONE;
-        if (made != null) {
+        try {
             StoreParts before;
             long position;
             applying.lock();
@@ -1071,55 +1089,91 @@ public final class ShardStore implements AutoCloseable {
             } finally {
                 applying.unlock();
             }
+            RowMarks moved = RowMarks.NONE;
+            long low;
+            long first;
             try {
-                moved = marksUpTo(position, before, places, gone, numbers);
+                if (made != null) {
+                    if (made.number() % 2 == 1 && settings.has(Mistake.NO_MEMORY_AFTER_MANIFEST)) {
+                        throw new OutOfMemoryError("for a test");
+                    }
+                    moved = marksUpTo(position, before, places, gone, numbers);
+                }
+                low = before.low;
+                first = firstRow(made, before, places, numbers);
             } finally {
                 before.release();
             }
-        }
-        applying.lock();
-        try {
-            Shown now = shown;
-            StoreParts parts = now.parts();
-            long first = made == null ? 0 : made.segment().rows();
-            List<StoreParts.Part> next = new ArrayList<>();
-            for (StoreParts.Part part : parts.segments) {
-                Integer place = places.get(part.number());
-                if (place == null) {
-                    next.add(part);
-                    continue;
-                }
-                if (made != null) { // The range may have changed since the rows were copied.
-                    first = Math.min(first, numbers.get(place).firstFrom(part.firstRow(), (int) first));
-                }
+            applying.lock();
+            try {
+                changeOver(places, made, gone, numbers, moved, low, first);
+            } finally {
+                applying.unlock();
             }
-            if (made != null) {
-                RowMarks.Builder late = new RowMarks.Builder();
-                for (Mark mark : newMarks) {
-                    Integer place = places.get(mark.segment());
-                    int row = place == null ? -1 : numbers.get(place).of(mark.row());
-                    if (row >= 0) {
-                        late.add(row, mark.position());
-                    }
-                }
-                next.add(new StoreParts.Part(made.number(), made.segment(), made.files(), gone,
-                        moved.and(late.build()), first, made.segment().rows()));
-                next.sort(Comparator.comparingLong(StoreParts.Part::number));
-            }
-            shown = now.with(new StoreParts(parts.memtables, next, parts.low, parts.high));
-            for (StoreParts.Part part : parts.segments) {
-                if (places.containsKey(part.number())) {
-                    part.segment().afterUse(() -> background.execute(() -> deleteDirectory(directoryOf(part))));
-                }
-            }
-            parts.release();
         } finally {
+            applying.lock();
             newMarks = null;
             applying.unlock();
         }
-        if (made != null) {
-            made.segment().release(); // The parts hold it now.
+    }
+
+    /** Whether marks are collected for a compaction now. */
+    boolean isMovingMarks() {
+        applying.lock();
+        try {
+            return newMarks != null;
+        } finally {
+            applying.unlock();
         }
+    }
+
+    /** The first row of the new segment that is inside the range of these parts. */
+    private static long firstRow(NewSegment made, StoreParts parts, Map<Long, Integer> places,
+                                 List<Compactor.NewRows> numbers) {
+        long first = made == null ? 0 : made.segment().rows();
+        for (StoreParts.Part part : parts.segments) {
+            if (made != null && places.containsKey(part.number())) {
+                first = Math.min(first, numbers.get(places.get(part.number())).firstFrom(part.firstRow(), (int) first));
+            }
+        }
+        return first;
+    }
+
+    /** The short part, while no entry is applied. Nothing that is changed here can be seen when it fails. */
+    private void changeOver(Map<Long, Integer> places, NewSegment made, long[] gone, List<Compactor.NewRows> numbers,
+                            RowMarks moved, long low, long first) {
+        Shown now = shown;
+        StoreParts parts = now.parts();
+        List<StoreParts.Part> next = new ArrayList<>();
+        List<Segment> replaced = new ArrayList<>();
+        List<Runnable> deletions = new ArrayList<>();
+        for (StoreParts.Part part : parts.segments) {
+            if (places.containsKey(part.number())) {
+                replaced.add(part.segment());
+                deletions.add(() -> background.execute(() -> deleteDirectory(directoryOf(part))));
+            } else {
+                next.add(part);
+            }
+        }
+        if (made != null) {
+            RowMarks.Builder late = new RowMarks.Builder();
+            for (Mark mark : newMarks) {
+                Integer place = places.get(mark.segment());
+                int row = place == null ? -1 : numbers.get(place).of(mark.row());
+                if (row >= 0) {
+                    late.add(row, mark.position());
+                }
+            }
+            // The range rises seldom, and hardly ever just now.
+            next.add(new StoreParts.Part(made.number(), made.segment(), made.files(), gone, moved.and(late.build()),
+                    parts.low == low ? first : firstRow(made, parts, places, numbers), made.segment().rows()));
+            next.sort(Comparator.comparingLong(StoreParts.Part::number));
+        }
+        shown = now.with(new StoreParts(parts.memtables, next, parts.low, parts.high));
+        for (int i = 0; i < replaced.size(); i++) {
+            replaced.get(i).afterUse(deletions.get(i));
+        }
+        parts.release();
     }
 
     /** The marks up to this position that are not among the bits of the new segment, under its row numbers. */

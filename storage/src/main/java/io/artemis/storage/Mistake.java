@@ -20,5 +20,10 @@ enum Mistake {
     /** M-6: the segments that a compaction replaced are deleted before its manifest is written. */
     OLD_FILES_BEFORE_MANIFEST,
     /** M-10: the manifest of a compaction takes the applied position, not the flushed one. */
-    COMPACTION_TAKES_APPLIED_POSITION
+    COMPACTION_TAKES_APPLIED_POSITION,
+    /**
+     * No mistake but a fault: memory runs out after the manifest of a compaction is on disk, and before readers
+     * see it. It does so for new segments with an odd number, so that the next try succeeds.
+     */
+    NO_MEMORY_AFTER_MANIFEST
 }

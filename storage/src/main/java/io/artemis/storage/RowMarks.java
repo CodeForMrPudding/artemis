@@ -9,24 +9,30 @@ import java.util.Arrays;
  */
 final class RowMarks {
 
-    static final RowMarks NONE = new RowMarks(new int[0], new long[0]);
+    static final RowMarks NONE = new RowMarks(new int[0], new long[0], null);
 
     private final int[] rows;
     private final long[] positions;
+    /** Marks on other rows, or null. */
+    private final RowMarks more;
 
-    private RowMarks(int[] rows, long[] positions) {
+    private RowMarks(int[] rows, long[] positions, RowMarks more) {
         this.rows = rows;
         this.positions = positions;
+        this.more = more;
     }
 
     /** The position since when a row is gone, or 0 when nothing here says so. */
     long gone(long row) {
         int at = rows.length == 0 ? -1 : Arrays.binarySearch(rows, (int) row);
-        return at < 0 ? 0 : positions[at];
+        if (at >= 0) {
+            return positions[at];
+        }
+        return more == null ? 0 : more.gone(row);
     }
 
     int count() {
-        return rows.length;
+        return rows.length + (more == null ? 0 : more.count());
     }
 
     interface User {
@@ -36,6 +42,9 @@ final class RowMarks {
     void each(User user) {
         for (int i = 0; i < rows.length; i++) {
             user.use(rows[i], positions[i]);
+        }
+        if (more != null) {
+            more.each(user);
         }
     }
 
@@ -47,22 +56,15 @@ final class RowMarks {
                 kept.add(row, since);
             }
         });
-        return kept.count == rows.length ? this : kept.build();
+        return kept.count == count() ? this : kept.build();
     }
 
-    /** These marks and some more, on other rows. */
-    RowMarks and(RowMarks more) {
-        if (more.rows.length == 0) {
+    /** These marks and some later ones, on other rows. It copies nothing, because no entry is applied meanwhile. */
+    RowMarks and(RowMarks later) {
+        if (later.rows.length == 0) {
             return this;
         }
-        int[] bothRows = new int[rows.length + more.rows.length];
-        long[] bothPositions = new long[bothRows.length];
-        for (int at = 0, a = 0, b = 0; at < bothRows.length; at++) {
-            boolean first = b == more.rows.length || a < rows.length && rows[a] < more.rows[b];
-            bothRows[at] = first ? rows[a] : more.rows[b];
-            bothPositions[at] = first ? positions[a++] : more.positions[b++];
-        }
-        return new RowMarks(bothRows, bothPositions);
+        return rows.length == 0 ? later : new RowMarks(later.rows, later.positions, this);
     }
 
     /** Collects marks in any order, each row at most once. */
@@ -93,7 +95,7 @@ final class RowMarks {
                 byRow[i] = (int) (sorted[i] >>> 32);
                 since[i] = positions[(int) sorted[i]];
             }
-            return new RowMarks(byRow, since);
+            return new RowMarks(byRow, since, null);
         }
     }
 }
