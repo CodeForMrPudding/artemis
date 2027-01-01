@@ -645,7 +645,7 @@ class SnapshotTest {
             written.store.flush();
             written.close();
             ModelDisk disk = written.model().afterKill();
-            long named = manifestNamedByLog(disk);
+            long named = manifestNamedByLog(disk, LogFixture.ID);
             assertTrue(named > 2, "named " + named);
             long highestSegment = disk.list(StoreFixture.SEGMENTS).stream().mapToLong(Long::parseLong).max().orElseThrow();
             long highestLog = disk.list(LogFixture.LOG).stream().filter(LogFormat::isNumber).mapToLong(Long::parseLong)
@@ -801,12 +801,12 @@ class SnapshotTest {
     }
 
     /** The highest number of a manifest in the first page of a log file. */
-    private static long manifestNamedByLog(ModelDisk disk) throws IOException {
+    private static long manifestNamedByLog(ModelDisk disk, ReplicaId id) throws IOException {
         long highest = 0;
         for (String name : disk.list(LogFixture.LOG)) {
             if (LogFormat.isNumber(name)) {
                 try (LogFileReader reader = new LogFileReader(disk, new ManualBackground(), LogFixture.LOG.resolve(name),
-                        LogFixture.ID, Long.parseLong(name), LogFormat.PAGE)) {
+                        id, Long.parseLong(name), LogFormat.PAGE)) {
                     highest = Math.max(highest, reader.firstPage().manifest());
                 }
             }
@@ -1011,6 +1011,9 @@ class SnapshotTest {
                 } catch (IOException e) {
                     assertTrue(attempt < times, e::toString);
                     assertNull(fixture.difference(), "nothing has changed");
+                    ModelDisk now = fixture.model().afterKill();
+                    assertTrue(manifestNamedByLog(now, FOLLOWER) <= manifest(now).number(),
+                            "a log file would count once the manifest has its number");
                     assertEquals(6, LogFixture.readAll(fixture.log, 1).size());
                 }
             }
