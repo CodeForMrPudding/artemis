@@ -32,7 +32,7 @@ smari, 2026-12-31: "I want you to publish all the PRs till tokens run out. I wan
 
 ## Impact assessment
 
-Step 4 builds DES-005, which is approved, and implements the cases of TST-005. No requirement changes. DES-005 gets one addition, the position that `append` takes (Choices). If the code shows that DES-005 cannot work as written, the work stops there and goes back to pre-development (PIPE-002).
+Step 4 builds DES-005, which is approved, and implements the cases of TST-005. No requirement changes. At the start, DES-005 was to get one addition only, the position that `append` takes (Choices). If the code shows that DES-005 cannot work as written, the work stops there and goes back to pre-development (PIPE-002).
 
 | Item | What changes |
 |---|---|
@@ -48,7 +48,7 @@ Step 4 builds DES-005, which is approved, and implements the cases of TST-005. N
 
 **Entry stage at the start:** development, under PIPE-002, as PLAN-001 says for each step. The log, segments, manifest and snapshots are a protected area (AGENTS.md), so they enter no lower than Design. Their design and test specification are approved, so this CR adds no design. smari merges its code.
 
-**What does not apply:** no product or pre-development stage, since DES-005 and TST-005 are approved. No UX or guide: only other modules call `storage`. No regression case: this builds new code and fixes no bug.
+**What does not apply,** as assessed at the start: no product or pre-development stage, since DES-005 and TST-005 were approved. No UX or guide: only other modules call `storage`. No regression case: this builds new code and fixes no bug.
 
 ## Dependencies
 
@@ -104,9 +104,10 @@ The step is built in four parts, each a merge request of its own (proposed), so 
 | `apply` gives up after 10 s without memory, so that `replication` can react | DES-005, Records in memory and Failure handling; TST-005 U-28 |
 | `writeState` still tries after the log failed, as DES-007 step 3 needs | DES-005, Writing to the log; TST-005 C-18, C-20 and I-1 |
 | What a failed `close` leaves behind | DES-005, Operations; TST-005 C-20a |
+| The log tells `replication` when it fails in the background (proposed). `writeState` used to show that, and no longer does | DES-005, Operations and Writing to the log; TST-005 C-20b |
 | The choices of parts 1 to 3 below, as built | DES-005, in the sections they belong to |
 
-Checked, unchanged: DES-007, whose step 3 now has what it needs, and whose queue handles the wait. DES-009, which uses the store through `replication`. The code for the first two rows comes with part 4, after the approval.
+Checked, unchanged: DES-007, whose step 3 now has what it needs, and whose queue handles the wait. DES-009, which uses the store through `replication`. The code for the first two rows and the notice comes with part 4, after the approval.
 
 **Choices inside the design** (proposed), for the reviewers. DES-005 leaves them open. Those that a caller, a file on disk or an operator can notice are in DES-005 since the change above:
 
@@ -261,6 +262,13 @@ Those of part 3:
 | 1 | pre-development, change of the design | requirement-fit, reliability | D1-6 to D1-9: who deletes leftover log files; what a successful `writeState` says about the log; which wait has the limit of 10 s; the state must be the same each time it is asked for | DES-007 step 3; `AppliedEntry` | advisory | Fixed |
 | 1 | pre-development, change of the design | reliability | D1-10: cases for a batch given up in the middle, and for more ways in which `writeState` and the log fail | TST-005 | advisory | Fixed: U-28, C-18, C-20 |
 | 1 | pre-development, change of the design | architecture-standards | D1-11: paragraphs of more than three sentences | STD-001 | advisory | Fixed |
+| 2 | pre-development, change of the design | reliability | D2-1: the design said that a restart marks the replica after a failed sync that nobody saw. ADR-016 counts such a log as whole when only the process restarted, so the failure could be forgotten | ADR-016 statement 4; DES-007 steps 1 and 3 | blocking | Fixed: the log tells `replication` at once; TST-005 C-20b |
+| 2 | pre-development, change of the design | reliability, requirement-fit | D2-2 to D2-8: which failures come from the background; two rules for a file that cannot be deleted; what `start` deletes; errors of `read`; what still works on a failed and on a damaged log; how the 10 s count | DES-005 Failure handling; `ShardLog`; `ShardStore` | advisory | Fixed |
+| 2 | pre-development, change of the design | reliability, requirement-fit | D2-9 to D2-13: missing expectations in U-28, C-20 and I-6; C-20a in no line of the coverage table; a cache without any block; the state that `openReplica` returns | TST-005; `Replica` | advisory | Fixed |
+| 2 | pre-development, change of the design | architecture-standards | D2-14, D2-15: text of the assessment that the escalation made wrong; long paragraphs | STD-001 | advisory | Fixed |
+| 2 | pre-development, change of the design | all | D1-1 to D1-6, D1-8 to D1-10 verified; D1-7 and D1-11 not, see D2-1 and D2-15 | | | |
+
+Round 2 ended with a blocking finding, which hands the stage to smari. smari's standing instruction of 2026-12-31 covers it: "If something fails fix it and run a review round on the proposed fix."
 
 ## Approvals
 

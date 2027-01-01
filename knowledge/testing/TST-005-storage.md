@@ -33,7 +33,7 @@ Replication decides what a report means (DES-007), and logs the messages of UX-0
 | REQ-003 AC1 | U-13, I-3 |
 | REQ-003 AC2 | U-13 |
 | REQ-004 AC7 | U-24 |
-| REQ-009 AC1 | C-1 to C-20, F-1 |
+| REQ-009 AC1 | C-1 to C-20, C-20a, C-20b, F-1 |
 | REQ-009 AC2 | C-1 to C-20, I-3, UC-1 |
 | REQ-009 AC3 | U-4 to U-7, U-17, U-30, F-3, U-27b |
 | REQ-009 AC4 | U-7, F-2 |
@@ -97,7 +97,7 @@ Unit cases run against the model `Disk` of the crash simulator unless they say o
 | U-27b | Reused blocks | A block given to another file between a reader's look-up and its hold, and between its hold and its read of the name; 32 threads reading through a cache of 4 blocks while blocks are given away, on x86 and on ARM, each block's bytes naming their file and block; a read that fails after a claim | A hold on a claimed block fails and the reader looks up again; a reader that sees another name lets go and looks up again; no reader ever gets another file's bytes. After a failed read the block is free again and the waiters get the checked error. Until CI has ARM, the case runs on x86 and the ARM run is reported as not done |
 | U-27c | Memtable pieces | A piece handed out again while a broken reader still points into it, forced in a test | The check finds it: an internal error and a log line (ADR-004) |
 | U-27a | Cache of log entries | Followers nearly up to date read from memory; others from files | Hits and misses of the log-entry cache counted |
-| U-28 | Memory | Memtables that fill the supply; the log entries kept in memory, 8 MiB for each shard | `apply` waits for a flush instead of passing the supply. On a settable clock, without a flush, it gives up after 10 s and not before, with `IOException`. In the middle of a batch, the entries before it stay applied, counts are theirs, and a repeat applies the rest. The shares follow DES-005 |
+| U-28 | Memory | Memtables that fill the supply; the log entries kept in memory, 8 MiB for each shard | `apply` waits for a flush instead of passing the supply. On a settable clock, without a flush, it gives up after 10 s and not before, with `IOException`. In the middle of a batch, the entries before it stay applied, counts are theirs, and a repeat applies the rest. The same holds when the machine gives no memory for a piece. A full memtable whose flush takes longer than 10 s is waited for; after three failed flushes, `IOException`. The shares follow DES-005 |
 | U-29 | Open files | 4,001 files in use | The least recently used is closed and opened again when needed |
 | U-30 | Check in the background | Damage in a block that no request reads | Found within one pass, read past the cache, at no more than 20 MiB per second |
 
@@ -149,7 +149,8 @@ Each crash point of DES-005 is a case. The crash simulator stops the program the
 | C-17 | `clear`: before and after its manifest | The old store or an empty one; numbers above the highest found |
 | C-18 | `writeState`, any manifest: before and after the rename, before the directory sync; and a rename or directory sync that fails | The old or the new version, each complete; a failed rename or directory sync of a manifest or of `state` gives `LogFailed`. On a log that was healthy before, `writeState` called again then succeeds |
 | C-19 | `deleteReplica`, a file that cannot be deleted | The replica gone at the next start; the file retried from `trash/` |
-| C-20 | The log fails: a sync of it; a rename or directory sync of a manifest; the directory sync after a deletion. Then `writeState`, which succeeds; or fails and is called again; or cannot make its temporary file because the disk is full | `LogFailed` for this and every later call, except `writeState`; no sync of the log tried again. After a crash, `state` has the new content when `writeState` returned, and otherwise the old or the new one. Without its temporary file `writeState` gives `IOException`, and `state` is the old one |
+| C-20 | The log fails: a sync of it; a rename or directory sync of a manifest; the directory sync after a deletion. Then `writeState`, which succeeds; or fails and is called again; or cannot make its temporary file because the disk is full | `LogFailed` for this and every later call, except `writeState`; no sync of the log tried again. After a crash, `state` has the new content when `writeState` returned, and otherwise the old or the new one. Without its temporary file `writeState` gives `IOException`, and `state` is the old one. Called again on a failed log, `writeState` succeeds, and every other call still gives `LogFailed` |
+| C-20b | The log fails in the background, with no call after it: a sync under `interval`; a closing group; the sync after a deletion; the manifest of a flush | The notice comes once, from a background thread, in each case. `writeState` then succeeds, and after a crash `state` has the mark |
 | C-20a | `close`, whose sync cannot open a file | `IOException`; the files are closed, and a second call does nothing. After a crash the log is intact or interrupted, and no synced entry is missing |
 
 For every case: each entry confirmed as durable is there, nothing is there in part, the report fits, and records and counts equal those of a replica that did not crash.
@@ -189,7 +190,7 @@ It replaces `Disk` with a model in memory that records every write, sync, creati
 | I-3 | Counts after a crash | Puts, replacements and deletes between any two steps of a compaction, flush and split, then a crash and the log applied again | Records and counts equal those of a replica that did not crash |
 | I-4 | Storage checker | `python tools/storage-model/storage_model.py`, every case one at a time, one core, about 2 GB | Exit code 0: no failure in `entries`, `views`, `split` and `refill`, and a failure found in each of the nine `broken-...` cases. Run by hand after every change to flush, compaction, split or refill, and in CI once it exists |
 | I-5 | Log checker | `python tools/log-model/log_model.py` | Exit code 0: no crash taken for damage, no changed sector missed |
-| I-6 | Full disk | A model disk that fills up at every step, then frees space | `DiskFull` where DES-005 says; no damage; work goes on once space returns |
+| I-6 | Full disk | A model disk that fills up at every step, then frees space | `DiskFull` where DES-005 says; no damage; work goes on once space returns, except on a log whose own write or `writeState` failed |
 | I-7 | ~~Damaged index file~~ | Retired by CR-004. See I-8 | — |
 | I-8 | `storage` and `index` | `applied` for every put, replacement, delete and event; a failure inside `index`; checkpoints written through `checkpointFile` and a crash at each step | `applied` runs on the applying thread before the position is published; apply never fails because of `index`; a checkpoint is replaced whole or not at all |
 

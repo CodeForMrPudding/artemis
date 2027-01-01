@@ -108,7 +108,7 @@ flowchart LR
 | `open` | Settings | `Storage` | `DataDirectoryInUse`, `UnknownFormat`, `HardLinksMissing`, `IOException` |
 | `replicas` | — | Shard and replica number of each directory | `IOException` |
 | `createReplica` | Shard, replica number, dimension, range of `order`, first content of `state` | Empty replica | `IOException` |
-| `openReplica` | Shard, replica number | `ShardLog`, `ShardStore` and a report, see Opening a shard | `UnknownFormat`, `IOException` |
+| `openReplica` | Shard, replica number, and whom to tell when the log fails | `ShardLog`, `ShardStore`, the state of `replication` at the flushed position, and a report, see Opening a shard | `UnknownFormat`, `IOException` |
 | `deleteReplica` | Shard, replica number | — | `IOException` |
 | `diskState` | — | `OK`, `LOW` or `FULL`, and the free bytes | — |
 
@@ -118,11 +118,11 @@ flowchart LR
 |---|---|---|---|
 | `append` | Position of the first entry, entries with term and type, commit position, sync at once or not | Position of the last one | `DiskFull`, `LogFailed`, `IOException` |
 | `sync` | — | Position up to which the log is durable | `LogFailed`, `IOException` |
-| `read` | First position, largest number of bytes | Entries with their terms | `Damaged`, `NoLongerKept` |
+| `read` | First position, largest number of bytes | Entries with their terms | `Damaged`, `NoLongerKept`, `LogFailed`, `IOException` |
 | `startFileAt` | Position | — ; everything from this position on is cut off | `LogFailed`; `Damaged`, `NoLongerKept`, `IOException`, and then nothing is cut |
 | `notNeededBefore` | Position | — | — |
 | `readState`, `writeState` | —; the new content | The content of `state`; —, once it is synced | `Damaged`, `LogFailed`; `LogFailed` only when this write fails, `IOException` |
-| `close` | — | —, once everything is synced | `LogFailed`, also when a write or sync failed earlier; `IOException` |
+| `close` | — | —, once everything is synced; for a damaged log, without a sync | `LogFailed`, also when a write or sync failed earlier; `IOException` |
 
 **`ShardStore`**
 
@@ -160,15 +160,17 @@ The names without `Exception` in these tables are checked exceptions too, and ex
 
 **What `replication` provides:** when a manifest is written, the store asks for the replica's own state at the flushed position. This is the newest set of replicas, the epochs, the splits and the allowance (DES-007), and for the cluster records the records themselves (DES-009). The store keeps it as bytes it does not read, up to 64 MiB (proposed).
 
+**What the log tells `replication`:** when a write or sync fails and ends the log, it calls the notice that `openReplica` got. It does so once, at once and from a background thread, whichever thread met the failure. `replication` then follows step 3 of DES-007, also for a replica without any traffic.
+
 **What `apply` takes:** for each entry its position, and one of three things: a record, a new lower end of the range, or nothing. The store does not know the types of entries, so `replication` reads the entries. After a start it also reads the log from the flushed position on.
 
-An entry that changes the state of `replication` brings a way to ask for that state. The store keeps it with the position, and asks when it writes the manifest. It may ask from any thread and more than once. The answer must be the same each time, whatever was applied since.
+An entry that changes the state of `replication` brings a way to ask for that state. The store keeps it with the position, and asks when it writes the manifest.
 
-The state in the manifest therefore always belongs to the flushed position, whichever thread runs the flush.
+It may ask from any thread and more than once. The answer must be the same each time, whatever was applied since. The state in the manifest therefore always belongs to the flushed position, whichever thread runs the flush.
 
 **An `IOException` of the log that is not one of the named errors** means that a file could not be opened, made or deleted. No entry was written, and the same call may be tried again.
 
-`close` is the exception, because it closes the files whatever happens. After any error from it, the log is not known to be synced, and a second call does nothing. `replication` then records no clean stop (DES-007, step 2).
+`close` is the exception, because it closes the files whatever happens. After any error from it, the log is not known to be synced, and a second call does nothing. `replication` then records no clean stop (DES-007, step 2). It records none for a damaged log either, whose `close` syncs nothing.
 
 ## The log
 
@@ -221,13 +223,15 @@ Older files still contain the replaced entries, and the rule in the next section
 
 A cut can leave a file without any entry that still counts. Such a file is not kept for `replication`. It is deleted when it is the oldest one and the flushed position has reached the end of the cut log.
 
-**A failed write or sync** ends the use of this log. Every later call fails with `LogFailed`, and `replication` follows step 3 of DES-007. The sync is never tried again, because the operating system may have dropped the data.
+**A failed write or sync** ends the use of this log. Every later call that reads or writes entries fails with `LogFailed`, and `replication` follows step 3 of DES-007. The sync is never tried again, because the operating system may have dropped the data.
 
 **`writeState` is the exception.** DES-007 writes the mark of the replica at exactly that moment, so `writeState` still tries. It writes and syncs a whole new file, and reuses nothing of an earlier try.
 
 - **Its own write, sync, rename or directory sync fails:** it gives `LogFailed` and ends the use of the log. A full disk counts too, when the write meets it. The old or the new content is on disk, and a later call may try again.
-- **Its temporary file cannot be made:** it gives an `IOException`. Nothing has changed, and the log can still be used.
-- **It succeeds:** this says nothing about the log. `replication` learns of a failed log from its next `append`, `sync` or `read`. Only a sync in the background can fail unseen, and only under `interval` does it cover confirmed entries. If the process ends before such a call, step 1 of DES-007 marks the replica `unproven`.
+- **Its temporary file cannot be made:** it gives an `IOException`. Nothing has changed, and the log is as it was before.
+- **It succeeds:** this says nothing about the log.
+
+**A failure in the background** is met by no caller: a sync under `interval`, a closing group, a deletion, or the manifest of a flush. The log therefore tells `replication` itself (Operations). Until the mark is on disk, the end of the process would make the replica forget the failure. This short gap follows every failed sync, whoever met it.
 
 ### Telling an interrupted write from damage
 
@@ -257,11 +261,13 @@ If damage looks like an interruption, the replica still counts as incomplete (DE
 
 ### Keeping the log
 
-A log file is deleted when all its entries are at or before the flushed position, and `replication` no longer needs them. `notNeededBefore` tells the latter. When the kept files of a replica pass 1 GiB, the second condition no longer applies (ADR-016). The oldest file always goes first, and the newest is never deleted. 
+A log file is deleted when all its entries are at or before the flushed position, and `replication` no longer needs them. `notNeededBefore` tells the latter. When the kept files of a replica pass 1 GiB, the second condition no longer applies (ADR-016). The oldest file always goes first, and the newest is never deleted.
 
 The directory is synced after each deletion. Otherwise a power loss could bring back an older file without the next one, which looks like a missing file. If that sync fails, the use of the log ends, as after a failed rename.
 
-The last entries of each log also stay in memory, up to 8 MiB for each shard (proposed) and a limit for the node (see Memory). Followers that are nearly up to date get them from there. They lie off the Java heap (ADR-004), in pieces of 64 KiB (proposed). Each entry counts 64 bytes more, for what it takes on the Java heap. A shard that gets no piece drops its own oldest entries.
+The last entries of each log also stay in memory, up to 8 MiB for each shard (proposed) and a limit for the node (see Memory). Followers that are nearly up to date get them from there. 
+
+They lie off the Java heap (ADR-004), in pieces of 64 KiB (proposed). Each entry counts 64 bytes more, for what it takes on the Java heap. A shard that gets no piece drops its own oldest entries.
 
 ## Records in memory
 
@@ -272,7 +278,8 @@ A **memtable** holds the records of the newest entries. It is a skip list in off
 - A memtable is closed for writing and flushed at 64 MiB (ADR-003), which is 32 pieces. Everything counts: records, the links of the skip list, and 24 bytes for each row that is marked as gone. The marks lie in the memtable that is the newest when they are made. The first mark also takes a table of 512 KiB.
 - It is also flushed 10 minutes after its first entry (proposed), and before a split or snapshot. A shard whose entries are not records, such as the cluster records, is flushed after 64 MiB of log (proposed).
 - When three quarters of the node's supply are used (proposed), the largest memtable of the node is flushed. When it cannot be flushed, the next largest one is, so one broken shard stops no other.
-- When none is left, or the machine has no memory for another piece, `apply` waits for at most 10 s. Then it stops before the entry with an `IOException`. Entries of the batch before it stay applied, and the applied position says so.
+- When none is left, or the machine has no memory for another piece, `apply` waits. Each entry waits at most 10 s, counted from when no memory was there. Flushes that run meanwhile count too.
+- Then `apply` stops before the entry with an `IOException`. Entries of the batch before it stay applied, and the applied position says so.
 - `replication` then repeats `apply`, as after every such error (Failure handling). Meanwhile, waiting writes fill the queue of DES-007, whose limit refuses new ones.
 
 ### Applying entries
@@ -309,7 +316,9 @@ Encryption at rest (REQ-023) will need more data for each block. It gets a new f
 
 A block file holds at most 1 TiB (proposed), so the list that opening it reads has a limit too.
 
-The writer of a segment keeps two numbers for each row until the end: where its record starts, and its magnitude. It holds up to 1 MiB of each in memory (proposed). More goes to a temporary file with checksums. One that cannot be deleted afterwards does not fail the segment; the next start deletes it.
+The writer of a segment keeps two numbers for each row until the end: where its record starts, and its magnitude. It holds up to 1 MiB of each in memory (proposed). More goes to a temporary file with checksums.
+
+A temporary file that cannot be deleted afterwards does not fail the segment (Failure handling).
 
 | File | Content |
 |---|---|
@@ -442,7 +451,7 @@ Not included are the Java heap and the writes that wait, up to 64 MiB for each b
 - The key of a block is the file id and its number. After a split, both shards therefore share the blocks in memory.
 - A block that is not there is read and its checksum is verified. Others that want the same block wait for that one read.
 - When the cache is full, a block that was not used for the longest time gives way. This is approximate: each block has a "recently used" flag, and a pointer goes round and clears the flags. A block that is held never gives way. When all are held, a reader waits up to its deadline and then gets `Overloaded`.
-- The cache takes its memory in steps, as it fills. When the machine has none for the next step, the cache stays as small as it is, and no read fails for that reason.
+- The cache takes its memory in steps, as it fills. When the machine has none for the next step, the cache stays as small as it is. Only a cache that has no block at all then makes readers wait, up to `Overloaded`.
 - A scan can ask for the next blocks in advance, up to 1 MiB in one read (proposed).
 
 **Open files:** at most 4,000 files are open at a time, log files included (proposed). The one not used for the longest time is closed, and opened again when needed. A file that is being written stays open until its user closes it, because closing it could hide a failed write. When no file can be opened, the read fails with `NotOpened`, an `IOException` and not damage.
@@ -464,10 +473,10 @@ Not included are the Java heap and the writes that wait, up to 64 MiB for each b
 | `Interrupted` | Position and term of the last usable entry |
 | `Damaged` | File and offset, and whether the log, the segments or the manifest are affected |
 
-4. `replication` writes its mark, if one is needed. It calls `sync` for the whole log and records its sync policy. Then it calls `startFileAt` with the position after the last usable entry. Each start therefore uses a new log file, with a higher number than any file that is there. The file is made with the first `append`, so a shard without writes costs nothing at a start.
-5. `start` deletes leftover segments and temporary files. The log is applied from the flushed position to the recorded commit position.
-   - One that cannot be deleted stays until the next start.
-   - Leftover log files are deleted with the first new log file. One that cannot be deleted is tried again with the next.
+4. `replication` writes its mark, if one is needed. With damage, it stops here: a damaged log refuses `append`, `sync`, `read` and `startFileAt` with `LogFailed`. Otherwise it calls `sync` for the whole log and records its sync policy. Then it calls `startFileAt` with the position after the last usable entry. Each start therefore uses a new log file, with a higher number than any file that is there. The file is made with the first `append`, so a shard without writes costs nothing at a start.
+5. `start` deletes `manifest.tmp`, and everything in `segments/` that the manifest does not name. The log is applied from the flushed position to the recorded commit position.
+   - Leftover log files are deleted with the first new log file, and `state.tmp` by the next `writeState`.
+   - For one that cannot be deleted, see Failure handling.
    - A log file that names a later manifest must go first, because that manifest's number will be used again. Until it is gone, `append` gives an `IOException`.
 
 With damage, step 5 does not happen. `replication` calls `clear` only once a leader is ready to fill the replica again (DES-007 step 5). Without one nothing is deleted, so the files stay for a later attempt to rescue data by hand.
@@ -567,12 +576,12 @@ Each file is read completely and checked once in 7 days, at no more than 20 MiB 
 | A read fails | Tries once more after 100 ms (proposed). A second failure counts as damage of that file | `Damaged` |
 | A file cannot be opened because too many are open, or memory is short | Nothing is wrong with the data, so this is not damage. `apply` stops before the entry, and the applied position stays | `IOException`. `query` tries another replica, and `replication` repeats `apply` after 100 ms (proposed) |
 | Damaged manifest or log | Reports it at the start | `Damaged` in the report |
-| Write or sync of the log fails | Ends the use of this log. Only `writeState` still tries | `LogFailed` |
+| Write or sync of the log fails | Ends the use of this log, and tells `replication`. Only `writeState` still tries | `LogFailed` |
 | Write or sync of a segment or a temporary file fails | Deletes the new files and tries again after 10 s (proposed). Nothing depends on them yet | Nothing. After three failures in a row (proposed), `IOException` |
 | Rename of a manifest, or the sync of its directory, fails | The state on disk is unknown, so this counts as a failed sync. The files of both manifests stay | `LogFailed` |
 | The sync of the directory after a log file was deleted fails | Ends the use of this log, as above | `LogFailed` |
 | A file cannot be deleted | Moves it to `trash/`, and tries again each minute (proposed) and at the next start | Nothing |
-| No memory for memtables | `apply` waits for at most 10 s. Then it stops before the entry, and those before it stay applied. The log of the node says so | Writes slow down; after 10 s `IOException`, and `replication` repeats `apply` after 100 ms (proposed) |
+| No memory for memtables | `apply` waits, at most 10 s for each entry. Then it stops before the entry, and those before it stay applied. The log of the node says so | Writes slow down; after 10 s `IOException`, and `replication` repeats `apply` after 100 ms (proposed) |
 | Another process uses the directory | The node does not start | `DataDirectoryInUse` |
 
 **A crash between two steps:**
