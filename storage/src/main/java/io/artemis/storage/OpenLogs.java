@@ -11,8 +11,8 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
  * The newest log of each replica on this node, which alone may write the replica's file {@code state}. It tells
- * {@code replication} of each one that failed, and ends the calls that open or replace one when the storage closes.
- * Safe for any number of threads.
+ * {@code replication} of each one that failed or whose replica is damaged. When the storage closes, it ends the calls
+ * that open or replace one. Safe for any number of threads.
  */
 final class OpenLogs {
 
@@ -116,8 +116,8 @@ final class OpenLogs {
         return isOver;
     }
 
-    /** A log failed. Never fails: what gets no thread now is told at the next {@link #tell}. */
-    void failed() {
+    /** Something is to be told. Never fails: what gets no thread now is told at the next {@link #tell}. */
+    void tellSoon() {
         try {
             background.promptly(telling);
         } catch (RuntimeException | Error e) {
@@ -128,24 +128,37 @@ final class OpenLogs {
     /** Plans the notice again when one is missing. */
     void tellAgain() {
         if (newest.values().stream().anyMatch(ShardLog::isUntold)) {
-            failed();
+            tellSoon();
         }
     }
 
-    /** Tells of each failed log that was not told yet. */
+    /** Tells of each failed log and each damaged replica that was not told yet. */
     private void tell() {
         for (ShardLog log : newest.values()) {
             Throwable cause = log.untoldFailure();
-            if (cause != null && !isReplaced(log)) {
-                try {
+            if (cause != null) {
+                tell(log, "failed log", () -> {
                     LOG.error("The log of shard {}, replica {}, failed and is not used any more.", log.id().shard(),
                             log.id().replica(), cause);
                     listener.logFailed(log.id(), cause);
-                } catch (RuntimeException | Error e) { // The others are told all the same.
-                    LOG.error("The failed log of shard {}, replica {}, could not be handled.", log.id().shard(),
-                            log.id().replica(), e);
-                }
+                });
             }
+            Damaged damage = log.untoldDamage();
+            if (damage != null) {
+                tell(log, "damage", () -> listener.damageFound(log.id(), damage));
+            }
+        }
+    }
+
+    private void tell(ShardLog log, String what, Runnable notice) {
+        if (isReplaced(log)) {
+            return;
+        }
+        try {
+            notice.run();
+        } catch (RuntimeException | Error e) { // The others are told all the same.
+            LOG.error("The {} of shard {}, replica {}, could not be handled.", what, log.id().shard(),
+                    log.id().replica(), e);
         }
     }
 }

@@ -12,7 +12,10 @@ public interface ShardIndex {
     ShardIndex NONE = new ShardIndex() {
     };
 
-    /** The shard is ready. The view belongs to the index, which closes it. */
+    /**
+     * The shard is ready. The view belongs to the index, which closes it. It returns soon, because closing the
+     * storage waits for it, and builds the index on a thread of its own.
+     */
     default void opened(ShardView view) {
         view.close();
     }

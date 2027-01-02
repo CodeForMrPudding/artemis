@@ -269,6 +269,20 @@ final class ModelDisk implements Disk {
         at(path.getParent()).syncedNames.put(name, node);
     }
 
+    /** Changes one bit of a file where it is, also for those who have it open. */
+    synchronized void damage(Path path, long offset) {
+        Node node = at(path);
+        node.synced.putIfAbsent(offset / SECTOR, new byte[SECTOR]); // Zeros that nobody wrote are there too.
+        for (Map<Long, byte[]> sectors : List.of(node.synced, node.unsynced)) {
+            byte[] sector = sectors.get(offset / SECTOR);
+            if (sector != null) {
+                byte[] changed = sector.clone(); // Copies of this disk share the sectors.
+                changed[(int) (offset % SECTOR)] ^= 4;
+                sectors.put(offset / SECTOR, changed);
+            }
+        }
+    }
+
     synchronized void remove(Path path) {
         at(path.getParent()).names.remove(path.getFileName().toString());
         at(path.getParent()).syncedNames.remove(path.getFileName().toString());

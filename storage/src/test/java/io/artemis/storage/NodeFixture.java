@@ -5,12 +5,15 @@ import java.lang.foreign.Arena;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiConsumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The storage of a node on a disk of the simulator, driven as {@code replication} would. */
 final class NodeFixture {
@@ -32,6 +35,38 @@ final class NodeFixture {
     MemoryShares memory = new MemoryShares(8L << 20, 4L << 20, 4L << 20);
     /** Who was told of a failed log, in this order. */
     final List<ReplicaId> told = Collections.synchronizedList(new ArrayList<>());
+    /** What was found damaged, in this order. */
+    final List<Damaged> damages = Collections.synchronizedList(new ArrayList<>());
+    StorageMetrics metrics = StorageMetrics.NONE;
+    final ReplicaListener listener = new ReplicaListener() {
+        @Override
+        public void logFailed(ReplicaId id, Throwable cause) {
+            assertNotNull(cause);
+            told.add(id);
+        }
+
+        @Override
+        public void damageFound(ReplicaId id, Damaged damage) {
+            assertTrue(damage.file().toString().contains(directory(id).toString()), damage.getMessage());
+            damages.add(damage);
+        }
+    };
+
+    /** Hears only of failed logs. */
+    static ReplicaListener onFailure(BiConsumer<ReplicaId, Throwable> user) {
+        return new ReplicaListener() {
+            @Override
+            public void logFailed(ReplicaId id, Throwable cause) {
+                user.accept(id, cause);
+            }
+
+            @Override
+            public void damageFound(ReplicaId id, Damaged damage) {
+                throw new AssertionError("nothing is damaged here", damage);
+            }
+        };
+    }
+
     final Map<ReplicaId, Replica> open = new ConcurrentHashMap<>();
     Storage storage;
 
@@ -60,12 +95,19 @@ final class NodeFixture {
         return (ManualBackground) background;
     }
 
+    /** Before {@link #open}. */
+    NodeFixture with(Mistake mistake) {
+        StoreSettings usual = settings.stores();
+        settings = new Storage.Settings(settings.logs(), new StoreSettings(usual.flushAfterNanos(), usual.quietNanos(),
+                usual.flushAfterLogBytes(), usual.retryNanos(), usual.memoryNanos(), usual.failuresTold(),
+                usual.oldViewNanos(), usual.lookupNanos(), usual.segmentDisk(), usual.compaction(), usual.check(),
+                EnumSet.of(mistake)));
+        return this;
+    }
+
     NodeFixture open() throws IOException {
         storage = Storage.open(disk, background, data, memory, Arena.ofAuto(), policy, settings,
-                (id, cause) -> {
-                    assertNotNull(cause);
-                    told.add(id);
-                });
+                listener, metrics);
         return this;
     }
 

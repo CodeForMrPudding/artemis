@@ -5,6 +5,7 @@ import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.function.Consumer;
 
 /**
  * An open block file. Its header and its list of checksums were checked, and the list stays in memory.
@@ -20,6 +21,9 @@ final class BlockFile implements AutoCloseable {
     private final long contentSize;
     private final int[] checksums;
     private final int checksum;
+    /** Hears of damage that a reader of this file meets, once it belongs to a replica. */
+    private volatile Consumer<Damaged> owner = damage -> {
+    };
 
     private BlockFile(Path path, Background background, Disk.File file, BlockFileType type,
                       BlockFormat.Header header, int[] checksums) {
@@ -95,6 +99,21 @@ final class BlockFile implements AutoCloseable {
         }
     }
 
+    /** From now on, damage that anybody meets in this file is told here. It must not fail. */
+    void tellOfDamage(Consumer<Damaged> listener) {
+        owner = listener;
+    }
+
+    /** What a reader throws when the content is not what was written. Its owner hears of it. */
+    Damaged damaged(long offset, String rule, Throwable cause) {
+        return told(new Damaged(path, offset, rule, cause));
+    }
+
+    private Damaged told(Damaged damage) {
+        owner.accept(damage);
+        return damage;
+    }
+
     Path path() {
         return path;
     }
@@ -143,7 +162,7 @@ final class BlockFile implements AutoCloseable {
         MemorySegment bytes = target.asSlice(0, length(block));
         fill(bytes, offset(block));
         if (!matches(block, bytes)) {
-            throw new Damaged(path, offset(block), "the checksum of block " + block + " does not match");
+            throw damaged(offset(block), "the checksum of block " + block + " does not match", null);
         }
         target.asSlice(bytes.byteSize()).fill((byte) 0);
     }
@@ -160,10 +179,7 @@ final class BlockFile implements AutoCloseable {
         long inContent = offset - BlockFormat.HEADER;
         if (inContent < 0) {
             MemorySegment header = buffer.asSlice(0, BlockFormat.HEADER);
-            fill(header, 0);
-            if (BlockFormat.decodeHeader(header, path, type, fileSize()).checksum() != checksum) {
-                throw new Damaged(path, 0, "the header is not the one that was there when the file was opened");
-            }
+            readHeaderAgain(header);
             return copy(header, offset, target);
         }
         if (inContent < contentSize) {
@@ -179,6 +195,37 @@ final class BlockFile implements AutoCloseable {
         return copy(buffer.asSlice(0, Integer.BYTES * (long) count), (inContent - contentSize) % Integer.BYTES, target);
     }
 
+    private void readHeaderAgain(MemorySegment header) throws IOException {
+        fill(header, 0);
+        try {
+            if (BlockFormat.decodeHeader(header, path, type, fileSize()).checksum() != checksum) {
+                throw new Damaged(path, 0, "the header is not the one that was there when the file was opened");
+            }
+        } catch (Damaged e) {
+            throw told(e);
+        }
+    }
+
+    /**
+     * Reads the header and the list of checksums on disk again. Readers use the ones in memory, but the next start
+     * needs these.
+     *
+     * @return the bytes it read
+     */
+    long checkEnds(Arena arena) throws IOException {
+        readHeaderAgain(arena.allocate(BlockFormat.HEADER, Long.BYTES));
+        MemorySegment list = arena.allocate(Integer.BYTES * (long) checksums.length, Long.BYTES);
+        long listAt = BlockFormat.HEADER + contentSize;
+        fill(list, listAt);
+        for (int i = 0; i < checksums.length; i++) {
+            if (list.get(RecordCodec.U32, Integer.BYTES * (long) i) != checksums[i]) {
+                throw damaged(listAt + Integer.BYTES * (long) i,
+                        "the list of checksums is not the one that was there when the file was opened", null);
+            }
+        }
+        return BlockFormat.HEADER + list.byteSize();
+    }
+
     private static int copy(MemorySegment from, long offset, MemorySegment target) {
         int length = (int) Math.min(from.byteSize() - offset, target.byteSize());
         MemorySegment.copy(from, offset, target, 0, length);
@@ -188,8 +235,10 @@ final class BlockFile implements AutoCloseable {
     private void fill(MemorySegment bytes, long offset) throws IOException {
         try {
             CheckedRead.fill(file, path, background, bytes, offset);
+        } catch (Damaged e) {
+            throw told(e);
         } catch (NoSuchFileException e) {
-            throw new Damaged(path, offset, "the file is missing", e);
+            throw damaged(offset, "the file is missing", e);
         }
     }
 

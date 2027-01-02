@@ -1,6 +1,7 @@
 package io.artemis.storage;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.io.IOException;
 import java.lang.foreign.MemorySegment;
@@ -10,6 +11,7 @@ import java.util.BitSet;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 
 import static io.artemis.storage.NodeFixture.DATA;
 import static io.artemis.storage.NodeFixture.FIRST;
@@ -249,6 +251,118 @@ class StorageTest {
         NodeFixture after = NodeFixture.on(leader.model().afterPowerLoss(new BitSet())).open();
         assertEquals(2, after.start(FIRST).store().position());
         assertEquals(2, after.start(SECOND).store().position());
+    }
+
+    @Test
+    @Timeout(60)
+    void closingWaitsForAReplicaThatIsBeingStarted() throws Exception {
+        // TST-005 U-36: a start deletes files, and another process may use the directory after `close`
+        ModelDisk disk = NodeFixture.emptyDisk();
+        CountDownLatch reached = new CountDownLatch(1);
+        CountDownLatch goOn = new CountDownLatch(1);
+        List<String> told = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        ShardIndex index = new ShardIndex() { // It is called while the store holds no lock.
+            @Override
+            public void opened(ShardView view) {
+                view.close();
+                reached.countDown();
+                try {
+                    goOn.await();
+                } catch (InterruptedException e) {
+                    throw new AssertionError(e);
+                }
+                told.add("opened");
+            }
+
+            @Override
+            public void closed() {
+                told.add("closed");
+            }
+        };
+        NodeFixture node = NodeFixture.on(disk).open().create(FIRST);
+        Replica replica = node.storage.openReplica(FIRST, false, index);
+        replica.log().sync();
+        replica.log().startFileAt(1);
+        List<Throwable> errors = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        Thread starting = Thread.ofPlatform().start(() -> {
+            try {
+                replica.store().start();
+            } catch (IOException | RuntimeException e) {
+                errors.add(e);
+            }
+        });
+        reached.await();
+        Thread closing = Thread.ofPlatform().start(() -> {
+            try {
+                node.storage.close();
+            } catch (IOException | RuntimeException e) {
+                errors.add(e);
+            }
+        });
+        closing.join(300);
+        assertTrue(closing.isAlive(), "it did not wait for the start");
+        goOn.countDown();
+        starting.join();
+        closing.join();
+        assertEquals(List.of(), errors);
+        assertFalse(replica.store().isOpen());
+        assertEquals(0, disk.openFiles());
+        assertEquals(List.of("opened", "closed"), told);
+        assertEquals(0, node.storage.check().replicas(), "nobody checks it after that");
+        assertThrows(IllegalStateException.class, () -> replica.store().start());
+    }
+
+    @Test
+    void anOpeningThatRunsOutOfMemoryLeavesNothingOpen() throws Exception {
+        // TST-005 U-36, REQ-009 AC9: the store was made already, and it holds the segments
+        for (boolean isDamaged : new boolean[]{false, true}) {
+            NodeFixture before = NodeFixture.inMemory().open().create(FIRST);
+            Replica replica = before.start(FIRST);
+            NodeFixture.write(replica, 1);
+            replica.store().flush();
+            before.storage.close();
+            NodeFixture node = NodeFixture.on(before.model());
+            node.with(Mistake.NO_MEMORY_AFTER_OPENING_STORE);
+            node.open();
+            int open = node.model().openFiles();
+            if (isDamaged) { // Its log is, so no store is made, and the segments are let go once.
+                Path log = NodeFixture.directory(FIRST).resolve("log");
+                for (String name : node.model().list(log)) {
+                    node.model().remove(log.resolve(name));
+                }
+                assertEquals(ReplicaReport.State.DAMAGED, node.openReplica(FIRST).report().state());
+            } else {
+                assertThrows(OutOfMemoryError.class, () -> node.openReplica(FIRST));
+            }
+            node.clock().run();
+            assertEquals(open, node.model().openFiles());
+            node.storage.close();
+            assertEquals(0, node.model().openFiles());
+            if (!isDamaged) {
+                NodeFixture.check(NodeFixture.on(node.model()).open().start(FIRST), 1);
+            }
+        }
+    }
+
+    @Test
+    void aStoreThatCannotLeaveTheListCountsAsClosed() throws Exception {
+        // TST-005 U-36: without memory for a shorter list the replica can still be closed, opened and deleted
+        NodeFixture node = NodeFixture.inMemory();
+        node.with(Mistake.NO_MEMORY_WHILE_CLOSING_STORE);
+        node.open().create(FIRST, SECOND);
+        for (int i = 1; i <= 3; i++) {
+            Replica replica = node.start(FIRST);
+            NodeFixture.write(replica, i);
+            replica.store().flush();
+            NodeFixture.close(replica);
+        }
+        NodeFixture.check(node.start(FIRST), 3);
+        NodeFixture.close(node.open.get(FIRST));
+        node.storage.deleteReplica(FIRST);
+        NodeFixture.write(node.start(SECOND), 1);
+        node.clock().advance(3_600 * SECOND_NANOS);
+        node.storage.close();
+        assertEquals(0, node.model().openFiles());
     }
 
     /** Runs a call, and closes the storage from another thread at its first operation of this kind. */

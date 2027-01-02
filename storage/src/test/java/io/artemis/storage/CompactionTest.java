@@ -145,7 +145,7 @@ class CompactionTest {
         fixture.write(true, puts(0, 200, 1));
         fixture.store.flush();
         fixture.clock().run();
-        long full = fixture.store.diskBytes();
+        long full = fixture.store.segmentBytes();
         for (int id = 0; id < 55; id++) {
             fixture.write(delete(id));
         }
@@ -158,7 +158,7 @@ class CompactionTest {
         fixture.store.flush();
         fixture.clock().run();
         assertEquals(80, manifest(fixture).segments().getFirst().rows());
-        assertTrue(fixture.store.diskBytes() < full);
+        assertTrue(fixture.store.segmentBytes() < full);
         assertNull(fixture.difference());
         for (int id = 120; id < 200; id++) {
             fixture.write(delete(id));
@@ -883,14 +883,45 @@ class CompactionTest {
             fixture.clock().run();
             assertEquals(before, segments(fixture), type.toString());
             assertEquals(number, manifest(fixture).number());
-            assertEquals(1, RecordingLogs.lines().size());
+            assertEquals(2, RecordingLogs.lines().size(), "one of the damage, and one of the end of compaction");
             assertTrue(RecordingLogs.lines().getFirst().message().contains(type.fileName()));
+            assertEquals(file, fixture.logs.damages.getFirst().file(), "`replication` was told");
+            assertEquals(1, fixture.logs.damages.size());
             fixture.write(true, puts(300, 350, 1));
             fixture.store.flush();
             fixture.clock().advance(700 * SECOND);
             assertEquals(5, segments(fixture).size(), "a damaged shard is not compacted again");
             fixture.close();
         }
+    }
+
+    @Test
+    void aNewSegmentThatIsDamagedIsMergedAgain() throws Exception {
+        // TST-005 C-18, REQ-009 AC9: the old segments are whole, so the replica is not damaged
+        StoreFixture fixture = StoreFixture.inMemory(7).compacting().start();
+        for (int i = 0; i < 4; i++) {
+            fixture.write(true, puts(i * 50, i * 50 + 60, i));
+            fixture.store.flush();
+        }
+        List<String> before = segments(fixture);
+        java.nio.file.Path made = StoreFixture.SEGMENTS.resolve("5");
+        boolean[] isDamaged = {false};
+        fixture.model().failNext(1, (op, path) -> {
+            if (op == ModelDisk.Op.SYNC_DIRECTORY && path.equals(StoreFixture.SEGMENTS) && !isDamaged[0]) {
+                isDamaged[0] = true;
+                fixture.model().damage(made.resolve("records"), 50);
+            }
+            return false;
+        });
+        fixture.clock().run();
+        assertTrue(isDamaged[0]);
+        assertEquals(before, segments(fixture));
+        assertFalse(fixture.model().exists(made), "the damaged files are deleted");
+        fixture.clock().advance(10 * SECOND);
+        assertEquals(List.of("6"), segments(fixture), "it was tried again");
+        assertEquals(List.of(), fixture.logs.damages);
+        assertNull(fixture.difference());
+        fixture.close();
     }
 
     @Test

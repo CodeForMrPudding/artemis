@@ -133,8 +133,13 @@ public final class ShardStore implements AutoCloseable {
     private volatile boolean closed;
     /** Whether the index was told of this store. */
     private volatile boolean started;
+    /** Ends the metrics of this store. */
+    private volatile Runnable measuring = () -> {
+    };
     /** Whether a {@link SnapshotTarget} uses the directory of arriving files. */
     private final AtomicBoolean receiving = new AtomicBoolean();
+    /** Whether a {@link CheckpointFile} is written. */
+    private final AtomicBoolean checkpointing = new AtomicBoolean();
     private final AtomicInteger failures = new AtomicInteger();
     private final AtomicBoolean retryPlanned = new AtomicBoolean();
     private final AtomicInteger helpers = new AtomicInteger();
@@ -143,7 +148,7 @@ public final class ShardStore implements AutoCloseable {
     private final AtomicBoolean viewCheckPlanned = new AtomicBoolean();
 
     /**
-     * @param opened the segments that the manifest names, in its order. The store takes them over
+     * @param opened the segments that the manifest names, in its order. The store holds them for itself
      * @param manifestNumber gets the number of each manifest once it is on disk; the log uses it
      * @param inUse the numbers of older segments that {@link #start} does not delete
      */
@@ -173,12 +178,18 @@ public final class ShardStore implements AutoCloseable {
             parts.add(new StoreParts.Part(described.number(), opened.get(i), described.files(), described.gone(),
                     RowMarks.NONE, reader.firstFrom(manifest.low()), reader.endOf(manifest.high())));
         }
-        Memtable empty = new Memtable(shared.memory());
-        shown = new Shown(manifest.flushed(), manifest.term(), manifest.records(), manifest.bytes(),
-                new StoreParts(List.of(empty), parts, manifest.low(), manifest.high()), manifest::state);
-        empty.release();
-        opened.forEach(Segment::release); // The parts hold them now.
         this.compactor = new Compactor(this, shared);
+        opened.forEach(segment -> segment.tellOfDamage(log::damageFound)); // What came before is in the report.
+        Memtable empty = new Memtable(shared.memory());
+        StoreParts first = new StoreParts(List.of(empty), parts, manifest.low(), manifest.high());
+        try {
+            shown = new Shown(manifest.flushed(), manifest.term(), manifest.records(), manifest.bytes(), first,
+                    manifest::state);
+        } catch (Error e) { // No memory. Nobody else can let the segments go.
+            first.release();
+            throw e;
+        }
+        empty.release();
     }
 
     private long deadline() {
@@ -191,8 +202,17 @@ public final class ShardStore implements AutoCloseable {
      *
      * @throws IOException when a log file of a manifest that was never written could not be deleted. The next
      *     flush would use its number, so nothing goes on before it is gone. The same call may be made again
+     * @throws IllegalStateException when the store or the storage of the node is closed
      */
     public void start() throws IOException {
+        place.logs().open().during(() -> { // Later, another process may use the directory.
+            startNow();
+            return null;
+        });
+    }
+
+    private void startNow() throws IOException {
+        checkOpen();
         log.syncFirst(); // The caller did it already (DES-005, Opening a shard).
         log.deleteLeftovers();
         changing.lock();
@@ -205,11 +225,15 @@ public final class ShardStore implements AutoCloseable {
         started = true;
         index.opened(view(background.nanoTime() + PATIENT));
         compactor.start();
+        shared.check().add(this);
+        measuring = shared.metrics().measure(this);
     }
 
     private void deleteLeftovers() throws IOException {
         trash.delete(replica.resolve(MANIFEST_FILE + LogFormat.UNFINISHED));
         trash.deleteTree(replica.resolve(INCOMING_DIRECTORY));
+        Path checkpoint = CheckpointFile.pathIn(replica);
+        trash.delete(checkpoint.resolveSibling(checkpoint.getFileName() + LogFormat.UNFINISHED));
         Map<String, Manifest.Segment> named = new HashMap<>();
         for (Manifest.Segment segment : manifest.segments()) {
             named.put(Long.toString(segment.number()), segment);
@@ -901,7 +925,12 @@ public final class ShardStore implements AutoCloseable {
             }
             through.syncDirectory(segments);
             // Opened before the manifest names it, so nothing can fail after that.
-            segment = Segment.open(disk, background, shared.cache(), directory, dimension, deadline());
+            try {
+                segment = Segment.open(disk, background, shared.cache(), directory, dimension, deadline());
+            } catch (Damaged e) { // No record is lost: the files are written again from what is still there.
+                throw new IOException("the new segment " + directory + " is not what was written", e);
+            }
+            segment.tellOfDamage(log::damageFound);
             List<Manifest.File> files = new ArrayList<>();
             for (BlockFileType type : Segment.TYPES) {
                 BlockFile file = segment.file(type);
@@ -1306,6 +1335,92 @@ public final class ShardStore implements AutoCloseable {
         return marks.build();
     }
 
+    // ---- Work for the index ----
+
+    /**
+     * Starts a new checkpoint of the index of this shard, beside the old one. The index writes one at a time, and
+     * closes it before the store is closed.
+     *
+     * @throws IllegalStateException when another one is being written, or the store is closed
+     */
+    public CheckpointFile checkpointFile() throws IOException {
+        checkOpen();
+        if (!checkpointing.compareAndSet(false, true)) {
+            throw new IllegalStateException("a checkpoint is being written already");
+        }
+        try {
+            return new CheckpointFile(this, disk, replica);
+        } catch (IOException | RuntimeException | Error e) {
+            checkpointing.set(false);
+            throw e;
+        }
+    }
+
+    void checkpointEnded() {
+        checkpointing.set(false);
+    }
+
+    // ---- Checking in the background ----
+
+    /** What to read to check each file of this replica again. */
+    List<BackgroundCheck.Part> checksOfFiles() {
+        List<BackgroundCheck.Part> checks = new ArrayList<>();
+        checks.add(BackgroundCheck.once(this::checkManifest));
+        checks.add(BackgroundCheck.once(log::checkState));
+        for (StoreParts.Part part : shown.parts().segments) {
+            for (BlockFileType type : Segment.TYPES) {
+                checks.add(new BackgroundCheck.OfSegment(this, part.number(), type));
+            }
+        }
+        checks.addAll(log.checksOfFiles());
+        return checks;
+    }
+
+    /**
+     * Reads the manifest again. A change of the manifest waits for it: on Windows a file that is open could not be
+     * replaced.
+     *
+     * @return the bytes it read
+     */
+    private long checkManifest() throws IOException {
+        changing.lock();
+        try {
+            if (closed || dead != null || log.hasFailed()) { // Then it may be another one than this store knows.
+                return 0;
+            }
+            byte[] content = VersionedFile.read(disk, background, place.manifest(), Manifest.KIND);
+            if (Manifest.decode(content, place.manifest()).number() != manifest.number()) {
+                throw new Damaged(place.manifest(), 0, "it is not the one that was written last");
+            }
+            return VersionedFile.HEADER + content.length;
+        } catch (Damaged e) {
+            log.damageFound(e);
+            throw e;
+        } finally {
+            changing.unlock();
+        }
+    }
+
+    /** A segment of the shard, which the caller lets go, or null when it has no such segment any more. */
+    Segment holdSegment(long number) {
+        while (!closed) {
+            StoreParts parts = shown.parts();
+            if (parts.hold()) {
+                try {
+                    Segment found = parts.segments.stream().filter(part -> part.number() == number)
+                            .map(StoreParts.Part::segment).findFirst().orElse(null);
+                    if (found != null) {
+                        found.hold(); // The parts hold it too.
+                    }
+                    return found;
+                } finally {
+                    parts.release();
+                }
+            }
+        }
+        return null;
+    }
+
     // ---- Splitting ----
 
     /**
@@ -1366,7 +1481,7 @@ public final class ShardStore implements AutoCloseable {
                 new SecondDirectory(place, there).write(theirs, second.stateFile());
                 opened = Replica.open(there);
                 if (opened.store() == null) {
-                    throw opened.report().damage();
+                    throw ofThisReplica(opened.report(), there);
                 }
             }
             syncNames(there.directory());
@@ -1400,6 +1515,18 @@ public final class ShardStore implements AutoCloseable {
             changing.unlock();
         }
         return opened;
+    }
+
+    /** Damage that the second replica met. Its segments are the files of this one under other names. */
+    private Damaged ofThisReplica(ReplicaReport report, ReplicaPlace there) {
+        Damaged found = report.damage();
+        if (report.part() != ReplicaReport.Part.SEGMENTS) {
+            return found;
+        }
+        Damaged here = new Damaged(segments.resolve(there.segments().relativize(found.file())), found.offset(),
+                "the second replica of a split found it damaged", found);
+        log.damageFound(here);
+        return here;
     }
 
     /** For each segment, the first row of the upper half that is in the range. */
@@ -1730,6 +1857,7 @@ public final class ShardStore implements AutoCloseable {
     private void endAfterReplacing() {
         try {
             compactor.stop();
+            shared.check().remove(this);
             end();
         } catch (RuntimeException | Error e) { // The caller needs the new replica all the same.
             Leftover.leave(replica, e);
@@ -1815,8 +1943,12 @@ public final class ShardStore implements AutoCloseable {
         }
     }
 
-    /** The bytes that the segments take on disk. */
+    /** The bytes that the segments and the log take on disk. Takes no lock. */
     public long diskBytes() {
+        return segmentBytes() + log.diskBytes();
+    }
+
+    long segmentBytes() {
         return shown.parts().segments.stream().mapToLong(StoreParts.Part::diskBytes).sum();
     }
 
@@ -1843,6 +1975,7 @@ public final class ShardStore implements AutoCloseable {
     @Override
     public void close() {
         compactor.stop();
+        shared.check().remove(this);
         changing.lock();
         applying.lock();
         try {
@@ -1858,8 +1991,13 @@ public final class ShardStore implements AutoCloseable {
     }
 
     private void end() {
-        shared.remove(this);
+        try {
+            shared.remove(this);
+        } catch (Error e) {
+            // There is no memory for a shorter list. The store stays in it, and counts as closed.
+        }
         shown.parts().release();
+        measuring.run();
         if (started) {
             index.closed();
         }

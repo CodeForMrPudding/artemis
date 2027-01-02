@@ -28,6 +28,7 @@ final class LogFileReader implements AutoCloseable {
     private long windowLength;
     private MemorySegment data = MemorySegment.NULL;
     private long lastTerm;
+    private long bytesRead;
 
     /** @param readAhead the bytes read at once; a larger group is read whole */
     LogFileReader(Disk disk, Background background, Path path, ReplicaId id, long number, int readAhead)
@@ -49,6 +50,11 @@ final class LogFileReader implements AutoCloseable {
 
     long size() {
         return size;
+    }
+
+    /** What it read from the disk so far. */
+    long bytesRead() {
+        return bytesRead;
     }
 
     /** Where the groups end: the start of the last page. */
@@ -184,6 +190,7 @@ final class LogFileReader implements AutoCloseable {
             }
             windowLength = 0;
             CheckedRead.fill(file, path, background, window.asSlice(0, wanted), offset);
+            bytesRead += wanted;
             windowStart = offset;
             windowLength = wanted;
         }

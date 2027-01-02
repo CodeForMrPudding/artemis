@@ -24,6 +24,8 @@ final class MemtableMemory {
     private final int most;
     private final ArrayDeque<MemorySegment> free = new ArrayDeque<>();
     private int made;
+    /** The bytes that memtables hold now. Changes under the lock, and is read without it. */
+    private volatile long used;
     private long lastName;
 
     /** @param limitBytes the most that all memtables together may hold */
@@ -57,17 +59,19 @@ final class MemtableMemory {
         }
         MemorySegment piece = free.pop();
         piece.set(ValueLayout.JAVA_LONG, 0, name);
+        used += PIECE;
         return piece;
     }
 
     synchronized void giveBack(MemorySegment piece) {
         piece.set(ValueLayout.JAVA_LONG, 0, 0);
         free.push(piece);
+        used -= PIECE;
     }
 
     /** The bytes that memtables hold now. */
-    synchronized long usedBytes() {
-        return (long) (made - free.size()) * PIECE;
+    long usedBytes() {
+        return used;
     }
 
     /** The most bytes that memtables may hold. */

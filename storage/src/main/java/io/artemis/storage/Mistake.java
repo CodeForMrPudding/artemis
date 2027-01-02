@@ -30,5 +30,9 @@ enum Mistake {
     /** The same fault after the manifest that a split gives the first shard. */
     NO_MEMORY_AFTER_MANIFEST_OF_SPLIT,
     /** The same fault after the manifest of a snapshot or of {@code clear}. */
-    NO_MEMORY_AFTER_MANIFEST_OF_REPLACEMENT
+    NO_MEMORY_AFTER_MANIFEST_OF_REPLACEMENT,
+    /** Memory runs out just after the store of a replica was made, and before anybody has it. */
+    NO_MEMORY_AFTER_OPENING_STORE,
+    /** Memory runs out while a closed store is taken from the list of those that are open. */
+    NO_MEMORY_WHILE_CLOSING_STORE
 }

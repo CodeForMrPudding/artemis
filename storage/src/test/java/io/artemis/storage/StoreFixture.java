@@ -163,14 +163,13 @@ final class StoreFixture {
     private StoreSettings settings(UnaryOperator<Disk> through, Set<Mistake> mistakes) {
         return new StoreSettings(settings.flushAfterNanos(), settings.quietNanos(), settings.flushAfterLogBytes(),
                 settings.retryNanos(), settings.memoryNanos(), settings.failuresTold(), settings.oldViewNanos(), settings.lookupNanos(), through,
-                settings.compaction(),
-                mistakes);
+                settings.compaction(), settings.check(), mistakes);
     }
 
     // ---- Opening ----
 
     Replica open() throws IOException {
-        shared = new StoreShared(disk, background, cache, memory, settings, space, new Trash(disk, background, TRASH));
+        shared = new StoreShared(disk, background, cache, memory, settings, space, new Trash(disk, background, TRASH), StorageMetrics.NONE);
         replica = Replica.open(logs.shared(), shared, directory, id, false, index);
         store = replica.store();
         log = replica.log();

@@ -1,5 +1,7 @@
 package io.artemis.storage;
 
+import io.artemis.observability.Meters;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -56,7 +58,8 @@ public final class Storage implements AutoCloseable {
     private final Set<ReplicaId> unsure = ConcurrentHashMap.newKeySet();
 
     private Storage(OpenFiles files, Background background, Path directory, Disk.Lock lock, MemoryShares memory,
-                    Arena arena, SyncPolicy policy, Settings settings, ReplicaListener listener) throws IOException {
+                    Arena arena, SyncPolicy policy, Settings settings, ReplicaListener listener, StorageMetrics metrics)
+            throws IOException {
         this.disk = files;
         this.files = files;
         this.background = background;
@@ -66,10 +69,9 @@ public final class Storage implements AutoCloseable {
         this.trash = new Trash(disk, background, directory.resolve(Trash.DIRECTORY));
         this.open = new OpenLogs(background, listener);
         this.logs = new LogShared(disk, background, open, new LogMemory(arena, memory.logs()), settings.logs(), policy,
-                () -> space.level() == DiskState.Level.FULL, nanos -> {
-                }, new LongAdder(), new LongAdder());
+                () -> space.level() == DiskState.Level.FULL, metrics.syncTimes(), new LongAdder(), new LongAdder());
         this.stores = new StoreShared(disk, background, new BlockCache(arena, background, memory.cache()),
-                new MemtableMemory(arena, memory.memtables()), settings.stores(), space, trash);
+                new MemtableMemory(arena, memory.memtables()), settings.stores(), space, trash, metrics);
     }
 
     // ---- Opening ----
@@ -77,19 +79,22 @@ public final class Storage implements AutoCloseable {
     /**
      * Opens the data directory, and makes it when it is not there. Nothing else may use it until {@link #close}.
      *
-     * @param listener hears of each log that fails
+     * @param listener hears of each log that fails and of damage that is found
+     * @param meters gets the metrics of the storage (DES-011). They can serve only one storage that was opened
      * @throws DataDirectoryInUse when somebody uses the directory
      * @throws HardLinksMissing when the file system has no hard links
      * @throws UnknownFormat when an intact file of a replica has a format version that is not known; no file that
      *     was there has changed
      */
-    public static Storage open(StorageConfiguration configuration, ReplicaListener listener) throws IOException {
+    public static Storage open(StorageConfiguration configuration, ReplicaListener listener, Meters meters)
+            throws IOException {
         Objects.requireNonNull(listener, "listener");
+        Objects.requireNonNull(meters, "meters");
         BackgroundThreads threads = new BackgroundThreads(CORES + CompactionQueue.Limits.DEFAULT.threads());
         try {
             return open(new SystemDisk(), threads, configuration.dataPath().toAbsolutePath().normalize(),
                     MemoryShares.of(configuration.memoryBytes()), Arena.global(), configuration.policy(),
-                    Settings.DEFAULT, listener);
+                    Settings.DEFAULT, listener, new StorageMetrics(meters));
         } catch (IOException | RuntimeException | Error e) {
             threads.close();
             throw e;
@@ -98,7 +103,8 @@ public final class Storage implements AutoCloseable {
 
     /** @param background the storage closes it, unless this throws */
     static Storage open(Disk disk, Background background, Path directory, MemoryShares memory, Arena arena,
-                        SyncPolicy policy, Settings settings, ReplicaListener listener) throws IOException {
+                        SyncPolicy policy, Settings settings, ReplicaListener listener, StorageMetrics metrics)
+            throws IOException {
         makeDirectory(disk, directory);
         Disk.Lock lock = disk.lock(directory.resolve(LOCK_FILE));
         if (lock == null) {
@@ -118,10 +124,12 @@ public final class Storage implements AutoCloseable {
             new FormatCheck(disk, background).check(shards, replicasIn(disk, shards));
             syncNames(disk, directory);
             Storage storage = new Storage(new OpenFiles(disk, OpenFiles.DEFAULT_LIMIT), background, directory, lock,
-                    memory, arena, policy, settings, listener);
+                    memory, arena, policy, settings, listener, metrics);
             storage.trash.start();
             storage.deleteLeftovers();
+            metrics.measureNode(storage.space, storage.stores.cache(), storage.stores.memory(), storage.logs);
             storage.look();
+            storage.stores.check().start();
             return storage;
         } catch (IOException | RuntimeException | Error e) {
             lock.close();
@@ -400,6 +408,16 @@ public final class Storage implements AutoCloseable {
 
     // ---- The node ----
 
+    /** For tests. */
+    BlockCache cache() {
+        return stores.cache();
+    }
+
+    /** For tests. */
+    BackgroundCheck check() {
+        return stores.check();
+    }
+
     /** How much room the disk has, as of about the last second. */
     public DiskState diskState() {
         return space.state();
@@ -432,6 +450,7 @@ public final class Storage implements AutoCloseable {
             }
         }
         trash.end();
+        stores.check().end();
         background.close();
         open.end(); // The listener may write the state of a replica until here.
         lock.close();

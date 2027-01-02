@@ -16,8 +16,11 @@ final class LogMemory {
 
     private final Arena arena;
     private final long most;
+    private final GroupMemory groups = new GroupMemory();
     private final ArrayDeque<MemorySegment> free = new ArrayDeque<>();
     private long made;
+    /** The bytes that shards hold now. Changes under the lock, and is read without it. */
+    private volatile long used;
 
     /** @param limitBytes the most that all shards together may hold */
     LogMemory(Arena arena, long limitBytes) {
@@ -25,24 +28,33 @@ final class LogMemory {
         this.most = limitBytes / PIECE;
     }
 
+    /** Where groups are built before they are written. */
+    GroupMemory groups() {
+        return groups;
+    }
+
     /** A piece, or null when all are in use. Its content is left from its last use. */
     synchronized MemorySegment take() {
+        MemorySegment piece;
         if (!free.isEmpty()) {
-            return free.pop();
-        }
-        if (made == most) {
+            piece = free.pop();
+        } else if (made == most) {
             return null;
+        } else {
+            piece = arena.allocate(PIECE, Long.BYTES);
+            made++;
         }
-        made++;
-        return arena.allocate(PIECE, Long.BYTES);
+        used += PIECE;
+        return piece;
     }
 
     synchronized void giveBack(MemorySegment piece) {
         free.push(piece);
+        used -= PIECE;
     }
 
     /** The bytes that shards hold now. */
-    synchronized long usedBytes() {
-        return (made - free.size()) * PIECE;
+    long usedBytes() {
+        return used;
     }
 }

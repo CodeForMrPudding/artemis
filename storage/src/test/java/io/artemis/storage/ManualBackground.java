@@ -53,6 +53,11 @@ final class ManualBackground implements Background {
         return paused;
     }
 
+    /** How much work is planned for later. */
+    synchronized int planned() {
+        return planned.size();
+    }
+
     /** How much work waits for a thread. */
     synchronized int waiting() {
         return ready.size();

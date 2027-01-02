@@ -107,8 +107,7 @@ final class Compactor {
             return false;
         } catch (Damaged e) {
             stopped = true; // A new store may compact again, once the replica was filled again.
-            LOG.error("Damage was found in {} during a compaction. It is not compacted any more: {}", store,
-                    e.getMessage());
+            LOG.warn("{} is not compacted until it is opened again: {}", store, e.getMessage());
             return false;
         } catch (LogFailed e) {
             stopped = true;

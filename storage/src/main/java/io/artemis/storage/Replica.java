@@ -122,6 +122,7 @@ public final class Replica {
     private static Replica open(ReplicaPlace place, Manifest manifest, Set<Long> inUse) throws IOException {
         List<Segment> segments = new ArrayList<>();
         ShardLog log = null;
+        ShardStore store = null;
         try {
             for (Manifest.Segment described : manifest.segments()) {
                 segments.add(openSegment(place.stores(), place.segments().resolve(Long.toString(described.number())),
@@ -131,14 +132,22 @@ public final class Replica {
             log = ShardLog.open(place.logs(), place.directory(), place.id(), new LogScan.Manifest(manifest.number(),
                     manifest.firstLogFile(), manifest.flushed()), number::get, place.mayFillDisk());
             if (log.report().state() == LogReport.State.DAMAGED) {
+                Replica found = new Replica(place, ReplicaReport.of(log.report()), log, null, null);
                 segments.forEach(Segment::release);
-                return new Replica(place, ReplicaReport.of(log.report()), log, null, null);
+                return found;
             }
-            ShardStore store = new ShardStore(place, manifest, segments, log, number, inUse);
+            store = new ShardStore(place, manifest, segments, log, number, inUse);
+            if (place.stores().settings().has(Mistake.NO_MEMORY_AFTER_OPENING_STORE)) {
+                throw new OutOfMemoryError("for a test");
+            }
             Replica opened = new Replica(place, ReplicaReport.of(log.report()), log, store, manifest.state());
             place.stores().opened(store); // Last, because nothing may fail after it.
+            segments.forEach(Segment::release); // The store holds them too.
             return opened;
         } catch (IOException | RuntimeException | Error e) {
+            if (store != null) {
+                store.close();
+            }
             segments.forEach(Segment::release);
             if (log != null) {
                 log.abandon(); // Without a sync, because it wrote nothing. The next start syncs it.
