@@ -896,6 +896,35 @@ class CompactionTest {
     }
 
     @Test
+    void aNewSegmentThatIsDamagedIsMergedAgain() throws Exception {
+        // TST-005 C-18, REQ-009 AC9: the old segments are whole, so the replica is not damaged
+        StoreFixture fixture = StoreFixture.inMemory(7).compacting().start();
+        for (int i = 0; i < 4; i++) {
+            fixture.write(true, puts(i * 50, i * 50 + 60, i));
+            fixture.store.flush();
+        }
+        List<String> before = segments(fixture);
+        java.nio.file.Path made = StoreFixture.SEGMENTS.resolve("5");
+        boolean[] isDamaged = {false};
+        fixture.model().failNext(1, (op, path) -> {
+            if (op == ModelDisk.Op.SYNC_DIRECTORY && path.equals(StoreFixture.SEGMENTS) && !isDamaged[0]) {
+                isDamaged[0] = true;
+                fixture.model().damage(made.resolve("records"), 50);
+            }
+            return false;
+        });
+        fixture.clock().run();
+        assertTrue(isDamaged[0]);
+        assertEquals(before, segments(fixture));
+        assertFalse(fixture.model().exists(made), "the damaged files are deleted");
+        fixture.clock().advance(10 * SECOND);
+        assertEquals(List.of("6"), segments(fixture), "it was tried again");
+        assertEquals(List.of(), fixture.logs.damages);
+        assertNull(fixture.difference());
+        fixture.close();
+    }
+
+    @Test
     void aCompactionThatFailsIsTriedAgain() throws Exception {
         // TST-005 I-1, C-18, REQ-009 AC9
         Set<String> tried = new HashSet<>();

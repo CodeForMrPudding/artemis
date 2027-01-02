@@ -34,7 +34,8 @@ import java.util.function.LongSupplier;
  * unchecked exception.
  *
  * <p>All operations may be called from any thread. Reads take no lock that is held across I/O. Four locks
- * are, each for one reason, and always taken in this order:
+ * are, each for one reason, and always taken in this order. A fifth, {@code stateFile}, belongs to the file
+ * {@code state} alone: one thread replaces or checks it, which may take long. It is taken before {@code syncing}.
  * <ul>
  *   <li>{@code writing}: groups follow each other in the file, so one is written at a time;
  *   <li>{@code syncing}: one sync serves every caller that waits for it, and no file is closed under it;

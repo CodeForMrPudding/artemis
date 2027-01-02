@@ -301,7 +301,7 @@ Those of part 4d:
 
 - (smari) Confirm the choices of part 4d, listed under "Those of part 4d".
 - (smari) Approve STD-003 again. Only its examples changed, because `StorageEngine` and `CloseableIterator` are gone.
-- (smari) Should DES-005 get the notice `damageFound`, the rules of the check, and the 12 MiB for building groups at its next change (proposed)?
+- (smari) Should DES-005 get these at its next change (proposed)? They are the notice `damageFound`, the rules of the check, and the 12 MiB for building groups. A new segment that is damaged at once also counts there as a failed write.
 - (smari) F-1 with a power cut and S-4 need a Linux machine. Which one can be used?
 - (smari) The notice is an interface that `storage` declares and `replication` implements. ARCH-001 lists such interfaces. Should its table get the row at its next change (proposed)?
 - (smari) When memory runs out in the middle of an entry, or between a manifest and the change for readers, the log of the shard ends. `replication` then fills the replica again. Should DES-005 get a row for both cases at its next change (proposed)?
@@ -468,6 +468,7 @@ Those of part 4d:
 | 2 | development, part 4d | reliability | S2-1: a write of `state` that waited for its check still held up syncs (S1-6). S2-2: after a restart, the closing group of the run before was not checked (S1-4) | AGENTS.md reliability lens; DES-005, Checking in the background | advisory | Fixed, with tests |
 | 2 | development, part 4d | reliability | S2-3: a new segment that was damaged when it was first opened stopped compaction for good, and nobody was told | REQ-009 AC3 | advisory | Fixed: it counts as a write that failed, and is tried again. With a test |
 | 2 | development, part 4d | architecture-standards, requirement-fit | S2-4: DES-005 did not list the new tests. S2-5: a test cited no case | STD-002; STD-003 rule 9 | advisory | Fixed |
+| 3 | development, part 4d, the fixes of round 2 | reliability, architecture-standards | S3-1: S2-3 was tested for a flush only, not for a compaction. S3-2: the lock order in the text of `ShardLog` left out `stateFile`. S3-3: DES-005 does not say that a new segment that is damaged at once counts as a failed write | AGENTS.md reliability lens; STD-003; DES-005 Failure handling | advisory | S3-1 and S3-2 fixed. S3-3 is with the questions for DES-005 |
 
 Rounds 2 and 3 of part 4a also ended with blocking findings, and the same instruction of smari covers rounds 3 and 4.
 
