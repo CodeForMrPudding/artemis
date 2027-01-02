@@ -196,6 +196,30 @@ class BackgroundCheckTest {
     }
 
     @Test
+    void everyReplicaHasItsTurnWhenTheTimeIsTooShort() throws Exception {
+        // TST-005 U-30: a node with more data than it can read in the period leaves no replica out
+        ManualBackground clock = new ManualBackground();
+        List<Read> reads = new ArrayList<>();
+        NodeFixture node = new NodeFixture(noting(NodeFixture.emptyDisk(), clock, reads), clock);
+        node.settings = settings(new BackgroundCheck.Limits(HOURLY.bytesPerSecond(), SECOND_NANOS),
+                CompactionQueue.Limits.NONE);
+        node.open();
+        List<ReplicaId> all = List.of(FIRST, SECOND, new ReplicaId(11, 2));
+        for (ReplicaId id : all) {
+            fill(node, id);
+        }
+        reads.clear();
+        clock.advance(HOUR);
+        List<Long> rounds = all.stream().map(id -> reads.stream()
+                .filter(read -> read.path().equals(NodeFixture.directory(id).resolve("manifest")) && read.offset() == 0)
+                .count()).toList();
+        long least = rounds.stream().mapToLong(Long::longValue).min().orElseThrow();
+        long most = rounds.stream().mapToLong(Long::longValue).max().orElseThrow();
+        assertTrue(least >= 10 && most - least <= 2, rounds.toString());
+        node.storage.close();
+    }
+
+    @Test
     void damageThatNoRequestReadsIsFoundInOneRound() throws Exception {
         // TST-005 U-30, REQ-009 AC3: in every file, at several places
         NodeFixture before = node(NodeFixture.emptyDisk()).open();
