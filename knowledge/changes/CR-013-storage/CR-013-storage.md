@@ -9,7 +9,7 @@ requested_by: smari
 pipeline: PIPE-001
 entry_stage: pre-development
 entry_step: design
-stage: development
+stage: testing
 handoff:
 links:
   requirements: [REQ-001, REQ-002, REQ-003, REQ-004, REQ-009, REQ-010, REQ-011, REQ-012, REQ-013, REQ-015, REQ-019, REQ-020, REQ-021, REQ-022, REQ-014]
@@ -662,3 +662,46 @@ The three defects that no test finds:
 - Shard 0, the one of the cluster records, was not found again after a restart.
 - A new replica that failed and could not be taken back stayed usable.
 - Closing the storage did not wait for a replica that was being opened. It also left the files of one open that was not started.
+
+**Part 4d, the check in the background,** on branch `cr-013-storage-check`. It is the last part of step 4.
+
+| Path in `storage/src/main/java/io/artemis/storage/` | What it is |
+|---|---|
+| `BackgroundCheck` | Reads every file of every replica again within 7 days, at no more than 20 MiB a second |
+| `StorageMetrics` | The numbers that an operator sees |
+| `CheckpointFile` | The saved index of a shard, for step 5: written whole or not at all |
+| `GroupMemory` | Memory for building large log groups, used again and again |
+| `ReplicaListener.damageFound` | Tells `replication` about damage, so that it can repair the replica |
+
+`StorageEngine` and `CloseableIterator` are gone. Nothing used them any more.
+
+**Checks of part 4d, 2027-01-01,** on the same machine:
+
+- `gradlew.bat build --rerun-tasks`: 538 tests ran and none failed. One was skipped, S-4, because it needs Linux or macOS. 412 of them are in `storage`, 34 more than after part 4c. One more test came after that, for the turns of the replicas. It passed with the rest of its class, and no product code changed.
+- U-30: one bit was changed at 108 places in 14 files, 44 of them in log files. The check found each one within one round.
+- F-2: 960 reads met damage and said so, 1,200 gave the right record, and none gave a damaged one.
+- I-8: writing a checkpoint was stopped at each step, which gave 1,579 disks. The old or the new checkpoint was there, always whole.
+- Defects were put back one at a time, 68 in all. Tests found 67 of them, some only after tests were added or made stronger.
+
+The defect that no test finds: a closed replica stays in the turn of the check. It has no files then, so the check passes over it at once.
+
+**Speed,** on the six fast cores of this PC. The reference machine does not exist yet. These runs were on the final code.
+
+| Case | Result | Budget |
+|---|---|---|
+| P-1: write and sync a group of 1 MiB | 1.27 ms at p50, 2.40 ms at p95 | 3 ms |
+| P-2: apply a new key, 12 segments at the start | 5.1 µs at p50, 10.4 µs at p95 | 20 µs |
+| P-2: apply a replacement, `keys` from the disk | 10.4 µs on average | 150 µs |
+| P-5: get from the cache | 3.0 µs at p50, 4.5 µs at p95 | 50 µs |
+| P-5: get past the cache | 25.5 µs at p50, 48.0 µs at p95 | 1 ms |
+| P-5: find, hold and release a cached block | 30 ns on average | 50 ns |
+| P-6: open a log of 200 MiB | 0.7 s | 10 s |
+| P-7: recover 1 GiB, and 16 shards of 60 MiB | 2.8 s and 1.9 s | 60 s |
+
+What these numbers do not show:
+
+- On all cores, the slow ones too, the same runs took about twice as long. P-1 and P-2 then missed their budgets.
+- After about 250 MB of synced writes, the SSD of this PC slows down from about 1 ms to 7.5 ms. P-1 fails then, and so does the bare disk.
+- In P-5, the files were in the memory of the operating system. A real disk read takes longer.
+
+**Defects found in this part** are in the review table, rounds 1 to 3 of part 4d. All are fixed.
