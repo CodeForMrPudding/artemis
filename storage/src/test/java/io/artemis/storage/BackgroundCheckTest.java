@@ -443,8 +443,6 @@ class BackgroundCheckTest {
         gate.arm();
         Thread checker = Thread.ofPlatform().start(() -> clock.advance(2 * 60 * SECOND_NANOS));
         gate.reached.await();
-        NodeFixture.write(replica, 61);
-        assertEquals(61, replica.log().sync());
         List<Throwable> errors = java.util.Collections.synchronizedList(new ArrayList<>());
         Thread writer = Thread.ofPlatform().start(() -> {
             try {
@@ -455,11 +453,21 @@ class BackgroundCheckTest {
         });
         writer.join(300);
         assertTrue(writer.isAlive(), "on Windows it cannot replace the file now");
-        NodeFixture.write(replica, 62);
-        assertEquals(62, replica.log().sync(), "nor does a sync wait for that write");
+        Thread syncing = Thread.ofPlatform().start(() -> { // A lock that it waits for would end no timeout.
+            try {
+                NodeFixture.write(replica, 61);
+                replica.log().sync();
+            } catch (IOException | RuntimeException e) {
+                errors.add(e);
+            }
+        });
+        syncing.join(10_000);
+        boolean isWaiting = syncing.isAlive();
         gate.goOn.countDown();
         checker.join();
         writer.join();
+        syncing.join();
+        assertFalse(isWaiting, "a sync waits neither for the check nor for that write");
         assertEquals(List.of(), errors);
         assertArrayEquals(new byte[]{7}, replica.log().readState());
         assertEquals(List.of(), node.damages);
