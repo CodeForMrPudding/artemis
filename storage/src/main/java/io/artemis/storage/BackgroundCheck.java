@@ -143,12 +143,22 @@ final class BackgroundCheck {
         }
     }
 
+    /** When the next round of a replica begins. It is changed in place, so that this needs no memory. */
+    private static final class Due {
+
+        private long at;
+
+        Due(long at) {
+            this.at = at;
+        }
+    }
+
     private final Background background;
     private final Limits limits;
 
     // Guarded by this.
     /** When the next round of each replica begins. */
-    private final Map<ShardStore, Long> due = new LinkedHashMap<>();
+    private final Map<ShardStore, Due> due = new LinkedHashMap<>();
     /** The replica whose turn it is, or null. */
     private Round round;
     /** Whether a piece of it is read now. */
@@ -177,7 +187,7 @@ final class BackgroundCheck {
      * otherwise read the same ones each time.
      */
     synchronized void add(ShardStore store) {
-        due.put(store, background.nanoTime() - ThreadLocalRandom.current().nextLong(limits.periodNanos()));
+        due.put(store, new Due(background.nanoTime() - ThreadLocalRandom.current().nextLong(limits.periodNanos())));
     }
 
     /** Leaves this replica alone from now on. It waits for the piece that is read now. */
@@ -229,18 +239,18 @@ final class BackgroundCheck {
             return REST_NANOS;
         }
         long read = 0;
-        Long next = null;
+        long next = start + RETRY_NANOS; // For an error that is not caught here.
+        boolean isLast = false;
         try {
-            next = start + RETRY_NANOS; // For an error that is not caught here.
             read = now.readMore();
             next = now.since + limits.periodNanos();
         } catch (Damaged | LogFailed e) {
-            next = null; // `replication` was told, and opens the replica again once it was filled.
+            isLast = true; // `replication` was told, and opens the replica again once it was filled.
         } catch (IOException | RuntimeException e) {
             LOG.warn("The files of {} could not be checked. It is tried again in 10 minutes.", now.store, e);
         } finally {
             if (read == 0) {
-                finish(now, next);
+                finish(now, next, isLast);
             }
             pieceEnded();
         }
@@ -251,9 +261,11 @@ final class BackgroundCheck {
     private synchronized Round begin(long now) {
         if (round == null) {
             ShardStore next = null;
-            for (Map.Entry<ShardStore, Long> entry : due.entrySet()) {
-                long waits = now - entry.getValue();
-                if (waits >= 0 && (next == null || waits > now - due.get(next))) {
+            long longest = -1;
+            for (Map.Entry<ShardStore, Due> entry : due.entrySet()) {
+                long waits = now - entry.getValue().at;
+                if (waits > longest) {
+                    longest = waits;
                     next = entry.getKey();
                 }
             }
@@ -266,13 +278,16 @@ final class BackgroundCheck {
         return round;
     }
 
-    /** @param next when its next round begins, null for never */
-    private synchronized void finish(Round ended, Long next) {
-        if (due.containsKey(ended.store)) {
-            if (next == null) {
+    /**
+     * @param next when its next round begins
+     * @param isLast whether it has no next round
+     */
+    private synchronized void finish(Round ended, long next, boolean isLast) {
+        Due its = due.get(ended.store);
+        if (its != null) {
+            its.at = next;
+            if (isLast) {
                 due.remove(ended.store);
-            } else {
-                due.put(ended.store, next);
             }
         }
         round = null;

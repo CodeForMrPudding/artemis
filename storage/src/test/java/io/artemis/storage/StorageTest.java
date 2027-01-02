@@ -11,6 +11,7 @@ import java.util.BitSet;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 
 import static io.artemis.storage.NodeFixture.DATA;
 import static io.artemis.storage.NodeFixture.FIRST;
@@ -257,17 +258,32 @@ class StorageTest {
     void closingWaitsForAReplicaThatIsBeingStarted() throws Exception {
         // TST-005 U-36: a start deletes files, and another process may use the directory after `close`
         ModelDisk disk = NodeFixture.emptyDisk();
-        Path segments = NodeFixture.directory(FIRST).resolve("segments");
-        Gate gate = new Gate((method, path) -> method.equals("list") && path.equals(segments));
-        NodeFixture node = new NodeFixture(gate.in(disk), new ManualBackground()).open().create(FIRST);
-        Replica replica = node.openReplica(FIRST);
+        CountDownLatch reached = new CountDownLatch(1);
+        CountDownLatch goOn = new CountDownLatch(1);
+        List<String> told = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        ShardIndex index = new ShardIndex() { // It is called while the store holds no lock.
+            @Override
+            public void opened(ShardView view) {
+                view.close();
+                reached.countDown();
+                try {
+                    goOn.await();
+                } catch (InterruptedException e) {
+                    throw new AssertionError(e);
+                }
+                told.add("opened");
+            }
+
+            @Override
+            public void closed() {
+                told.add("closed");
+            }
+        };
+        NodeFixture node = NodeFixture.on(disk).open().create(FIRST);
+        Replica replica = node.storage.openReplica(FIRST, false, index);
         replica.log().sync();
         replica.log().startFileAt(1);
-        Path left = segments.resolve("99");
-        disk.createDirectory(left);
-        disk.put(left.resolve("keys"), new byte[]{1});
         List<Throwable> errors = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
-        gate.arm();
         Thread starting = Thread.ofPlatform().start(() -> {
             try {
                 replica.store().start();
@@ -275,7 +291,7 @@ class StorageTest {
                 errors.add(e);
             }
         });
-        gate.reached.await();
+        reached.await();
         Thread closing = Thread.ofPlatform().start(() -> {
             try {
                 node.storage.close();
@@ -285,13 +301,14 @@ class StorageTest {
         });
         closing.join(300);
         assertTrue(closing.isAlive(), "it did not wait for the start");
-        gate.goOn.countDown();
+        goOn.countDown();
         starting.join();
         closing.join();
         assertEquals(List.of(), errors);
         assertFalse(replica.store().isOpen());
         assertEquals(0, disk.openFiles());
-        assertFalse(disk.exists(left), "the start went on to its end");
+        assertEquals(List.of("opened", "closed"), told);
+        assertEquals(0, node.storage.check().replicas(), "nobody checks it after that");
         assertThrows(IllegalStateException.class, () -> replica.store().start());
     }
 

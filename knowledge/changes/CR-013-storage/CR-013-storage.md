@@ -465,6 +465,9 @@ Those of part 4d:
 | 1 | development, part 4d | reliability | S1-4: a closing group was not checked. S1-5: after a `clear` with an unknown end, intact files counted as damaged. S1-6: syncs waited for the check of `state` | DES-005; AGENTS.md reliability lens | advisory | Fixed, with tests |
 | 1 | development, part 4d | reliability | S1-7: two more places where missing memory left segments held or a replica waiting. S1-8: `finish` of a checkpoint and the closing of its store are not one step | ADR-004; DES-005 Work for the index | advisory | S1-7 fixed. S1-8: the contract says that the caller does not do both at once |
 | 1 | development, part 4d | architecture-standards, requirement-fit | S1-9: the 12 MiB of `GroupMemory` were not on the list for DES-005. S1-10: `CheckpointFile` traced to no requirement | ADR-004; AGENTS.md Code rules | advisory | Fixed |
+| 2 | development, part 4d | reliability | S2-1: a write of `state` that waited for its check still held up syncs (S1-6). S2-2: after a restart, the closing group of the run before was not checked (S1-4) | AGENTS.md reliability lens; DES-005, Checking in the background | advisory | Fixed, with tests |
+| 2 | development, part 4d | reliability | S2-3: a new segment that was damaged when it was first opened stopped compaction for good, and nobody was told | REQ-009 AC3 | advisory | Fixed: it counts as a write that failed, and is tried again. With a test |
+| 2 | development, part 4d | architecture-standards, requirement-fit | S2-4: DES-005 did not list the new tests. S2-5: a test cited no case | STD-002; STD-003 rule 9 | advisory | Fixed |
 
 Rounds 2 and 3 of part 4a also ended with blocking findings, and the same instruction of smari covers rounds 3 and 4.
 

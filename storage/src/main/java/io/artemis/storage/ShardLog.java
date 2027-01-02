@@ -84,7 +84,7 @@ public final class ShardLog implements AutoCloseable {
     private final ReentrantLock syncing = new ReentrantLock();
     private final ReentrantLock preparing = new ReentrantLock();
     private final ReentrantLock deleting = new ReentrantLock();
-    /** Held while the file {@code state} is replaced or checked. Taken last, and nothing of the log waits for it. */
+    /** Held while the file {@code state} is replaced or checked. Taken before {@code syncing}, which no check takes. */
     private final ReentrantLock stateFile = new ReentrantLock();
 
     // Guarded by `writing`.
@@ -156,6 +156,7 @@ public final class ShardLog implements AutoCloseable {
         this.lastEntries = new LogTail(shared.memory(), settings.tailBytes());
         this.leftovers = scan.leftovers();
         this.files = scan.files();
+        this.offset = scan.end(); // Nothing is written there: the next entries go to a new file.
         this.lastTerm = report.term();
         this.commit = report.commit();
         this.written = new Written(report.position(), null);
@@ -207,7 +208,7 @@ public final class ShardLog implements AutoCloseable {
 
     /** The log of a replica whose manifest is damaged. Only its {@code state} can be used. */
     static ShardLog unusable(LogShared shared, Path replica, ReplicaId id, Damaged damage) {
-        LogScan scan = new LogScan(LogReport.damaged(damage), List.of(), List.of());
+        LogScan scan = LogScan.damaged(damage);
         return new ShardLog(shared, replica, id, scan, new LogScan.Manifest(0, 0, 0), () -> 0, false);
     }
 
@@ -1320,7 +1321,8 @@ public final class ShardLog implements AutoCloseable {
         if (content.length > STATE.largest()) {
             throw new IllegalArgumentException("state has " + content.length + " bytes, max is " + STATE.largest());
         }
-        syncing.lock(); // Two writers would use the same unfinished file.
+        stateFile.lock(); // Two writers would use the same unfinished file. A check may read the old one for long.
+        syncing.lock();
         try {
             if (replaced || shared.open().isReplaced(this)) {
                 throw new IllegalStateException("another log took the place of the one in " + directory);
@@ -1328,18 +1330,16 @@ public final class ShardLog implements AutoCloseable {
             if (shared.open().isOver()) {
                 throw new IllegalStateException("the storage of the node is closed");
             }
-            stateFile.lock();
             try {
                 VersionedFile.replace(disk, replica.resolve(STATE_FILE), STATE, content, settings.mistakes());
             } catch (NotOpened e) {
                 throw e;
             } catch (IOException | RuntimeException e) {
                 throw fail(e);
-            } finally {
-                stateFile.unlock();
             }
         } finally {
             syncing.unlock();
+            stateFile.unlock();
         }
     }
 

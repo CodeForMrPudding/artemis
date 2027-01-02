@@ -925,7 +925,11 @@ public final class ShardStore implements AutoCloseable {
             }
             through.syncDirectory(segments);
             // Opened before the manifest names it, so nothing can fail after that.
-            segment = Segment.open(disk, background, shared.cache(), directory, dimension, deadline());
+            try {
+                segment = Segment.open(disk, background, shared.cache(), directory, dimension, deadline());
+            } catch (Damaged e) { // No record is lost: the files are written again from what is still there.
+                throw new IOException("the new segment " + directory + " is not what was written", e);
+            }
             segment.tellOfDamage(log::damageFound);
             List<Manifest.File> files = new ArrayList<>();
             for (BlockFileType type : Segment.TYPES) {

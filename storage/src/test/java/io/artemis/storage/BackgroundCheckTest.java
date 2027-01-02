@@ -22,6 +22,7 @@ import org.slf4j.event.Level;
 
 import static io.artemis.storage.NodeFixture.FIRST;
 import static io.artemis.storage.NodeFixture.SECOND;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -444,9 +445,23 @@ class BackgroundCheckTest {
         gate.reached.await();
         NodeFixture.write(replica, 61);
         assertEquals(61, replica.log().sync());
+        List<Throwable> errors = java.util.Collections.synchronizedList(new ArrayList<>());
+        Thread writer = Thread.ofPlatform().start(() -> {
+            try {
+                replica.log().writeState(new byte[]{7});
+            } catch (IOException | RuntimeException e) {
+                errors.add(e);
+            }
+        });
+        writer.join(300);
+        assertTrue(writer.isAlive(), "on Windows it cannot replace the file now");
+        NodeFixture.write(replica, 62);
+        assertEquals(62, replica.log().sync(), "nor does a sync wait for that write");
         gate.goOn.countDown();
         checker.join();
-        replica.log().writeState(new byte[]{7});
+        writer.join();
+        assertEquals(List.of(), errors);
+        assertArrayEquals(new byte[]{7}, replica.log().readState());
         assertEquals(List.of(), node.damages);
         node.storage.close();
     }
@@ -477,23 +492,61 @@ class BackgroundCheckTest {
 
     @Test
     void damageInTheClosingGroupIsFound() throws Exception {
-        // TST-005 U-30: the next start would take the log for damaged
-        NodeFixture node = node(NodeFixture.emptyDisk()).open();
-        fill(node, FIRST);
-        node.clock().advance(5 * SECOND_NANOS); // Now it is there.
-        Path log = NodeFixture.directory(FIRST).resolve("log");
-        Path last = log.resolve(node.model().list(log).stream().filter(LogFormat::isNumber)
-                .max(java.util.Comparator.comparingLong(Long::parseLong)).orElseThrow());
-        byte[] bytes = node.model().content(last);
-        int page = bytes.length - LogFormat.PAGE;
-        while (isUnused(bytes, page)) {
-            page -= LogFormat.PAGE;
+        // TST-005 U-30: the next start would take the log for damaged. Also when the group is of the run before
+        for (boolean isOfRunBefore : new boolean[]{false, true}) {
+            NodeFixture node = node(NodeFixture.emptyDisk()).open();
+            fill(node, FIRST);
+            node.clock().advance(5 * SECOND_NANOS); // Now it is there.
+            Path last = newestLogFile(node);
+            byte[] bytes = node.model().content(last);
+            int page = bytes.length - LogFormat.PAGE;
+            while (isUnused(bytes, page)) {
+                page -= LogFormat.PAGE;
+            }
+            if (isOfRunBefore) {
+                node.storage.close();
+                Replica again = node.open().openReplica(FIRST);
+                again.log().sync();
+                again.store().start(); // A follower that gets no entry starts no file.
+                assertEquals(last, newestLogFile(node));
+            }
+            node.model().damage(last, page + 20);
+            node.clock().advance(3 * 60 * SECOND_NANOS);
+            assertEquals(1, node.damages.size(), "of the run before: " + isOfRunBefore);
+            assertEquals(last, node.damages.getFirst().file());
+            assertEquals(page, node.damages.getFirst().offset());
+            node.storage.close();
         }
-        node.model().damage(last, page + 20);
+    }
+
+    private static Path newestLogFile(NodeFixture node) throws IOException {
+        Path log = NodeFixture.directory(FIRST).resolve("log");
+        return log.resolve(node.model().list(log).stream().filter(LogFormat::isNumber)
+                .max(java.util.Comparator.comparingLong(Long::parseLong)).orElseThrow());
+    }
+
+    @Test
+    void aNewSegmentThatIsDamagedIsWrittenAgain() throws Exception {
+        // TST-005 U-30, DES-005 Failure handling: the memtable still has its records, so the replica is whole
+        NodeFixture node = node(NodeFixture.emptyDisk()).open();
+        Replica replica = node.create(FIRST).start(FIRST);
+        NodeFixture.write(replica, 1);
+        Path segments = NodeFixture.directory(FIRST).resolve("segments");
+        boolean[] isDamaged = {false};
+        node.model().failNext(1, (op, path) -> {
+            if (op == ModelDisk.Op.SYNC_DIRECTORY && path.equals(segments) && !isDamaged[0]) {
+                isDamaged[0] = true;
+                node.model().damage(segments.resolve("1").resolve("records"), 50);
+            }
+            return false;
+        });
+        IOException e = assertThrows(IOException.class, () -> replica.store().flush());
+        assertFalse(e instanceof Damaged, e.toString());
+        assertTrue(isDamaged[0]);
+        assertEquals(1, replica.store().flush());
         node.clock().advance(3 * 60 * SECOND_NANOS);
-        assertEquals(1, node.damages.size());
-        assertEquals(last, node.damages.getFirst().file());
-        assertEquals(page, node.damages.getFirst().offset());
+        assertEquals(List.of(), node.damages);
+        NodeFixture.check(replica, 1);
         node.storage.close();
     }
 

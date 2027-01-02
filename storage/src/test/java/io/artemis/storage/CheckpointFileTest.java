@@ -138,6 +138,7 @@ class CheckpointFileTest {
 
     @Test
     void oneCheckpointAtATime() throws Exception {
+        // TST-005 I-8, REQ-009 AC6
         NodeFixture node = NodeFixture.inMemory().open().create(FIRST);
         ShardStore store = node.start(FIRST).store();
         CheckpointFile first = store.checkpointFile();

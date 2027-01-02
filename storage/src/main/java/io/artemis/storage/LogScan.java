@@ -15,8 +15,13 @@ import java.util.TreeMap;
  * @param report what was found
  * @param files the files that belong to the log, in the order of their numbers; empty when it is damaged
  * @param leftovers files that belong to no log any more; empty when it is damaged
+ * @param end where the last good group of the newest file ends; 0 when it is damaged
  */
-record LogScan(LogReport report, List<LogFile> files, List<Path> leftovers) {
+record LogScan(LogReport report, List<LogFile> files, List<Path> leftovers, long end) {
+
+    static LogScan damaged(Damaged damage) {
+        return new LogScan(LogReport.damaged(damage), List.of(), List.of(), 0);
+    }
 
     private static final int READ_AHEAD = 1 << 20;
 
@@ -39,7 +44,7 @@ record LogScan(LogReport report, List<LogFile> files, List<Path> leftovers) {
         try {
             return new Scanner(disk, background, directory, id, manifest, settings).scan();
         } catch (Damaged damage) {
-            return new LogScan(LogReport.damaged(damage), List.of(), List.of());
+            return damaged(damage);
         }
     }
 
@@ -56,6 +61,7 @@ record LogScan(LogReport report, List<LogFile> files, List<Path> leftovers) {
         private final List<Path> leftovers = new ArrayList<>();
         private long lastTerm;
         private long commit;
+        private long endOfGroups;
 
         Scanner(Disk disk, Background background, Path directory, ReplicaId id, Manifest manifest,
                 LogSettings settings) {
@@ -92,7 +98,7 @@ record LogScan(LogReport report, List<LogFile> files, List<Path> leftovers) {
                 throw new Damaged(newest.path(), 0, "the log ends at " + report.position()
                         + ", before the flushed position " + manifest.flushed());
             }
-            return new LogScan(report, List.copyOf(files), List.copyOf(leftovers));
+            return new LogScan(report, List.copyOf(files), List.copyOf(leftovers), endOfGroups);
         }
 
         /** Sorts the files of the directory, and checks their first and last pages. */
@@ -188,6 +194,7 @@ record LogScan(LogReport report, List<LogFile> files, List<Path> leftovers) {
                     offset += LogFormat.upToPage((long) header.sectors() * LogFormat.SECTOR);
                     group++;
                 }
+                endOfGroups = offset;
                 LogReport.State state = classifyRest(reader, offset, group, position);
                 long last = position - 1;
                 return new LogReport(state, last, lastTerm,
